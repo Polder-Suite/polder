@@ -17,6 +17,6 @@ check:
 test:
     @cargo run --quiet --locked --package xtask -- test
 
-# Run Polder On-call
-run:
-    @cargo run --quiet --locked --package polder-on-call
+# Run Polder On-call, or one of its commands
+run *arguments:
+    @cargo run --quiet --locked --package polder-on-call -- {{arguments}}

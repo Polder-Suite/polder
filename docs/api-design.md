@@ -185,6 +185,20 @@ On-call turns an event from a monitoring tool into the right person’s phone ri
 | `PUT /v1/escalation-policies/{id}` | Saves who is paged, how, and after how many minutes |
 | `POST /v1/pages` | Pages someone by hand |
 
+Added while building:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+| `GET /v1/alerts/{id}` and `GET /v1/alerts/{id}/timeline` | Shows one alert and everything that happened to it |
+| `GET /v1/schedules/{id}` and `GET /v1/escalation-policies/{id}` | Reads what the `PUT` saved. The `ETag` goes into `If-Match`. |
+
+- **A policy lists its services.** One policy can be the default, for every other service.
+- **A step that reaches nobody passes on right away.** The waits after it stay the same.
+- **A running alert keeps its own copy of the policy,** so a change applies to new alerts only.
+- **Permissions:** `events:write`, `alerts:read`, `alerts:write`, `people:read`, `people:write`, `schedules:read`, `schedules:write`, `policies:read`, `policies:write`.
+- **Until approvals exist,** agents cannot escalate, swap shifts or change people, schedules and policies.
+
 ### Receiving an event
 
 ```http

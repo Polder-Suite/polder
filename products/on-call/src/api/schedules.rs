@@ -1,0 +1,218 @@
+use std::collections::HashMap;
+
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+};
+use chrono::{DateTime, Datelike, Utc};
+use polder_core::{
+    audit,
+    auth::Actor,
+    error::ApiError,
+    http::{Body, check_key, check_version, etag},
+    id,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
+
+use super::check_people;
+use crate::rotation::{Override, Rotation};
+
+pub async fn get(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    actor.require("schedules:read")?;
+    let (rotation, version): (Jsonb<Rotation>, i32) = sqlx::query_as(
+        "SELECT rotation, version FROM schedules WHERE workspace_id = $1 AND id = $2",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&id)
+    .fetch_optional(&pool)
+    .await?
+    .ok_or_else(|| unknown(&id))?;
+    Ok((etag(version), Json(rotation.0)))
+}
+
+pub async fn put(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Body(rotation): Body<Rotation>,
+) -> Result<impl IntoResponse, ApiError> {
+    actor.require("schedules:write")?;
+    actor.refuse_agent()?;
+    check_key("schedule", &id)?;
+    if rotation.people.is_empty() || rotation.people.len() > 100 {
+        return Err(ApiError::invalid(
+            "A schedule needs 1 to 100 people",
+            "Send their keys in people, in the order of their turns",
+        ));
+    }
+    if !(1..=365).contains(&rotation.shift_days) {
+        return Err(ApiError::invalid(
+            "shift_days is not valid",
+            "Use 1 to 365, for example 7 for a week",
+        ));
+    }
+    check_year(rotation.starts_on.year())?;
+
+    let mut transaction = pool.begin().await?;
+    check_people(&mut transaction, &actor.workspace_id, &rotation.people).await?;
+    let current: Option<i32> = sqlx::query_scalar(
+        "SELECT version FROM schedules WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    check_version(&headers, current)?;
+    let version: i32 = sqlx::query_scalar(
+        "INSERT INTO schedules AS s (workspace_id, id, rotation) VALUES ($1, $2, $3)
+         ON CONFLICT (workspace_id, id)
+         DO UPDATE SET rotation = excluded.rotation, version = s.version + 1
+         RETURNING version",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&id)
+    .bind(Jsonb(&rotation))
+    .fetch_one(&mut *transaction)
+    .await?;
+    audit::record(
+        &mut transaction,
+        &actor,
+        "schedule.saved",
+        &id,
+        json!(rotation),
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok((etag(version), Json(rotation)))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewOverride {
+    person: String,
+    from: DateTime<Utc>,
+    until: DateTime<Utc>,
+}
+
+pub async fn add_override(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path(schedule): Path<String>,
+    Body(new): Body<NewOverride>,
+) -> Result<impl IntoResponse, ApiError> {
+    actor.require("schedules:write")?;
+    actor.refuse_agent()?;
+    if new.from >= new.until {
+        return Err(ApiError::invalid(
+            "The override ends before it starts",
+            "Send a value for until that is later than from",
+        ));
+    }
+    check_year(new.from.year())?;
+    check_year(new.until.year())?;
+    let mut transaction = pool.begin().await?;
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM schedules WHERE workspace_id = $1 AND id = $2")
+            .bind(&actor.workspace_id)
+            .bind(&schedule)
+            .fetch_optional(&mut *transaction)
+            .await?;
+    exists.ok_or_else(|| unknown(&schedule))?;
+    let people = std::slice::from_ref(&new.person);
+    check_people(&mut transaction, &actor.workspace_id, people).await?;
+    let id = id::new("ovr");
+    sqlx::query(
+        "INSERT INTO overrides (id, workspace_id, schedule_id, person_key, starts_at, ends_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(&id)
+    .bind(&actor.workspace_id)
+    .bind(&schedule)
+    .bind(&new.person)
+    .bind(new.from)
+    .bind(new.until)
+    .execute(&mut *transaction)
+    .await?;
+    audit::record(
+        &mut transaction,
+        &actor,
+        "override.added",
+        &schedule,
+        json!({ "id": id, "override": new }),
+    )
+    .await?;
+    transaction.commit().await?;
+    let body = json!({
+        "id": id, "person": new.person, "from": new.from, "until": new.until,
+    });
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+/// Rotations with the overrides that end after `after`.
+pub type Schedules = HashMap<String, (Rotation, Vec<Override>)>;
+
+pub async fn load(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    ids: &[String],
+    after: DateTime<Utc>,
+) -> Result<Schedules, sqlx::Error> {
+    let rotations: Vec<(String, Jsonb<Rotation>)> = sqlx::query_as(
+        "SELECT id, rotation FROM schedules WHERE workspace_id = $1 AND id = ANY($2)",
+    )
+    .bind(workspace_id)
+    .bind(ids)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut schedules: Schedules = rotations
+        .into_iter()
+        .map(|(id, rotation)| (id, (rotation.0, Vec::new())))
+        .collect();
+    let overrides: Vec<(String, String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT schedule_id, person_key, starts_at, ends_at FROM overrides
+         WHERE workspace_id = $1 AND schedule_id = ANY($2) AND ends_at > $3 ORDER BY number",
+    )
+    .bind(workspace_id)
+    .bind(ids)
+    .bind(after)
+    .fetch_all(connection)
+    .await?;
+    for (id, person, from, until) in overrides {
+        if let Some((_, list)) = schedules.get_mut(&id) {
+            list.push(Override {
+                person,
+                from,
+                until,
+            });
+        }
+    }
+    Ok(schedules)
+}
+
+/// Dates far away only come from mistakes, and date math can fail on them.
+pub fn check_year(year: i32) -> Result<(), ApiError> {
+    if (2000..2200).contains(&year) {
+        Ok(())
+    } else {
+        Err(ApiError::invalid(
+            format!("The year {year} is not valid"),
+            "Use a date between 2000 and 2200",
+        ))
+    }
+}
+
+fn unknown(id: &str) -> ApiError {
+    ApiError::not_found(
+        format!("There is no schedule {id}"),
+        "Create it with PUT /v1/schedules/{id}",
+    )
+}

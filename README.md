@@ -17,6 +17,18 @@ just run
 
 `just setup` writes a database URL and a port to `.env`. While `just run` is active, `/health` on that port answers with `{"status":"ok"}`.
 
+### Try the API
+
+Make a token. This also creates the workspace and the person:
+
+```
+just run token acme person noor events:write,alerts:read,alerts:write,people:write,schedules:read,schedules:write,policies:read,policies:write
+```
+
+Start the server with `just run` and send the token as `Authorization: Bearer {token}`. `docs/api-design.md` describes the calls. The same token works for MCP on `/mcp`.
+
+On-call decides who must be paged and stores that, but does not send messages or make calls yet.
+
 ### Without Docker
 
 `just setup` can use a Postgres 17 that you run yourself. Put `psql` on your `PATH` and create a user for development:
