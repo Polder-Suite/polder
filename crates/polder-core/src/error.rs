@@ -1,5 +1,7 @@
 //! Error answers in the RFC 9457 format. They always say how to fix the problem.
 
+use std::fmt::Display;
+
 use axum::{
     Json,
     http::{StatusCode, header},
@@ -46,6 +48,27 @@ impl ApiError {
         Self::new(StatusCode::FORBIDDEN, code, title, fix)
     }
 
+    /// The cause goes to the log, never to the caller.
+    pub fn internal(cause: impl Display) -> Self {
+        tracing::error!(%cause, "Internal error");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "Something went wrong on the server",
+            "Try again. If it keeps failing, check the server log.",
+        )
+    }
+
+    /// The server is starting, or Postgres is away for a moment.
+    pub fn not_ready() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_ready",
+            "The server is not ready yet",
+            "Try again in a few seconds. If it keeps failing, check the server log.",
+        )
+    }
+
     pub fn body(&self) -> Value {
         json!({
             "type": format!(
@@ -71,7 +94,6 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// The cause goes to the log, never to the caller.
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
         // Postgres cannot store the null character in text or in JSON.
@@ -82,13 +104,13 @@ impl From<sqlx::Error> for ApiError {
                 "Remove null characters",
             );
         }
-        tracing::error!(%error, "Database error");
-        Self::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
-            "Something went wrong on the server",
-            "Try again. If it keeps failing, check the server log.",
-        )
+        // A missing table or column means that the tables are still being made.
+        let is_starting = matches!(code.as_deref(), Some("42P01" | "42703" | "57P03"));
+        if is_starting || matches!(error, sqlx::Error::PoolTimedOut | sqlx::Error::Io(_)) {
+            tracing::warn!(%error, "The database is not ready");
+            return Self::not_ready();
+        }
+        Self::internal(error)
     }
 }
 

@@ -1,0 +1,60 @@
+/** Helpers for the tests of this package and the apps. */
+import type { ReactNode } from 'react';
+import { vi } from 'vitest';
+import { SessionContext, type Session } from './session';
+
+export interface Reply {
+  status?: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+export interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+  headers: Record<string, string>;
+}
+
+/**
+ * Replaces `fetch`. The routes are named like `'GET /v1/people'`, including anything after `?`.
+ * A call without a route answers 404. Returns the calls that were made.
+ */
+export function mockApi(routes: Record<string, Reply | ((call: Call) => Reply)>): Call[] {
+  const calls: Call[] = [];
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
+    const call: Call = {
+      method: init.method ?? 'GET',
+      path,
+      body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      headers: (init.headers ?? {}) as Record<string, string>,
+    };
+    calls.push(call);
+    const route = routes[`${call.method} ${call.path}`];
+    const reply: Reply = (typeof route === 'function' ? route(call) : route) ?? {
+      status: 404,
+      body: { code: 'not_found', title: 'No mock for this call', fix: `Add ${call.method} ${call.path}` },
+    };
+    const status = reply.status ?? 200;
+    const body = reply.body === undefined ? null : JSON.stringify(reply.body);
+    return new Response(status === 204 ? null : body, { status, headers: reply.headers });
+  });
+  return calls;
+}
+
+export const TEST_SESSION: Session = {
+  product: 'Polder On-call',
+  workspace: { name: 'Acme' },
+  person: { key: 'noor', name: 'Noor Bakker' },
+  permissions: ['people:read', 'people:write'],
+};
+
+/** Gives a page the session that the shell would give it. */
+export function WithSession({ children, session = TEST_SESSION }: { children: ReactNode; session?: Session }) {
+  const value = {
+    ...session,
+    can: (permission: string) => session.permissions.includes(permission),
+    signOut: async () => {},
+  };
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}

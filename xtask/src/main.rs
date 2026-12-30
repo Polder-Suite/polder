@@ -37,13 +37,16 @@ const PRODUCTS: [Product; 2] = [
 const POSTGRES_VARIABLE: &str = "POLDER_DEV_POSTGRES";
 const COMPOSE_POSTGRES: &str = "postgres://polder:polder@127.0.0.1:54329";
 
+/// Windows finds npm only with its extension.
+const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let result = match arguments.first().map(String::as_str) {
         Some("setup") => setup(),
         Some("check") => check(),
         Some("run") if arguments.len() > 1 => run_product(&arguments[1], &arguments[2..]),
-        Some("test") => cargo(&["test", "--workspace", "--locked", "--quiet"]),
+        Some("test") => test(),
         _ => Err("usage: cargo run -p xtask -- <setup|check|test|run PRODUCT>".to_owned()),
     };
     match result {
@@ -66,7 +69,15 @@ fn check() -> Result<()> {
         "--",
         "--deny",
         "warnings",
-    ])
+    ])?;
+    npm(&["run", "typecheck"])
+}
+
+/// The screens come first, so that they are there for tests of the server.
+fn test() -> Result<()> {
+    npm(&["run", "build"])?;
+    npm(&["test"])?;
+    cargo(&["test", "--workspace", "--locked", "--quiet"])
 }
 
 fn setup() -> Result<()> {
@@ -99,7 +110,8 @@ fn setup() -> Result<()> {
         }
     }
     fs::write(&env_file, env)
-        .map_err(|error| format!("cannot write {}: {error}", env_file.display()))
+        .map_err(|error| format!("cannot write {}: {error}", env_file.display()))?;
+    run_npm(&["ci", "--no-audit", "--no-fund"])
 }
 
 /// Starts a product with its own database and port, and shows its output.
@@ -111,6 +123,10 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
             let names: Vec<&str> = PRODUCTS.iter().map(|product| product.name).collect();
             format!("there is no product {name:?}, use {}", names.join(" or "))
         })?;
+    // Without arguments the server starts, and it serves the screens.
+    if arguments.is_empty() {
+        npm(&["run", "build", &format!("--workspace={name}")])?;
+    }
     let mut command = Command::new("cargo");
     command
         .args(["run", "--quiet", "--locked", "--package"])
@@ -262,11 +278,36 @@ fn docker(args: &[&str]) -> Result<String> {
     run(Command::new("docker").arg("compose").args(args))
 }
 
+/// Runs an npm command in `web`, after `just setup` installed the packages there.
+fn npm(args: &[&str]) -> Result<()> {
+    if !root()?.join("web/node_modules").is_dir() {
+        return Err("the web packages are missing, run `just setup` first".to_owned());
+    }
+    run_npm(args)
+}
+
+fn run_npm(args: &[&str]) -> Result<()> {
+    Command::new("node")
+        .arg("--version")
+        .output()
+        .map_err(|error| {
+            format!(
+                "cannot run node: {error}\nThe screens need Node 20.10 or newer, \
+                 from https://nodejs.org"
+            )
+        })?;
+    run_in(&root()?.join("web"), Command::new(NPM).args(args)).map(drop)
+}
+
 /// Runs a command in the workspace root and returns its standard output.
 fn run(command: &mut Command) -> Result<String> {
+    run_in(&root()?, command)
+}
+
+fn run_in(directory: &Path, command: &mut Command) -> Result<String> {
     let name = format!("{command:?}");
     let output = command
-        .current_dir(root()?)
+        .current_dir(directory)
         .output()
         .map_err(|error| format!("cannot run {name}: {error}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();

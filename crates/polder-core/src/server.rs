@@ -1,13 +1,13 @@
 //! What every product's server and command line have in common.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use axum::{
     Extension, Json, Router,
     body::Bytes,
     extract::State,
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, Uri},
     middleware::{from_fn_with_state, map_response},
     response::Response,
     routing::{get, post},
@@ -18,9 +18,11 @@ use sqlx::{PgPool, migrate::Migrator};
 use crate::{
     auth::{self, Actor, ActorKind, NewToken, create_token},
     config::Config,
-    database, error, http, id, idempotency, logging,
+    database, error, http, idempotency, logging,
     mcp::{self, ToolServer},
     people,
+    sign_in::{self, SignIn},
+    web,
 };
 
 pub struct Product {
@@ -30,35 +32,38 @@ pub struct Product {
     pub command: &'static str,
     pub permissions: &'static [&'static str],
     pub migrations: fn() -> Migrator,
-    pub router: fn(PgPool) -> Router,
+    pub router: fn(PgPool, Arc<SignIn>) -> Router,
+    /// The built screens.
+    pub web: web::Files,
 }
 
 /// Puts the product's own API under `/v1`, next to the shared parts.
-pub fn router<T>(pool: PgPool, api: Router<PgPool>, tools: T) -> Router
+pub fn router<T>(pool: PgPool, sign_in: Arc<SignIn>, api: Router<PgPool>, tools: T) -> Router
 where
     T: ToolServer + Clone + 'static,
 {
     let api = api
         .merge(people::routes())
-        .route_layer(from_fn_with_state(pool.clone(), idempotency::replay));
+        .merge(sign_in::routes())
+        .route_layer(from_fn_with_state(pool.clone(), idempotency::replay))
+        .route_layer(from_fn_with_state(
+            (pool.clone(), sign_in.clone()),
+            auth::authenticate,
+        ))
+        // Everything above needs a session or a token.
+        .merge(sign_in::public_routes())
+        .layer(Extension(sign_in.clone()));
+    let web = sign_in.product.web;
     Router::new()
-        .nest("/v1", api)
         .route("/mcp", post(mcp_request::<T>).layer(Extension(tools)))
-        // Everything above needs a token.
-        .route_layer(from_fn_with_state(pool.clone(), auth::authenticate))
+        // A page must not reach MCP, so a session does not work there.
+        .route_layer(from_fn_with_state(pool.clone(), auth::authenticate_token))
+        .nest("/v1", api)
         .route("/health", get(health))
         .method_not_allowed_fallback(error::unknown_method)
-        .fallback(error::unknown_path)
-        .layer(map_response(no_store))
+        .fallback(move |method: Method, uri: Uri| web::serve(web, method, uri))
+        .layer(map_response(web::protect))
         .with_state(pool)
-}
-
-/// Answers can hold private data, so nothing on the way may keep a copy.
-async fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
 }
 
 async fn mcp_request<T: ToolServer + Clone + 'static>(
@@ -82,7 +87,10 @@ async fn health(State(pool): State<PgPool>) -> (StatusCode, Json<Value>) {
 }
 
 /// Runs the program. The worker starts when the tables are ready and never returns.
-pub async fn run<W>(product: Product, worker: impl FnOnce(PgPool) -> W) -> anyhow::Result<()>
+pub async fn run<W>(
+    product: &'static Product,
+    worker: impl FnOnce(PgPool) -> W,
+) -> anyhow::Result<()>
 where
     W: Future<Output = ()> + Send + 'static,
 {
@@ -90,24 +98,25 @@ where
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     if !matches!(arguments.as_slice(), [] | ["token", _, _, _, _]) {
-        bail!("{}", usage(&product));
+        bail!("{}", usage(product));
     }
     let config = Config::from_env()?;
     let pool = database::pool(config.database.clone());
     if let ["token", workspace, kind, name, permissions] = arguments.as_slice() {
         database::migrate(&pool, (product.migrations)()).await?;
-        let token = make_token(&product, &pool, workspace, kind, name, permissions).await?;
+        let token = make_token(product, &pool, workspace, kind, name, permissions).await?;
         println!("{token}");
         return Ok(());
     }
 
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
-    tracing::info!(
-        "{} listens on http://{}",
-        product.name,
-        listener.local_addr()?
-    );
-    let server = axum::serve(listener, (product.router)(pool.clone()));
+    let address = match &config.public_url {
+        Some(url) => url.clone(),
+        None => format!("http://{}", listener.local_addr()?),
+    };
+    tracing::info!("{} listens on {address}", product.name);
+    let sign_in = SignIn::new(product, config.public_url);
+    let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
     let worker = worker(pool.clone());
     let work = tokio::spawn(async move {
         while !database::is_reachable(&pool).await {
@@ -116,6 +125,11 @@ where
         database::migrate(&pool, (product.migrations)())
             .await
             .context("could not update the tables")?;
+        // On purpose in the log: only who runs the server can read it, and the
+        // code is worthless after setup.
+        if let Some(code) = sign_in.prepare_setup(&pool).await? {
+            tracing::warn!("Nobody can sign in yet. Open {address} and use the setup code {code}");
+        }
         worker.await;
         Ok(())
     });
@@ -171,28 +185,12 @@ async fn make_token(
         bail!("there is no permission {unknown:?}\n{}", usage(product));
     }
     let mut transaction = pool.begin().await?;
-    sqlx::query("INSERT INTO workspaces (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING")
-        .bind(id::new("wsp"))
-        .bind(workspace)
-        .execute(&mut *transaction)
-        .await?;
-    let workspace_id: String = sqlx::query_scalar("SELECT id FROM workspaces WHERE name = $1")
-        .bind(workspace)
-        .fetch_one(&mut *transaction)
-        .await?;
+    let workspace_id = people::ensure_workspace(&mut transaction, workspace).await?;
     let person_key = (kind != ActorKind::Service).then_some(name);
     if let Some(key) = person_key {
         http::check_key("person", key)
             .map_err(|error| anyhow::anyhow!("{}. {}", error.title, error.fix))?;
-        sqlx::query(
-            "INSERT INTO people (id, workspace_id, key, name) VALUES ($1, $2, $3, $3)
-             ON CONFLICT (workspace_id, key) DO NOTHING",
-        )
-        .bind(id::new("per"))
-        .bind(&workspace_id)
-        .bind(key)
-        .execute(&mut *transaction)
-        .await?;
+        people::ensure_person(&mut transaction, &workspace_id, key).await?;
     }
     let new = NewToken {
         workspace_id: &workspace_id,

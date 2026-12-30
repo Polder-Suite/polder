@@ -4,11 +4,12 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 
 ## Layout
 
-- `crates/polder-core`: shared library. The server and command line of every product, tokens and permissions, people, errors, idempotency, audit log, MCP, configuration, database, logging. Its migrations use versions below 1000.
+- `crates/polder-core`: shared library. The server and command line of every product, tokens and permissions, sign-in and sessions, serving the screens, people, errors, idempotency, audit log, MCP, configuration, database, logging. Its migrations use versions below 1000.
 - `crates/polder-testing`: helpers for the integration tests of the products.
 - `products/<name>`: one binary and one database per product.
 - `products/on-call/src/rotation.rs` and `escalation.rs`: the pure logic. `worker.rs` runs it, `api/` and `tools.rs` expose it.
 - `products/catalog/src/impact.rs`: the pure logic for what breaks if a service breaks.
+- `web/<name>`: the screens of a product. What is built in `web/<name>/dist` is read from disk in a debug build and is part of the binary in a release build.
 - `xtask`: the logic behind the `just` commands.
 - `docs/api-design.md`: the API design for all products.
 - `compose.yaml`: Postgres for development, shared by all worktrees.

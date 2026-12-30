@@ -12,7 +12,7 @@ use polder_core::{
     people::check_people,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
 use crate::escalation::{Step, Target};
@@ -30,6 +30,30 @@ pub struct Policy {
     #[serde(default)]
     default: bool,
     steps: Vec<Step>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Listed {
+    id: String,
+    name: String,
+    services: Vec<String>,
+    default: bool,
+    steps: Jsonb<Vec<Step>>,
+}
+
+pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+    actor.require("policies:read")?;
+    let policies: Vec<Listed> = sqlx::query_as(
+        r#"SELECT id, name, is_default AS "default", steps, ARRAY(
+            SELECT service FROM service_policies s
+            WHERE s.workspace_id = p.workspace_id AND s.policy_id = p.id ORDER BY service
+           ) AS services
+           FROM escalation_policies p WHERE workspace_id = $1 ORDER BY id"#,
+    )
+    .bind(&actor.workspace_id)
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(json!({ "items": policies, "next_cursor": null })))
 }
 
 pub async fn get(

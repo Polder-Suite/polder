@@ -10,6 +10,7 @@ use axum::{
 use polder_core::{
     auth::{ActorKind, NewToken, create_token},
     server::Product,
+    sign_in::SignIn,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -27,12 +28,14 @@ pub struct Api {
 pub struct Answer {
     pub status: StatusCode,
     pub headers: HeaderMap,
+    /// Null when the answer is not JSON.
     pub body: Value,
+    pub text: String,
 }
 
 impl Api {
     /// A workspace with Noor and Eva, an agent for Noor and a monitoring tool.
-    pub async fn new(product: &Product, pool: PgPool) -> Self {
+    pub async fn new(product: &'static Product, pool: PgPool) -> Self {
         polder_core::database::migrate(&pool, (product.migrations)())
             .await
             .unwrap();
@@ -88,7 +91,7 @@ impl Api {
                 product.permissions,
             )
             .await,
-            router: (product.router)(pool.clone()),
+            router: (product.router)(pool.clone(), SignIn::new(product, None)),
             pool,
         }
     }
@@ -101,23 +104,10 @@ impl Api {
         headers: &[(&str, &str)],
         body: Value,
     ) -> Answer {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header(header::CONTENT_TYPE, "application/json");
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        let request = request.body(Body::from(body.to_string())).unwrap();
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let (parts, body) = response.into_parts();
-        let body = to_bytes(body, usize::MAX).await.unwrap();
-        Answer {
-            status: parts.status,
-            headers: parts.headers,
-            body: serde_json::from_slice(&body).unwrap_or(Value::Null),
-        }
+        let token = format!("Bearer {token}");
+        let mut all = vec![("authorization", token.as_str())];
+        all.extend(headers);
+        send(&self.router, method, path, &all, body).await
     }
 
     pub async fn get(&self, path: &str) -> Answer {
@@ -143,6 +133,33 @@ impl Api {
             result["isError"].as_bool().unwrap(),
             serde_json::from_str(text).unwrap(),
         )
+    }
+}
+
+/// Sends a request with only these headers, and the type of the body.
+pub async fn send(
+    router: &Router,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Value,
+) -> Answer {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(Body::from(body.to_string())).unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let body = to_bytes(body, usize::MAX).await.unwrap();
+    Answer {
+        status: parts.status,
+        headers: parts.headers,
+        body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+        text: String::from_utf8_lossy(&body).into_owned(),
     }
 }
 

@@ -6,20 +6,77 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use polder_core::{
     audit,
     auth::Actor,
     error::ApiError,
-    http::{Body, check_key, check_version, etag},
+    http::{Body, Query, check_key, check_version, etag},
     id,
     people::check_people,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
-use crate::rotation::{Override, Rotation};
+use crate::rotation::{Override, Rotation, on_call, plan};
+
+pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+    actor.require("schedules:read")?;
+    let mut connection = pool.acquire().await?;
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM schedules WHERE workspace_id = $1 ORDER BY id")
+            .bind(&actor.workspace_id)
+            .fetch_all(&mut *connection)
+            .await?;
+    let now = Utc::now();
+    let schedules = load(&mut connection, &actor.workspace_id, &ids, now).await?;
+    let items: Vec<Value> = ids
+        .iter()
+        .filter_map(|id| {
+            let (rotation, overrides) = schedules.get(id)?;
+            Some(json!({
+                "id": id,
+                "name": rotation.name,
+                "time_zone": rotation.time_zone,
+                "shift_days": rotation.shift_days,
+                "people": rotation.people,
+                "now": on_call(rotation, overrides, now),
+            }))
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
+}
+
+#[derive(Deserialize)]
+pub struct Period {
+    from: DateTime<Utc>,
+    until: DateTime<Utc>,
+}
+
+pub async fn shifts(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path(id): Path<String>,
+    Query(Period { from, until }): Query<Period>,
+) -> Result<Json<Value>, ApiError> {
+    actor.require("schedules:read")?;
+    check_year(from.year())?;
+    check_year(until.year())?;
+    // In the autumn, 92 days on the calendar last an hour longer.
+    if from >= until || until - from > TimeDelta::days(92) + TimeDelta::hours(1) {
+        return Err(ApiError::invalid(
+            "The period is not valid",
+            "Send a value for until that is later than from, by at most 92 days",
+        ));
+    }
+    let mut connection = pool.acquire().await?;
+    let ids = std::slice::from_ref(&id);
+    let schedules = load(&mut connection, &actor.workspace_id, ids, from).await?;
+    let (rotation, overrides) = schedules.get(&id).ok_or_else(|| unknown(&id))?;
+    let items = plan(rotation, overrides, from, until);
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
+}
 
 pub async fn get(
     State(pool): State<PgPool>,
@@ -157,8 +214,57 @@ pub async fn add_override(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
+pub async fn remove_override(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path((schedule, id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    actor.require("schedules:write")?;
+    actor.refuse_agent()?;
+    let mut transaction = pool.begin().await?;
+    let (person, from, until): (String, DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+        "DELETE FROM overrides WHERE workspace_id = $1 AND schedule_id = $2 AND id = $3
+         RETURNING person_key, starts_at, ends_at",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&schedule)
+    .bind(&id)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or_else(|| {
+        ApiError::not_found(
+            format!("The schedule {schedule} has no override {id}"),
+            "Find the id with GET /v1/schedules/{id}/shifts",
+        )
+    })?;
+    let removed = NewOverride {
+        person,
+        from,
+        until,
+    };
+    audit::record(
+        &mut transaction,
+        &actor,
+        "override.removed",
+        &schedule,
+        json!({ "id": id, "override": removed }),
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Rotations with the overrides that end after `after`.
 pub type Schedules = HashMap<String, (Rotation, Vec<Override>)>;
+
+#[derive(sqlx::FromRow)]
+struct OverrideRow {
+    id: String,
+    schedule_id: String,
+    person_key: String,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+}
 
 pub async fn load(
     connection: &mut PgConnection,
@@ -177,8 +283,8 @@ pub async fn load(
         .into_iter()
         .map(|(id, rotation)| (id, (rotation.0, Vec::new())))
         .collect();
-    let overrides: Vec<(String, String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT schedule_id, person_key, starts_at, ends_at FROM overrides
+    let overrides: Vec<OverrideRow> = sqlx::query_as(
+        "SELECT id, schedule_id, person_key, starts_at, ends_at FROM overrides
          WHERE workspace_id = $1 AND schedule_id = ANY($2) AND ends_at > $3 ORDER BY number",
     )
     .bind(workspace_id)
@@ -186,12 +292,13 @@ pub async fn load(
     .bind(after)
     .fetch_all(connection)
     .await?;
-    for (id, person, from, until) in overrides {
-        if let Some((_, list)) = schedules.get_mut(&id) {
+    for row in overrides {
+        if let Some((_, list)) = schedules.get_mut(&row.schedule_id) {
             list.push(Override {
-                person,
-                from,
-                until,
+                id: row.id,
+                person: row.person_key,
+                from: row.starts_at,
+                until: row.ends_at,
             });
         }
     }

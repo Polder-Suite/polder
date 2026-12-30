@@ -1,15 +1,17 @@
-//! Tokens, and the actor behind every request.
+//! Tokens and sessions, and the actor behind every request.
+
+use std::sync::Arc;
 
 use axum::{
     extract::{FromRequestParts, Request, State},
-    http::{StatusCode, header, request::Parts},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     middleware::Next,
     response::Response,
 };
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{error::ApiError, id};
+use crate::{error::ApiError, id, sign_in::SignIn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -29,7 +31,7 @@ impl ActorKind {
     }
 }
 
-/// Who sent the request. The token decides the workspace.
+/// Who sent the request. The token or session decides the workspace.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Actor {
     pub workspace_id: String,
@@ -90,41 +92,75 @@ impl<S: Send + Sync> FromRequestParts<S> for Actor {
 }
 
 /// Middleware that finds the [`Actor`] and refuses requests without one.
+/// Accepts a token, or else the session cookie.
 pub async fn authenticate(
+    State((pool, sign_in)): State<(PgPool, Arc<SignIn>)>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let headers = request.headers();
+    let actor = match bearer(headers) {
+        Some(token) => find_actor(&pool, token, false).await?,
+        None => {
+            let secret = sign_in.session(headers).ok_or_else(unauthorized)?;
+            if !request.method().is_safe() {
+                sign_in.check_same_origin(headers)?;
+            }
+            find_actor(&pool, secret, true).await?
+        }
+    };
+    request.extensions_mut().insert(actor);
+    Ok(next.run(request).await)
+}
+
+/// Like [`authenticate`], but a session cookie does not count.
+pub async fn authenticate_token(
     State(pool): State<PgPool>,
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let token = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split_once(' '))
-        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-        .map(|(_, token)| token.trim())
-        .ok_or_else(unauthorized)?;
-    let actor: Actor = sqlx::query_as(
-        "SELECT workspace_id, id AS token_id, kind, person_key, permissions
-         FROM tokens WHERE hash = $1 AND revoked_at IS NULL",
-    )
-    .bind(hash(token))
-    .fetch_optional(&pool)
-    .await?
-    .ok_or_else(unauthorized)?;
+    let token = bearer(request.headers()).ok_or_else(unauthorized)?;
+    let actor = find_actor(&pool, token, false).await?;
     request.extensions_mut().insert(actor);
     Ok(next.run(request).await)
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let (scheme, token) = headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then_some(token.trim())
+}
+
+/// A session only works as a cookie and a token only as a header.
+async fn find_actor(pool: &PgPool, secret: &str, is_session: bool) -> Result<Actor, ApiError> {
+    sqlx::query_as(
+        "SELECT workspace_id, id AS token_id, kind, person_key, permissions
+         FROM tokens
+         WHERE hash = $1 AND is_session = $2 AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > now())",
+    )
+    .bind(hash(secret))
+    .bind(is_session)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(unauthorized)
 }
 
 fn unauthorized() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
         "unauthorized",
-        "The token is missing, unknown or revoked",
-        "Send a valid token as Authorization: Bearer {token}",
+        "The token or session is missing, unknown or has ended",
+        "Sign in, or send a valid token as Authorization: Bearer {token}",
     )
 }
 
-fn hash(token: &str) -> Vec<u8> {
+pub(crate) fn hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
@@ -141,22 +177,48 @@ pub async fn create_token(
     connection: &mut PgConnection,
     new: NewToken<'_>,
 ) -> Result<String, sqlx::Error> {
-    let mut secret = [0u8; 32];
-    getrandom::fill(&mut secret).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    let (_, token) = insert(connection, new, None).await?;
+    Ok(token)
+}
+
+/// Returns the id and the secret for the cookie.
+pub(crate) async fn create_session(
+    connection: &mut PgConnection,
+    new: NewToken<'_>,
+    days: i32,
+) -> Result<(String, String), sqlx::Error> {
+    insert(connection, new, Some(days)).await
+}
+
+async fn insert(
+    connection: &mut PgConnection,
+    new: NewToken<'_>,
+    session_days: Option<i32>,
+) -> Result<(String, String), sqlx::Error> {
+    let secret: [u8; 32] = random()?;
     let secret: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
     let token = format!("polder_{secret}");
+    let id = id::new("tok");
     sqlx::query(
-        "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions,
+            is_session, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8 IS NOT NULL, now() + make_interval(days => $8))",
     )
-    .bind(id::new("tok"))
+    .bind(&id)
     .bind(new.workspace_id)
     .bind(new.name)
     .bind(hash(&token))
     .bind(new.kind.as_str())
     .bind(new.person_key)
     .bind(new.permissions)
+    .bind(session_days)
     .execute(connection)
     .await?;
-    Ok(token)
+    Ok((id, token))
+}
+
+pub(crate) fn random<const N: usize>() -> Result<[u8; N], sqlx::Error> {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    Ok(bytes)
 }

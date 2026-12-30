@@ -64,6 +64,24 @@ There is no core service that every product needs. Login, permissions and the au
 - **A person is recognized by the login provider and their id there,** not by email address alone, because addresses change and get reused.
 - **Connected products get their own token,** with only the permissions that connection needs. When one asks something for a person, it passes along who that is.
 
+Added while building:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/setup` | Says whether the first account still has to be made |
+| `POST /v1/setup` | Makes the first account, with a code from the server log, and signs in |
+| `GET /v1/session` | Shows who is signed in, in which workspace and with which permissions |
+| `POST /v1/session` | Signs in with a password |
+| `DELETE /v1/session` | Signs out |
+
+- **Every product has these calls.** Only passwords work for now. Passkeys and the company login come later.
+- **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product’s own pages can make changes with it. All of `/v1` accepts a session or a token.
+- **MCP accepts only tokens,** never a session.
+- **Only the first person can make an account.** Others still use a token.
+- **Ten wrong passwords for one person** stop new tries for up to 15 minutes. A browser where that person signed in before has its own count, so someone else cannot lock them out there.
+- **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
+- **`not_ready` with a 503** means the server is starting or cannot reach Postgres. Every call can answer this.
+
 ### Where users are kept
 
 The login provider decides who someone is. Each product keeps its own small list of the people who use it.
@@ -192,7 +210,12 @@ Added while building:
 | `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
 | `GET /v1/alerts/{id}` and `GET /v1/alerts/{id}/timeline` | Shows one alert and everything that happened to it |
 | `GET /v1/schedules/{id}` and `GET /v1/escalation-policies/{id}` | Reads what the `PUT` saved. The `ETag` goes into `If-Match`. |
+| `GET /v1/schedules` | Lists the schedules, with who is on call now |
+| `GET /v1/schedules/{id}/shifts?from={time}&until={time}` | Shows who is on call in a period of at most 92 days |
+| `DELETE /v1/schedules/{id}/overrides/{override_id}` | Removes an override |
+| `GET /v1/escalation-policies` | Lists the escalation policies |
 
+- **Shifts are cut off at `from` and `until`,** and a time without anyone is left out. Turns of one person after each other are one shift. An override is always its own shift, with its `override_id`.
 - **A policy lists its services.** One policy can be the default, for every other service.
 - **A step that reaches nobody passes on right away.** The waits after it stay the same.
 - **A running alert keeps its own copy of the policy,** so a change applies to new alerts only.

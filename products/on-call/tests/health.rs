@@ -4,12 +4,16 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
+use polder_core::sign_in::SignIn;
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnectOptions;
 use tower::ServiceExt;
 
 async fn get_health(options: PgConnectOptions) -> (StatusCode, Value) {
-    let app = polder_on_call::router(polder_core::database::pool(options));
+    let app = polder_on_call::router(
+        polder_core::database::pool(options),
+        SignIn::new(&polder_on_call::PRODUCT, None),
+    );
     let request = Request::get("/health").body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();

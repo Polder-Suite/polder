@@ -79,6 +79,40 @@ async fn put(
     Ok(Json(person))
 }
 
+/// Returns the id of the workspace, and makes it when it is new.
+pub(crate) async fn ensure_workspace(
+    connection: &mut PgConnection,
+    name: &str,
+) -> Result<String, sqlx::Error> {
+    sqlx::query("INSERT INTO workspaces (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING")
+        .bind(id::new("wsp"))
+        .bind(name)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query_scalar("SELECT id FROM workspaces WHERE name = $1")
+        .bind(name)
+        .fetch_one(connection)
+        .await
+}
+
+/// Someone new gets the key as a name.
+pub(crate) async fn ensure_person(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    key: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO people (id, workspace_id, key, name) VALUES ($1, $2, $3, $3)
+         ON CONFLICT (workspace_id, key) DO NOTHING",
+    )
+    .bind(id::new("per"))
+    .bind(workspace_id)
+    .bind(key)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// Every name must be a person in this workspace.
 pub async fn check_people(
     connection: &mut PgConnection,

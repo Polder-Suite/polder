@@ -20,10 +20,12 @@ unwrap_used = "deny"
 polder-core = { path = "crates/polder-core" }
 polder-testing = { path = "crates/polder-testing" }
 anyhow = "1.0.105"
+argon2 = "0.6"
 axum = "0.8.9"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10", features = ["serde"] }
 getrandom = "0.3"
+rust-embed = { version = "8.14", features = ["mime-guess"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.158"
 sha2 = "0.10"
@@ -34,3 +36,8 @@ tower = "0.5.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 ulid = "1"
+
+# Unoptimized password hashing takes seconds, also in tests.
+[profile.dev.package]
+argon2.opt-level = 3
+blake2.opt-level = 3

@@ -6,12 +6,24 @@ pub mod services;
 pub mod teams;
 pub mod tools;
 
+use std::sync::Arc;
+
 use axum::{
     Router,
     routing::{get, post, put},
 };
-use polder_core::server::{self, Product};
+use polder_core::{
+    server::{self, Product},
+    sign_in::SignIn,
+};
+use rust_embed::RustEmbed;
 use sqlx::PgPool;
+
+/// Read from disk in a debug build, and part of the program in a release build.
+#[derive(RustEmbed)]
+#[folder = "../../web/catalog/dist"]
+#[allow_missing = true]
+struct Web;
 
 pub const PRODUCT: Product = Product {
     name: "Polder Catalog",
@@ -28,9 +40,10 @@ pub const PRODUCT: Product = Product {
     ],
     migrations: || sqlx::migrate!(),
     router,
+    web: Web::get,
 };
 
-pub fn router(pool: PgPool) -> Router {
+pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     let api = Router::new()
         .route("/services", get(services::list))
         .route("/services/{key}", get(services::get).put(services::put))
@@ -44,5 +57,5 @@ pub fn router(pool: PgPool) -> Router {
         .route("/sources/{name}/services", put(services::sync))
         .route("/teams", get(teams::list))
         .route("/teams/{key}", put(teams::put));
-    server::router(pool.clone(), api, tools::Tools { pool })
+    server::router(pool.clone(), sign_in, api, tools::Tools { pool })
 }

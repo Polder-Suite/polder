@@ -21,6 +21,7 @@ pub struct Rotation {
 /// Someone takes over for a while, whoever the rotation says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Override {
+    pub id: String,
     pub person: String,
     pub from: DateTime<Utc>,
     pub until: DateTime<Utc>,
@@ -31,6 +32,16 @@ pub struct Shift {
     pub person: String,
     /// When someone else, or nobody, takes over. Empty when that never happens.
     pub until: Option<DateTime<Utc>>,
+}
+
+/// A stretch of time in a plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Planned {
+    pub person: String,
+    pub from: DateTime<Utc>,
+    pub until: DateTime<Utc>,
+    /// Empty when it is this person's own turn.
+    pub override_id: Option<String>,
 }
 
 /// Later overrides in the list win from earlier ones.
@@ -57,16 +68,61 @@ pub fn on_call(rotation: &Rotation, overrides: &[Override], at: DateTime<Utc>) -
     })
 }
 
+/// Everyone who is on call between two moments, in order and cut off at both
+/// ends. A time without anyone is left out.
+pub fn plan(
+    rotation: &Rotation,
+    overrides: &[Override],
+    from: DateTime<Utc>,
+    until: DateTime<Utc>,
+) -> Vec<Planned> {
+    let mut plan: Vec<Planned> = Vec::new();
+    let mut moment = from;
+    while moment < until {
+        let next = next_change(rotation, overrides, moment).map_or(until, |next| next.min(until));
+        if let Some((person, override_id)) = turn_or_override(rotation, overrides, moment) {
+            match plan.last_mut() {
+                // An override stays visible, also when it is next to the same person's turn.
+                Some(last)
+                    if last.until == moment
+                        && last.person == person
+                        && last.override_id == override_id =>
+                {
+                    last.until = next;
+                }
+                _ => plan.push(Planned {
+                    person,
+                    from: moment,
+                    until: next,
+                    override_id,
+                }),
+            }
+        }
+        moment = next;
+    }
+    plan
+}
+
 fn person_at(rotation: &Rotation, overrides: &[Override], at: DateTime<Utc>) -> Option<String> {
+    turn_or_override(rotation, overrides, at).map(|(person, _)| person)
+}
+
+/// The person, and the id of the override that decides it.
+fn turn_or_override(
+    rotation: &Rotation,
+    overrides: &[Override],
+    at: DateTime<Utc>,
+) -> Option<(String, Option<String>)> {
     let taken_over = overrides
         .iter()
         .rev()
         .find(|o| o.from <= at && at < o.until)
-        .map(|o| o.person.clone());
+        .map(|o| (o.person.clone(), Some(o.id.clone())));
     taken_over.or_else(|| {
         let turn = turn_at(rotation, at)? as usize;
         let index = turn.checked_rem(rotation.people.len())?;
-        rotation.people.get(index).cloned()
+        let person = rotation.people.get(index)?;
+        Some((person.clone(), None))
     })
 }
 
@@ -135,6 +191,7 @@ mod tests {
 
     fn takes_over(person: &str, from: &str, until: &str) -> Override {
         Override {
+            id: format!("ovr_{person}"),
             person: person.to_owned(),
             from: utc(from),
             until: utc(until),
@@ -312,6 +369,110 @@ mod tests {
         assert_eq!(
             on_call(&rotation, &overrides, utc("2027-01-05T00:00:00Z")),
             shift("noor", "2027-01-12T08:00:00Z")
+        );
+    }
+
+    fn planned(person: &str, from: &str, until: &str) -> Planned {
+        Planned {
+            person: person.to_owned(),
+            from: utc(from),
+            until: utc(until),
+            override_id: None,
+        }
+    }
+
+    fn by_override(planned: Planned) -> Planned {
+        Planned {
+            override_id: Some(format!("ovr_{}", planned.person)),
+            ..planned
+        }
+    }
+
+    #[test]
+    fn a_plan_follows_the_clock_change() {
+        let plan = plan(
+            &weekly(&["noor", "eva"]),
+            &[],
+            utc("2027-03-23T00:00:00Z"),
+            utc("2027-04-06T00:00:00Z"),
+        );
+        assert_eq!(
+            plan,
+            [
+                planned("eva", "2027-03-23T00:00:00Z", "2027-03-29T07:00:00Z"),
+                planned("noor", "2027-03-29T07:00:00Z", "2027-04-05T07:00:00Z"),
+                planned("eva", "2027-04-05T07:00:00Z", "2027-04-06T00:00:00Z"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plan_leaves_out_the_time_without_anyone() {
+        let overrides = [takes_over(
+            "sam",
+            "2027-01-02T08:00:00Z",
+            "2027-01-03T08:00:00Z",
+        )];
+        let rotation = weekly(&["noor", "eva"]);
+        let (from, until) = (utc("2027-01-01T00:00:00Z"), utc("2027-01-05T00:00:00Z"));
+        assert_eq!(
+            plan(&rotation, &overrides, from, until),
+            [
+                by_override(planned(
+                    "sam",
+                    "2027-01-02T08:00:00Z",
+                    "2027-01-03T08:00:00Z"
+                )),
+                planned("noor", "2027-01-04T08:00:00Z", "2027-01-05T00:00:00Z"),
+            ]
+        );
+        assert_eq!(plan(&weekly(&[]), &[], from, until), []);
+        assert_eq!(plan(&rotation, &overrides, until, from), []);
+    }
+
+    #[test]
+    fn a_plan_joins_the_turns_of_one_person() {
+        // Noor has two turns after each other, and sees them as one.
+        let plan = plan(
+            &weekly(&["noor", "noor", "eva"]),
+            &[],
+            utc("2027-01-04T08:00:00Z"),
+            utc("2027-01-25T08:00:00Z"),
+        );
+        assert_eq!(
+            plan,
+            [
+                planned("noor", "2027-01-04T08:00:00Z", "2027-01-18T08:00:00Z"),
+                planned("eva", "2027-01-18T08:00:00Z", "2027-01-25T08:00:00Z"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plan_keeps_an_override_apart_from_the_same_persons_turn() {
+        // Longer than one turn, so the change of shift in the middle must not split it.
+        let overrides = [takes_over(
+            "noor",
+            "2027-01-06T08:00:00Z",
+            "2027-01-13T08:00:00Z",
+        )];
+        let plan = plan(
+            &weekly(&["noor", "eva"]),
+            &overrides,
+            utc("2027-01-04T08:00:00Z"),
+            utc("2027-01-18T08:00:00Z"),
+        );
+        assert_eq!(
+            plan,
+            [
+                planned("noor", "2027-01-04T08:00:00Z", "2027-01-06T08:00:00Z"),
+                by_override(planned(
+                    "noor",
+                    "2027-01-06T08:00:00Z",
+                    "2027-01-13T08:00:00Z"
+                )),
+                planned("eva", "2027-01-13T08:00:00Z", "2027-01-18T08:00:00Z"),
+            ]
         );
     }
 }

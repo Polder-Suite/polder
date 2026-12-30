@@ -617,3 +617,164 @@ async fn unknown_paths_and_methods_explain_themselves(pool: PgPool) {
     assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(answer.body["code"], "method_not_allowed");
 }
+
+#[sqlx::test(migrations = false)]
+async fn schedules_are_listed_with_who_is_on_call(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let mut started = weekly(&["noor", "eva"]);
+    started["starts_on"] = json!("2020-01-06");
+    api.put("/v1/schedules/payments", started).await;
+    let mut later = weekly(&["noor"]);
+    later["starts_on"] = json!("2199-01-01");
+    api.put("/v1/schedules/later", later).await;
+
+    let list = api.get("/v1/schedules").await.body;
+    assert_eq!(list["next_cursor"], Value::Null);
+    let [later, payments] = &list["items"].as_array().unwrap()[..] else {
+        panic!("{list}");
+    };
+    assert_eq!(
+        later,
+        &json!({
+            "id": "later",
+            "name": "Payments",
+            "time_zone": "Europe/Amsterdam",
+            "shift_days": 7,
+            "people": ["noor"],
+            "now": null,
+        })
+    );
+    assert!(["noor", "eva"].contains(&payments["now"]["person"].as_str().unwrap()));
+    assert!(payments["now"]["until"].is_string());
+}
+
+#[sqlx::test(migrations = false)]
+async fn shifts_show_overrides_until_they_are_removed(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.put("/v1/schedules/payments", weekly(&["noor", "eva"]))
+        .await;
+    let swap = json!({
+        "person": "eva", "from": "2027-01-05T12:00:00Z", "until": "2027-01-05T20:00:00Z",
+    });
+    let answer = api
+        .post(&api.noor, "/v1/schedules/payments/overrides", swap)
+        .await;
+    let id = answer.body["id"].as_str().unwrap().to_owned();
+    let shifts =
+        "/v1/schedules/payments/shifts?from=2027-01-01T00:00:00Z&until=2027-01-12T00:00:00Z";
+    let turn = |person: &str, from: &str, until: &str| json!({ "person": person, "from": from, "until": until, "override_id": null });
+    let mut swapped = turn("eva", "2027-01-05T12:00:00Z", "2027-01-05T20:00:00Z");
+    swapped["override_id"] = json!(id);
+    assert_eq!(
+        api.get(shifts).await.body["items"],
+        json!([
+            turn("noor", "2027-01-04T08:00:00Z", "2027-01-05T12:00:00Z"),
+            swapped,
+            turn("noor", "2027-01-05T20:00:00Z", "2027-01-11T08:00:00Z"),
+            turn("eva", "2027-01-11T08:00:00Z", "2027-01-12T00:00:00Z"),
+        ])
+    );
+
+    let path = format!("/v1/schedules/payments/overrides/{id}");
+    let remove = |token: &str| {
+        let token = token.to_owned();
+        let (api, path) = (&api, &path);
+        async move { api.send(&token, "DELETE", path, &[], Value::Null).await }
+    };
+    assert_eq!(remove(&api.agent).await.body["code"], "agent_not_allowed");
+    let wrong = format!("/v1/schedules/other/overrides/{id}");
+    let answer = api
+        .send(&api.noor, "DELETE", &wrong, &[], Value::Null)
+        .await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(remove(&api.noor).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(remove(&api.noor).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        api.get(shifts).await.body["items"],
+        json!([
+            turn("noor", "2027-01-04T08:00:00Z", "2027-01-11T08:00:00Z"),
+            turn("eva", "2027-01-11T08:00:00Z", "2027-01-12T00:00:00Z"),
+        ])
+    );
+    let logged: Value =
+        sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'override.removed'")
+            .fetch_one(&api.pool)
+            .await
+            .unwrap();
+    assert_eq!(logged["override"]["person"], "eva");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_wrong_period_is_refused(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.put("/v1/schedules/payments", weekly(&["noor"])).await;
+    for (query, status) in [
+        ("", StatusCode::BAD_REQUEST),
+        ("?from=2027-01-01T00:00:00Z", StatusCode::BAD_REQUEST),
+        (
+            "?from=2027-01-02T00:00:00Z&until=2027-01-02T00:00:00Z",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "?from=2027-01-01T00:00:00Z&until=2027-04-04T00:00:00Z",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "?from=2027-01-01T00:00:00Z&until=2027-04-03T00:00:00Z",
+            StatusCode::OK,
+        ),
+    ] {
+        let path = format!("/v1/schedules/payments/shifts{query}");
+        assert_eq!(api.get(&path).await.status, status, "{query}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn policies_are_listed(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.add_policy().await;
+    let steps = json!([{ "after_minutes": 0, "person": "eva", "notify": ["push"] }]);
+    let policy = json!({ "name": "Search", "services": ["search", "ads"], "steps": steps });
+    api.put("/v1/escalation-policies/search", policy).await;
+    let items = api.get("/v1/escalation-policies").await.body["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 2);
+    assert_eq!(items[0]["id"], "default");
+    assert_eq!(items[0]["default"], true);
+    assert_eq!(items[1]["services"], json!(["ads", "search"]));
+    let one = api.get("/v1/escalation-policies/search").await.body;
+    assert_eq!(items[1]["steps"], one["steps"]);
+    assert_eq!(items[1]["name"], "Search");
+}
+
+#[sqlx::test(migrations = false)]
+async fn schedules_and_policies_stay_in_their_workspace(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.add_policy().await;
+    api.put("/v1/schedules/payments", weekly(&["noor"])).await;
+    let swap = json!({
+        "person": "eva", "from": "2027-01-05T12:00:00Z", "until": "2027-01-05T20:00:00Z",
+    });
+    let overrides = "/v1/schedules/payments/overrides";
+    let added = api.post(&api.noor, overrides, swap).await;
+    let id = added.body["id"].as_str().unwrap();
+    let person = Some("noor");
+    let kind = ActorKind::Person;
+    let other = token(&api.pool, "wsp_2", kind, person, PRODUCT.permissions).await;
+    let limited = token(&api.pool, "wsp_1", kind, person, &["alerts:read"]).await;
+
+    for path in ["/v1/schedules", "/v1/escalation-policies"] {
+        let answer = api.send(&other, "GET", path, &[], Value::Null).await;
+        assert_eq!(answer.body["items"], json!([]), "{path}");
+    }
+    let shifts =
+        "/v1/schedules/payments/shifts?from=2027-01-01T00:00:00Z&until=2027-01-12T00:00:00Z";
+    let remove = format!("{overrides}/{id}");
+    for (method, path) in [("GET", shifts), ("DELETE", &remove)] {
+        let answer = api.send(&other, method, path, &[], Value::Null).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+        let answer = api.send(&limited, method, path, &[], Value::Null).await;
+        assert_eq!(answer.body["code"], "missing_permission", "{path}");
+    }
+    // It is still there.
+    assert_eq!(api.get(shifts).await.body["items"][1]["override_id"], id);
+}

@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 
+use axum::http::Uri;
 use sqlx::postgres::PgConnectOptions;
 
 #[derive(Debug, Clone)]
@@ -10,6 +11,9 @@ pub struct Config {
     pub database: PgConnectOptions,
     /// `LISTEN_ADDR`, for example `127.0.0.1:4100`
     pub listen_addr: SocketAddr,
+    /// `PUBLIC_URL`, the address in the browser when it is not `LISTEN_ADDR`,
+    /// for example `https://on-call.acme.example`. Written like a browser does.
+    pub public_url: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -35,8 +39,31 @@ impl Config {
             listen_addr: get("LISTEN_ADDR")?
                 .parse()
                 .map_err(|_| ConfigError::Invalid("LISTEN_ADDR"))?,
+            public_url: lookup("PUBLIC_URL")
+                .filter(|url| !url.is_empty())
+                .map(|url| origin(&url).ok_or(ConfigError::Invalid("PUBLIC_URL")))
+                .transpose()?,
         })
     }
+}
+
+/// Only the scheme, host and port, because a product cannot run under a path.
+fn origin(url: &str) -> Option<String> {
+    let url: Uri = url.parse().ok()?;
+    let scheme = url.scheme_str()?;
+    let default_port = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    if url.path() != "/" || url.query().is_some() || url.authority()?.as_str().contains('@') {
+        return None;
+    }
+    let host = url.host()?.to_lowercase();
+    Some(match url.port_u16().filter(|port| *port != default_port) {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
 }
 
 #[cfg(test)]
@@ -61,6 +88,24 @@ mod tests {
         let config = load(DATABASE, Some("127.0.0.1:4100")).unwrap();
         assert_eq!(config.listen_addr.port(), 4100);
         assert_eq!(config.database.get_database(), Some("polder"));
+    }
+
+    #[test]
+    fn a_public_url_is_an_address_without_a_path() {
+        for (url, expected) in [
+            (
+                "https://On-Call.acme.example/",
+                Some("https://on-call.acme.example"),
+            ),
+            ("https://acme.example:443", Some("https://acme.example")),
+            ("http://localhost:4100", Some("http://localhost:4100")),
+            ("https://acme.example/on-call", None),
+            ("https://me@acme.example", None),
+            ("ftp://acme.example", None),
+            ("acme.example", None),
+        ] {
+            assert_eq!(origin(url).as_deref(), expected, "{url}");
+        }
     }
 
     #[test]

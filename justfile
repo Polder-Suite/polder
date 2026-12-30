@@ -5,15 +5,15 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 default:
     @just --list
 
-# Start Postgres and give this worktree its own database and port
+# Start Postgres, give this worktree its own database and port, and install the web packages
 setup:
     @cargo run --quiet --locked --package xtask -- setup
 
-# Check formatting and lints
+# Check formatting, lints and types
 check:
     @cargo run --quiet --locked --package xtask -- check
 
-# Run all tests
+# Build the screens and run all tests
 test:
     @cargo run --quiet --locked --package xtask -- test
 
