@@ -12,20 +12,20 @@ You need [Rust](https://rustup.rs), [just](https://just.systems) and Docker. On 
 just setup
 just check
 just test
-just run
+just run on-call
 ```
 
-`just setup` writes a database URL and a port to `.env`. While `just run` is active, `/health` on that port answers with `{"status":"ok"}`.
+`just setup` writes a database URL and a port for every product to `.env`. While a product runs, `/health` on its port answers with `{"status":"ok"}`.
 
 ### Try the API
 
-Make a token. This also creates the workspace and the person:
+There are two products so far: `on-call` and `catalog`. Make a token for one of them. This also creates the workspace and the person:
 
 ```
-just run token acme person noor events:write,alerts:read,alerts:write,people:write,schedules:read,schedules:write,policies:read,policies:write
+just run on-call token acme person noor all
 ```
 
-Start the server with `just run` and send the token as `Authorization: Bearer {token}`. `docs/api-design.md` describes the calls. The same token works for MCP on `/mcp`.
+Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. `docs/api-design.md` describes the calls. The same token works for MCP on `/mcp`.
 
 On-call decides who must be paged and stores that, but does not send messages or make calls yet.
 

@@ -13,12 +13,12 @@ use polder_core::{
     error::ApiError,
     http::{Body, check_key, check_version, etag},
     id,
+    people::check_people,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
-use super::check_people;
 use crate::rotation::{Override, Rotation};
 
 pub async fn get(

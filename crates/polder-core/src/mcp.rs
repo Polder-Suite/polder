@@ -9,6 +9,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{auth::Actor, error::ApiError};
@@ -119,6 +120,13 @@ fn list(server: &impl ToolServer) -> Value {
         })
         .collect();
     json!({ "tools": tools })
+}
+
+/// Reads the arguments of a tool.
+pub fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, ApiError> {
+    serde_json::from_value(arguments).map_err(|error| {
+        ApiError::invalid(error.to_string(), "Check the arguments against the schema")
+    })
 }
 
 fn success(id: Value, result: Value) -> Response {

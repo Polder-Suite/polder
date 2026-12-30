@@ -1,0 +1,117 @@
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use chrono::{DateTime, Utc};
+use polder_core::{
+    audit,
+    auth::Actor,
+    error::ApiError,
+    http::{Body, Query},
+    id,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::PgPool;
+
+use crate::services::{Page, unknown};
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Change {
+    pub id: String,
+    pub service: String,
+    pub at: DateTime<Utc>,
+    pub title: String,
+    pub version: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewChange {
+    title: String,
+    version: Option<String>,
+    url: Option<String>,
+    /// Now, when it is left out.
+    at: Option<DateTime<Utc>>,
+}
+
+pub async fn add(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path(service): Path<String>,
+    Body(new): Body<NewChange>,
+) -> Result<(StatusCode, Json<Change>), ApiError> {
+    actor.require("changes:write")?;
+    let mut transaction = pool.begin().await?;
+    let change: Option<Change> = sqlx::query_as(
+        "INSERT INTO changes (id, workspace_id, service, at, title, version, url)
+         SELECT $1, workspace_id, key, $4, $5, $6, $7 FROM services
+         WHERE workspace_id = $2 AND key = $3
+         RETURNING id, service, at, title, version, url",
+    )
+    .bind(id::new("chg"))
+    .bind(&actor.workspace_id)
+    .bind(&service)
+    .bind(new.at.unwrap_or_else(Utc::now))
+    .bind(&new.title)
+    .bind(&new.version)
+    .bind(&new.url)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let change = change.ok_or_else(|| unknown(&service))?;
+    audit::record(
+        &mut transaction,
+        &actor,
+        "change.added",
+        &service,
+        json!({ "id": change.id }),
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok((StatusCode::CREATED, Json(change)))
+}
+
+#[derive(Deserialize)]
+pub struct Filter {
+    pub since: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+    pub service: Option<String>,
+    pub limit: Option<i64>,
+    pub cursor: Option<String>,
+}
+
+pub async fn list(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Page<Change>>, ApiError> {
+    find(&pool, &actor, filter).await.map(Json)
+}
+
+/// Newest first.
+pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<Change>, ApiError> {
+    actor.require("services:read")?;
+    let limit = filter.limit.unwrap_or(50).clamp(1, 200);
+    let mut items: Vec<Change> = sqlx::query_as(
+        "SELECT id, service, at, title, version, url FROM changes
+         WHERE workspace_id = $1 AND ($2::timestamptz IS NULL OR at >= $2)
+           AND ($3::timestamptz IS NULL OR at <= $3) AND ($4::text IS NULL OR service = $4)
+           AND ($5::text IS NULL OR (at, id) <
+                (SELECT at, id FROM changes WHERE workspace_id = $1 AND id = $5))
+         ORDER BY at DESC, id DESC LIMIT $6",
+    )
+    .bind(&actor.workspace_id)
+    .bind(filter.since)
+    .bind(filter.until)
+    .bind(filter.service)
+    .bind(filter.cursor)
+    .bind(limit + 1)
+    .fetch_all(pool)
+    .await?;
+    let more = items.len() as i64 > limit;
+    items.truncate(limit as usize);
+    let next_cursor = items.last().filter(|_| more).map(|item| item.id.clone());
+    Ok(Page { items, next_cursor })
+}

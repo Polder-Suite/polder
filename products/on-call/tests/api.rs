@@ -1,129 +1,28 @@
 #![allow(clippy::unwrap_used)]
 
-use axum::{
-    Router,
-    body::{Body, to_bytes},
-    http::{HeaderMap, Request, StatusCode, header},
-};
+use std::ops::Deref;
+
+use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
-use polder_core::auth::{ActorKind, NewToken, create_token};
-use polder_on_call::worker::tick;
+use polder_core::auth::ActorKind;
+use polder_on_call::{PRODUCT, worker::tick};
+use polder_testing::token;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt;
 
-const ALL: [&str; 9] = [
-    "events:write",
-    "alerts:read",
-    "alerts:write",
-    "people:read",
-    "people:write",
-    "schedules:read",
-    "schedules:write",
-    "policies:read",
-    "policies:write",
-];
+struct Api(polder_testing::Api);
 
-struct Api {
-    pool: PgPool,
-    router: Router,
-    noor: String,
-    eva: String,
-    agent: String,
-    service: String,
-}
+impl Deref for Api {
+    type Target = polder_testing::Api;
 
-struct Answer {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: Value,
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Api {
-    /// A workspace with Noor and Eva, an agent for Noor and a monitoring tool.
     async fn new(pool: PgPool) -> Self {
-        polder_core::database::migrate(&pool, polder_on_call::migrations())
-            .await
-            .unwrap();
-        for (id, name) in [("wsp_1", "acme"), ("wsp_2", "other")] {
-            sqlx::query("INSERT INTO workspaces (id, name) VALUES ($1, $2)")
-                .bind(id)
-                .bind(name)
-                .execute(&pool)
-                .await
-                .unwrap();
-            for key in ["noor", "eva"] {
-                sqlx::query(
-                    "INSERT INTO people (id, workspace_id, key, name) VALUES ($1, $2, $3, $3)",
-                )
-                .bind(format!("per_{id}_{key}"))
-                .bind(id)
-                .bind(key)
-                .execute(&pool)
-                .await
-                .unwrap();
-            }
-        }
-        Self {
-            noor: token(&pool, "wsp_1", ActorKind::Person, Some("noor"), &ALL).await,
-            eva: token(&pool, "wsp_1", ActorKind::Person, Some("eva"), &ALL).await,
-            agent: token(&pool, "wsp_1", ActorKind::Agent, Some("noor"), &ALL).await,
-            service: token(&pool, "wsp_1", ActorKind::Service, None, &ALL).await,
-            router: polder_on_call::router(pool.clone()),
-            pool,
-        }
-    }
-
-    async fn send(
-        &self,
-        token: &str,
-        method: &str,
-        path: &str,
-        headers: &[(&str, &str)],
-        body: Value,
-    ) -> Answer {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header(header::CONTENT_TYPE, "application/json");
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        let request = request.body(Body::from(body.to_string())).unwrap();
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let (parts, body) = response.into_parts();
-        let body = to_bytes(body, usize::MAX).await.unwrap();
-        Answer {
-            status: parts.status,
-            headers: parts.headers,
-            body: serde_json::from_slice(&body).unwrap_or(Value::Null),
-        }
-    }
-
-    async fn get(&self, path: &str) -> Answer {
-        self.send(&self.noor, "GET", path, &[], Value::Null).await
-    }
-
-    async fn put(&self, path: &str, body: Value) -> Answer {
-        self.send(&self.noor, "PUT", path, &[], body).await
-    }
-
-    async fn post(&self, token: &str, path: &str, body: Value) -> Answer {
-        self.send(token, "POST", path, &[], body).await
-    }
-
-    async fn tool(&self, token: &str, name: &str, arguments: Value) -> (bool, Value) {
-        let params = json!({ "name": name, "arguments": arguments });
-        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
-        let answer = self.post(token, "/mcp", body).await;
-        assert_eq!(answer.status, StatusCode::OK);
-        let result = &answer.body["result"];
-        let text = result["content"][0]["text"].as_str().unwrap();
-        (
-            result["isError"].as_bool().unwrap(),
-            serde_json::from_str(text).unwrap(),
-        )
+        Self(polder_testing::Api::new(&PRODUCT, pool).await)
     }
 
     /// Noor first, Eva after five minutes. Handles every service.
@@ -155,25 +54,6 @@ impl Api {
         let now = Utc::now() + TimeDelta::minutes(minutes) + TimeDelta::seconds(10);
         tick(&self.pool, now).await.unwrap();
     }
-}
-
-async fn token(
-    pool: &PgPool,
-    workspace_id: &str,
-    kind: ActorKind,
-    person_key: Option<&str>,
-    permissions: &[&str],
-) -> String {
-    let permissions: Vec<String> = permissions.iter().map(|p| (*p).to_owned()).collect();
-    let new = NewToken {
-        workspace_id,
-        name: "test",
-        kind,
-        person_key,
-        permissions: &permissions,
-    };
-    let mut connection = pool.acquire().await.unwrap();
-    create_token(&mut connection, new).await.unwrap()
 }
 
 fn event() -> Value {
@@ -241,7 +121,14 @@ async fn a_workspace_cannot_see_or_change_another(pool: PgPool) {
     let api = Api::new(pool).await;
     api.add_policy().await;
     let id = api.trigger().await;
-    let other = token(&api.pool, "wsp_2", ActorKind::Person, Some("noor"), &ALL).await;
+    let other = token(
+        &api.pool,
+        "wsp_2",
+        ActorKind::Person,
+        Some("noor"),
+        PRODUCT.permissions,
+    )
+    .await;
     let list = api
         .send(&other, "GET", "/v1/alerts", &[], Value::Null)
         .await;

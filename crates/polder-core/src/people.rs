@@ -1,20 +1,29 @@
-use axum::{
-    Json,
-    extract::{Path, State},
-};
-use polder_core::{
+//! The people in a workspace.
+
+use crate::{
     audit,
     auth::Actor,
     error::ApiError,
     http::{Body, check_key},
     id,
 };
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    routing::{get, put as put_route},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+
+pub(crate) fn routes() -> Router<PgPool> {
+    Router::new()
+        .route("/people", get(list))
+        .route("/people/{key}", put_route(put))
+}
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Person {
+struct Person {
     id: String,
     key: String,
     name: String,
@@ -23,12 +32,12 @@ pub struct Person {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct NewPerson {
+struct NewPerson {
     name: String,
     email: Option<String>,
 }
 
-pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
     actor.require("people:read")?;
     let people: Vec<Person> = sqlx::query_as(
         "SELECT id, key, name, email FROM people WHERE workspace_id = $1 ORDER BY key",
@@ -39,7 +48,7 @@ pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value
     Ok(Json(json!({ "items": people, "next_cursor": null })))
 }
 
-pub async fn put(
+async fn put(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(key): Path<String>,
@@ -68,4 +77,29 @@ pub async fn put(
     audit::record(&mut transaction, &actor, "person.saved", &key, json!(new)).await?;
     transaction.commit().await?;
     Ok(Json(person))
+}
+
+/// Every name must be a person in this workspace.
+pub async fn check_people(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    keys: &[String],
+) -> Result<(), ApiError> {
+    let missing: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT key FROM unnest($2::text[]) AS key
+         WHERE NOT EXISTS
+            (SELECT 1 FROM people WHERE people.workspace_id = $1 AND people.key = key.key)
+         ORDER BY key",
+    )
+    .bind(workspace_id)
+    .bind(keys)
+    .fetch_all(connection)
+    .await?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::invalid(
+        format!("Unknown people: {}", missing.join(", ")),
+        "Add them first with PUT /v1/people/{key}",
+    ))
 }

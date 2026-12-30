@@ -9,12 +9,12 @@ use polder_core::{
     auth::Actor,
     error::ApiError,
     http::{Body, check_key, check_version, etag},
+    people::check_people,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
-use super::check_people;
 use crate::escalation::{Step, Target};
 
 const LONGEST_WAIT_MINUTES: u32 = 7 * 24 * 60;

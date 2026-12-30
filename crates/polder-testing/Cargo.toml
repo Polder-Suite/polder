@@ -1,0 +1,16 @@
+[package]
+name = "polder-testing"
+description = "Helpers for the integration tests of the Polder products"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+polder-core.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tower = { workspace = true, features = ["util"] }

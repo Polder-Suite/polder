@@ -1,5 +1,4 @@
-//! The logic behind `just setup`, `just check` and `just test`.
-//! Prints nothing on success, and the output of the failed command on failure.
+//! The logic behind the `just` commands. All except `run` print nothing on success, and the output of the failed command on failure.
 //! Has no dependencies, so that it builds fast.
 
 use std::{
@@ -14,17 +13,38 @@ type Result<T> = std::result::Result<T, String>;
 const FIRST_PORT: u16 = 4100;
 const PORT_COUNT: u16 = 900;
 
+struct Product {
+    name: &'static str,
+    /// For its variables in `.env`.
+    prefix: &'static str,
+    database_suffix: &'static str,
+}
+
+const PRODUCTS: [Product; 2] = [
+    Product {
+        name: "on-call",
+        prefix: "",
+        database_suffix: "",
+    },
+    Product {
+        name: "catalog",
+        prefix: "CATALOG_",
+        database_suffix: "_catalog",
+    },
+];
+
 /// Set this to use an existing Postgres instead of the one in `compose.yaml`.
 const POSTGRES_VARIABLE: &str = "POLDER_DEV_POSTGRES";
 const COMPOSE_POSTGRES: &str = "postgres://polder:polder@127.0.0.1:54329";
 
 fn main() -> ExitCode {
-    let task = std::env::args().nth(1).unwrap_or_default();
-    let result = match task.as_str() {
-        "setup" => setup(),
-        "check" => check(),
-        "test" => cargo(&["test", "--workspace", "--locked", "--quiet"]),
-        _ => Err("usage: cargo run -p xtask -- <setup|check|test>".to_owned()),
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let result = match arguments.first().map(String::as_str) {
+        Some("setup") => setup(),
+        Some("check") => check(),
+        Some("run") if arguments.len() > 1 => run_product(&arguments[1], &arguments[2..]),
+        Some("test") => cargo(&["test", "--workspace", "--locked", "--quiet"]),
+        _ => Err("usage: cargo run -p xtask -- <setup|check|test|run PRODUCT>".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -52,35 +72,81 @@ fn check() -> Result<()> {
 fn setup() -> Result<()> {
     let root = root()?;
     let postgres = Postgres::start()?;
-
-    let database = database_name(&root);
-    let exists = postgres.query(&format!(
-        "SELECT 1 FROM pg_database WHERE datname = '{database}'"
-    ))?;
-    if exists.trim().is_empty() {
-        postgres.query(&format!("CREATE DATABASE {database}"))?;
-    }
-
     let env_file = root.join(".env");
-    let old = if env_file.exists() {
+    let mut env = if env_file.exists() {
         fs::read_to_string(&env_file)
             .map_err(|error| format!("cannot read {}: {error}", env_file.display()))?
     } else {
-        format!("LISTEN_ADDR=127.0.0.1:{}\n", pick_port(&root)?)
+        String::new()
     };
-    let new = with_database_url(&old, &format!("{}/{database}", postgres.url()));
-    fs::write(&env_file, new)
+    let mut taken = other_worktree_ports()?;
+    taken.extend(ports_in(&env));
+    for product in &PRODUCTS {
+        let database = format!("{}{}", database_name(&root), product.database_suffix);
+        let exists = postgres.query(&format!(
+            "SELECT 1 FROM pg_database WHERE datname = '{database}'"
+        ))?;
+        if exists.trim().is_empty() {
+            postgres.query(&format!("CREATE DATABASE {database}"))?;
+        }
+        let name = format!("{}DATABASE_URL", product.prefix);
+        env = with_variable(&env, &name, &format!("{}/{database}", postgres.url()));
+        let name = format!("{}LISTEN_ADDR", product.prefix);
+        if variable(&env, &name).is_none() {
+            let port = pick_port(&root, &taken)?;
+            taken.push(port);
+            env = with_variable(&env, &name, &format!("127.0.0.1:{port}"));
+        }
+    }
+    fs::write(&env_file, env)
         .map_err(|error| format!("cannot write {}: {error}", env_file.display()))
 }
 
-/// Sets `DATABASE_URL` and keeps every other line.
-fn with_database_url(env: &str, url: &str) -> String {
-    let mut result = format!("DATABASE_URL={url}\n");
-    for line in env.lines().filter(|l| !l.starts_with("DATABASE_URL=")) {
-        result.push_str(line);
-        result.push('\n');
+/// Starts a product with its own database and port, and shows its output.
+fn run_product(name: &str, arguments: &[String]) -> Result<()> {
+    let product = PRODUCTS
+        .iter()
+        .find(|product| product.name == name)
+        .ok_or_else(|| {
+            let names: Vec<&str> = PRODUCTS.iter().map(|product| product.name).collect();
+            format!("there is no product {name:?}, use {}", names.join(" or "))
+        })?;
+    let mut command = Command::new("cargo");
+    command
+        .args(["run", "--quiet", "--locked", "--package"])
+        .arg(format!("polder-{name}"))
+        .arg("--")
+        .args(arguments);
+    for variable in ["DATABASE_URL", "LISTEN_ADDR"] {
+        let source = format!("{}{variable}", product.prefix);
+        let value = std::env::var(&source)
+            .map_err(|_| format!("{source} is not set, run `just setup` first"))?;
+        command.env(variable, value);
     }
-    result
+    let status = command
+        .status()
+        .map_err(|error| format!("cannot run cargo: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("polder-{name} stopped with {status}"))
+    }
+}
+
+fn variable<'a>(env: &'a str, name: &str) -> Option<&'a str> {
+    env.lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+}
+
+/// Sets one variable and keeps every other line.
+fn with_variable(env: &str, name: &str, value: &str) -> String {
+    let new = format!("{name}={value}");
+    let mut lines: Vec<&str> = env.lines().collect();
+    match lines.iter_mut().find(|line| variable(line, name).is_some()) {
+        Some(line) => *line = &new,
+        None => lines.push(&new),
+    }
+    lines.join("\n") + "\n"
 }
 
 /// The server that holds the development databases.
@@ -153,8 +219,7 @@ fn database_name(root: &Path) -> String {
 
 /// Starts from a port based on the path, then skips ports that are in use now
 /// or belong to another worktree.
-fn pick_port(root: &Path) -> Result<u16> {
-    let taken = other_worktree_ports()?;
+fn pick_port(root: &Path, taken: &[u16]) -> Result<u16> {
     let start = (hash(root) % u64::from(PORT_COUNT)) as u16;
     (0..PORT_COUNT)
         .map(|step| FIRST_PORT + (start + step) % PORT_COUNT)
@@ -168,15 +233,16 @@ fn other_worktree_ports() -> Result<Vec<u16>> {
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "))
         .filter_map(|path| fs::read_to_string(Path::new(path).join(".env")).ok())
-        .filter_map(|env| port_in(&env))
+        .flat_map(|env| ports_in(&env))
         .collect())
 }
 
-fn port_in(env: &str) -> Option<u16> {
+fn ports_in(env: &str) -> Vec<u16> {
     env.lines()
-        .find_map(|line| line.strip_prefix("LISTEN_ADDR="))
-        .and_then(|address| address.rsplit(':').next())
-        .and_then(|port| port.trim().parse().ok())
+        .filter_map(|line| line.split_once("LISTEN_ADDR="))
+        .filter_map(|(_, address)| address.rsplit(':').next())
+        .filter_map(|port| port.trim().parse().ok())
+        .collect()
 }
 
 /// FNV-1a: small, and the same in every Rust version, unlike the standard hasher.
@@ -233,12 +299,13 @@ mod tests {
     }
 
     #[test]
-    fn changes_only_the_database_url() {
-        let env = "DATABASE_URL=old\nLISTEN_ADDR=127.0.0.1:4321\nRUST_LOG=debug\n";
+    fn changes_only_one_variable() {
+        let env = "CATALOG_DATABASE_URL=x\nDATABASE_URL=old\nRUST_LOG=debug\n";
         assert_eq!(
-            with_database_url(env, "new"),
-            "DATABASE_URL=new\nLISTEN_ADDR=127.0.0.1:4321\nRUST_LOG=debug\n"
+            with_variable(env, "DATABASE_URL", "new"),
+            "CATALOG_DATABASE_URL=x\nDATABASE_URL=new\nRUST_LOG=debug\n"
         );
+        assert_eq!(with_variable("", "A", "1"), "A=1\n");
     }
 
     #[test]
@@ -250,9 +317,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_port_from_an_env_file() {
-        let env = "DATABASE_URL=postgres://x:1/y\nLISTEN_ADDR=127.0.0.1:4321\n";
-        assert_eq!(port_in(env), Some(4321));
-        assert_eq!(port_in("DATABASE_URL=x"), None);
+    fn reads_every_port_from_an_env_file() {
+        let env = "DATABASE_URL=postgres://x:1/y\nLISTEN_ADDR=127.0.0.1:4321\n\
+                   CATALOG_LISTEN_ADDR=127.0.0.1:4322\n";
+        assert_eq!(ports_in(env), [4321, 4322]);
+        assert_eq!(ports_in("DATABASE_URL=x"), []);
     }
 }

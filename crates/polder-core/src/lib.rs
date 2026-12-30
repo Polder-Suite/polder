@@ -10,3 +10,5 @@ pub mod id;
 pub mod idempotency;
 pub mod logging;
 pub mod mcp;
+pub mod people;
+pub mod server;

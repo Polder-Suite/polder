@@ -74,6 +74,14 @@ impl IntoResponse for ApiError {
 /// The cause goes to the log, never to the caller.
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
+        // Postgres cannot store the null character in text or in JSON.
+        let code = error.as_database_error().and_then(|error| error.code());
+        if matches!(code.as_deref(), Some("22021" | "22P05")) {
+            return Self::invalid(
+                "The text contains a character that cannot be stored",
+                "Remove null characters",
+            );
+        }
         tracing::error!(%error, "Database error");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

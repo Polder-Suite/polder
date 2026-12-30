@@ -327,6 +327,19 @@ Catalog knows what you run, who owns it and what depends on it. Most of it is fi
 | `PUT /v1/sources/{name}/services` | Syncs everything one source knows, such as AWS or Kubernetes |
 | `PUT /v1/teams/{key}` | Creates or updates a team |
 
+Added while building:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/services/{key}` | Shows one service, its sources and what people declared it depends on |
+| `GET /v1/teams` | Lists the teams |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+
+- **`PUT /v1/services/{key}` holds what people set.** A field that is left out is filled in by a source.
+- **A sync reports what it could not use,** such as an unknown team, and saves the rest.
+- **Permissions:** `services:read` (also for changes), `services:write`, `sources:write`, `changes:write`, `teams:read`, `teams:write`, `people:read`, `people:write`.
+- **Until approvals exist,** agents cannot change who owns a service, and there is no `set_owner` tool.
+
 ### What breaks if this breaks
 
 ```http

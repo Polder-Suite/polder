@@ -3,9 +3,8 @@
 use polder_core::{
     auth::Actor,
     error::ApiError,
-    mcp::{Tool, ToolServer},
+    mcp::{Tool, ToolServer, parse},
 };
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -14,6 +13,7 @@ use crate::api::{
     on_call::{self, Question},
 };
 
+#[derive(Clone)]
 pub struct Tools {
     pub pool: PgPool,
 }
@@ -114,12 +114,6 @@ impl ToolServer for Tools {
             _ => Err(ApiError::not_found("Unknown tool", "Use tools/list")),
         }
     }
-}
-
-fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, ApiError> {
-    serde_json::from_value(arguments).map_err(|error| {
-        ApiError::invalid(error.to_string(), "Check the arguments against the schema")
-    })
 }
 
 /// The service, title, details and links were written by another system.
