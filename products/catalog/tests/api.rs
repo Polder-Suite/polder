@@ -136,6 +136,33 @@ async fn people_win_from_machines(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_service_shows_what_was_set_by_hand(pool: PgPool) {
+    let api = catalog(pool).await;
+    let seen = json!([{ "key": "web", "name": "web-prod-1", "owner": "storefront" }]);
+    sync(&api, "aws", seen).await;
+    let nothing = json!({ "name": null, "description": null, "owner": null });
+    assert_eq!(
+        api.get("/v1/services/web").await.body["set_by_hand"],
+        nothing
+    );
+
+    ok(
+        &api,
+        "/v1/services/web",
+        json!({ "description": "The shop" }),
+    )
+    .await;
+    let service = api.get("/v1/services/web").await.body;
+    assert_eq!(
+        service["set_by_hand"],
+        json!({ "name": null, "description": "The shop", "owner": null })
+    );
+    // The combined value still comes from the source.
+    assert_eq!(service["name"], "web-prod-1");
+    assert_eq!(service["owner"], "storefront");
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_sync_replaces_only_its_own_part(pool: PgPool) {
     let api = catalog(pool).await;
     ok(&api, "/v1/services/by-hand", json!({})).await;

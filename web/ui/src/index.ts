@@ -35,13 +35,7 @@ export {
 } from './components/display';
 export { Dialog, type DialogProps } from './components/Dialog';
 export { PageHeader, EmptyState, LoadingState, ErrorState, Loaded } from './components/states';
-export {
-  AlertRow,
-  ServiceTile,
-  OnCallSchedule,
-  type AlertRowProps,
-  type ServiceTileProps,
-  type OnCallScheduleProps,
-  type Shift,
-} from './components/domain';
+export { AlertRow, type AlertRowProps } from './components/AlertRow';
+export { OnCallSchedule, type OnCallScheduleProps, type Shift } from './components/OnCallSchedule';
+export { ServiceTile, type ServiceTileProps } from './components/domain';
 export { Time } from './components/Time';

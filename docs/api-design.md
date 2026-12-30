@@ -358,7 +358,7 @@ Added while building:
 | `GET /v1/teams` | Lists the teams |
 | `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
 
-- **`PUT /v1/services/{key}` holds what people set.** A field that is left out is filled in by a source.
+- **`PUT /v1/services/{key}` holds what people set.** A field that is left out is filled in by a source. `GET /v1/services/{key}` shows what people set in `set_by_hand`, with `null` for what they left out.
 - **A sync reports what it could not use,** such as an unknown team, and saves the rest.
 - **Permissions:** `services:read` (also for changes), `services:write`, `sources:write`, `changes:write`, `teams:read`, `teams:write`, `people:read`, `people:write`.
 - **Until approvals exist,** agents cannot change who owns a service, and there is no `set_owner` tool.

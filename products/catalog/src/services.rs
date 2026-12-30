@@ -108,7 +108,11 @@ pub async fn get(
     .bind(&key)
     .fetch_all(&mut *connection)
     .await?;
+    // What `PUT` stored, so that a form can send it back without fixing what sources say.
+    // Read after the version: a save in between then makes `If-Match` fail.
+    let set = set_by_hand(&mut connection, &actor.workspace_id, &key).await?;
     let mut body = json!(service);
+    body["set_by_hand"] = json!(set);
     body["sources"] = json!(sources);
     body["depends_on"] = json!(declared);
     Ok((etag(version), Json(body)))
@@ -149,20 +153,7 @@ pub async fn save(
     lock_workspace(&mut transaction, &actor.workspace_id).await?;
     let before = read(&mut transaction, &actor.workspace_id, key).await?;
     check_version(headers, before.as_ref().map(|(_, version)| *version))?;
-    let set: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT name, description, owner FROM services WHERE workspace_id = $1 AND key = $2",
-    )
-    .bind(&actor.workspace_id)
-    .bind(key)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let set = set.map_or_else(NewService::default, |(name, description, owner)| {
-        NewService {
-            name,
-            description,
-            owner,
-        }
-    });
+    let set = set_by_hand(&mut transaction, &actor.workspace_id, key).await?;
     let new = change(set);
     if let Some(owner) = &new.owner {
         let missing = unknown_teams(&mut transaction, &actor.workspace_id, &[owner]).await?;
@@ -493,6 +484,30 @@ async fn read(
             .fetch_optional(connection)
             .await?;
     Ok(row.map(|row| (row.service, row.version)))
+}
+
+/// Empty fields for a service that does not exist.
+async fn set_by_hand(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    key: &str,
+) -> Result<NewService, sqlx::Error> {
+    let set: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT name, description, owner FROM services WHERE workspace_id = $1 AND key = $2",
+    )
+    .bind(workspace_id)
+    .bind(key)
+    .fetch_optional(connection)
+    .await?;
+    Ok(
+        set.map_or_else(NewService::default, |(name, description, owner)| {
+            NewService {
+                name,
+                description,
+                owner,
+            }
+        }),
+    )
 }
 
 async fn unknown_teams(

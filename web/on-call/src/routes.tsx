@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react';
 import { PeoplePage, type NavItem, type Route } from '@polder/ui';
+import { DeliveryNotice } from './common';
 import { AlertPage } from './pages/AlertPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { PoliciesPage } from './pages/PoliciesPage';
@@ -13,12 +15,22 @@ export const nav: NavItem[] = [
   { label: 'People', icon: 'people', href: '/people' },
 ];
 
+/** Every page of On-call says that nothing is sent to a phone yet. */
+function withNotice(page: ReactNode) {
+  return (
+    <>
+      <DeliveryNotice />
+      {page}
+    </>
+  );
+}
+
 export const routes: Route[] = [
-  { path: '/', render: () => <AlertsPage /> },
-  { path: '/alerts/:id', render: ({ id }) => <AlertPage id={id!} /> },
-  { path: '/schedules', render: () => <SchedulesPage /> },
-  { path: '/schedules/:id', render: ({ id }) => <SchedulePage id={id!} /> },
-  { path: '/policies', render: () => <PoliciesPage /> },
-  { path: '/policies/:id', render: ({ id }) => <PolicyPage id={id!} /> },
-  { path: '/people', render: () => <PeoplePage /> },
+  { path: '/', render: () => withNotice(<AlertsPage />) },
+  { path: '/alerts/:id', render: ({ id }) => withNotice(<AlertPage id={id!} />) },
+  { path: '/schedules', render: () => withNotice(<SchedulesPage />) },
+  { path: '/schedules/:id', render: ({ id }) => withNotice(<SchedulePage id={id!} />) },
+  { path: '/policies', render: () => withNotice(<PoliciesPage />) },
+  { path: '/policies/:id', render: ({ id }) => withNotice(<PolicyPage id={id!} />) },
+  { path: '/people', render: () => withNotice(<PeoplePage />) },
 ];

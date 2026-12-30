@@ -1,0 +1,84 @@
+/** The JSON of the On-call API. */
+
+export type Status = 'triggered' | 'acknowledged' | 'resolved';
+export type Severity = 1 | 2 | 3 | 4;
+
+export interface Alert {
+  id: string;
+  service: string;
+  status: Status;
+  severity: Severity;
+  title: string;
+  details: unknown;
+  links: string[];
+  event_count: number;
+  triggered_at: string;
+  acknowledged_at: string | null;
+  acknowledged_by: string | null;
+  resolved_at: string | null;
+  next_step_at: string | null;
+}
+
+export interface Entry {
+  at: string;
+  kind: string;
+  person: string | null;
+  details: { actor?: string; step?: number; notify?: Method[]; event?: string };
+}
+
+export interface Rotation {
+  name: string;
+  time_zone: string;
+  /** `2027-01-04` */
+  starts_on: string;
+  /** `09:00:00` */
+  handoff_time: string;
+  shift_days: number;
+  people: string[];
+}
+
+/** One item of `GET /v1/schedules`. */
+export interface Schedule {
+  id: string;
+  name: string;
+  time_zone: string;
+  shift_days: number;
+  people: string[];
+  now: { person: string; until: string | null } | null;
+}
+
+export interface Planned {
+  person: string;
+  from: string;
+  until: string;
+  override_id: string | null;
+}
+
+export type Method = 'push' | 'sms' | 'call';
+
+export const METHODS: { value: Method; label: string }[] = [
+  { value: 'push', label: 'Push' },
+  { value: 'sms', label: 'Text' },
+  { value: 'call', label: 'Call' },
+];
+
+export type Step = { after_minutes: number; notify: Method[] } & (
+  | { person: string; schedule?: never }
+  | { schedule: string; person?: never }
+);
+
+export interface Policy {
+  name: string;
+  services: string[];
+  default: boolean;
+  steps: Step[];
+}
+
+export type ListedPolicy = Policy & { id: string };
+
+export interface OnCallAnswer {
+  service: string;
+  at: string;
+  policy: string;
+  steps: { after_minutes: number; person: string | null; until: string | null }[];
+}

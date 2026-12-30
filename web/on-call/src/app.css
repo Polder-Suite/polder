@@ -1,1 +1,66 @@
 /* Styles that only On-call needs. Components from @polder/ui bring their own. */
+.pl-main h2 { font-size: 20px; line-height: 26px; letter-spacing: -0.01em; }
+.pl-main .pl-state h2, .pl-main .pl-pagehead h2 { font-size: 16px; line-height: 22px; }
+
+.oc-notice { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--progress-subtle); color: var(--progress-ink); }
+
+.oc-list, .oc-alerts, .oc-cards, .oc-chain, .oc-timeline, .oc-shifts, .oc-order { list-style: none; margin: 0; padding: 0; }
+.oc-list { display: flex; flex-direction: column; gap: var(--space-3); overflow-wrap: anywhere; }
+.oc-alerts { border-top: 1px solid var(--border); }
+.oc-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+.oc-filter .pl-field { flex: 1 1 180px; max-width: 320px; }
+.oc-filter .pl-btn { min-height: 36px; }
+
+.oc-panel { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-panel); background: var(--surface); overflow-wrap: anywhere; }
+.pl-main .oc-panel h2, .pl-main .oc-card h2 { font-size: 16px; line-height: 22px; }
+.oc-who { display: flex; align-items: center; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+
+.oc-hero { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-5); border-radius: 20px 20px 20px 0; background: var(--action-subtle); }
+.oc-hero > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+
+.oc-steps { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5); border-radius: 20px 20px 20px 0; background: var(--action-subtle); }
+.oc-steps ol { margin: 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); }
+.oc-steps li > span { display: inline-block; min-width: min(100%, 360px); margin-right: var(--space-3); }
+
+.oc-timeline li { display: grid; grid-template-columns: 112px 28px minmax(0, 1fr); gap: var(--space-3); align-items: start; padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+.oc-timeline li:last-child { border-bottom: 0; }
+.oc-timeline p { padding-top: 4px; overflow-wrap: anywhere; }
+.oc-timeline__time { padding-top: 4px; color: var(--ink-muted); font: 500 12px/20px var(--font-mono); }
+.oc-timeline__icon { display: grid; place-items: center; width: 28px; height: 28px; color: var(--ink-muted); }
+
+.oc-facts { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.oc-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+.oc-facts dt { color: var(--ink-muted); }
+.oc-facts dd { margin: 0; min-width: 0; font-weight: 600; white-space: pre-wrap; }
+.oc-json { margin: 0; max-height: 320px; overflow: auto; font: 500 13px/20px var(--font-mono); white-space: pre-wrap; }
+
+.oc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-4); }
+.oc-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-panel) var(--radius-panel) var(--radius-panel) 0; overflow-wrap: anywhere; }
+
+.oc-week { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.oc-week h2 { flex: 1 1 260px; }
+.oc-shift { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
+.oc-shift--override { border: 2px dashed var(--border-strong); border-radius: var(--radius-control); margin: var(--space-1) 0; }
+.oc-shift__who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex: 1 1 220px; }
+
+.oc-section { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.oc-section p { flex-basis: 100%; overflow-wrap: anywhere; }
+.oc-chain { max-width: 760px; }
+.oc-chain li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--space-4); }
+.oc-chain__when { padding-top: var(--space-4); font-weight: 600; }
+.oc-chain__card { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: 14px 14px 14px 0; }
+
+.oc-form { max-width: 560px; }
+.oc-fieldset { margin: 0; padding: var(--space-3); min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-panel); }
+.oc-fieldset legend { padding: 0 var(--space-1); font-weight: 700; }
+.oc-order li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.oc-order li > span { flex: 1 1 100%; overflow-wrap: anywhere; font-weight: 600; }
+.oc-error { color: var(--danger-ink); font-size: 12px; line-height: 16px; }
+
+@media (max-width: 720px) {
+  .oc-chain li { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .oc-chain__when { padding-top: 0; }
+  .oc-timeline li { grid-template-columns: 28px minmax(0, 1fr); }
+  .oc-timeline__time { grid-column: 1 / -1; padding-top: 0; }
+  .oc-hero { padding: var(--space-4); }
+}

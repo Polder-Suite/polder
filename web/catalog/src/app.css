@@ -1,1 +1,74 @@
 /* Styles that only Catalog needs. Components from @polder/ui bring their own. */
+.cat-wrap { overflow-wrap: anywhere; min-width: 0; }
+.cat-plain, .cat-services, .cat-teams, .cat-changes, .cat-impact, .cat-map ul { list-style: none; margin: 0; padding: 0; }
+.cat-plain { display: flex; flex-direction: column; gap: var(--space-2); }
+
+.cat-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.cat-filters > * { flex: 0 1 220px; min-width: 0; }
+.cat-filters__search { flex: 1 1 260px; }
+.cat-filters .cat-toggle { display: flex; flex: none; gap: var(--space-1); }
+.cat-toggle [aria-pressed="true"] { background: var(--action-subtle); color: var(--action-ink); border-color: var(--action); }
+
+.cat-services { border-top: 1px solid var(--border); }
+.cat-services li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.cat-services__main { flex: 1 1 240px; min-width: 0; }
+.cat-services__main a { font-weight: 700; color: var(--ink); }
+.cat-services__main p { font-size: 13px; }
+.cat-services__side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.cat-services--tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: var(--space-4); border-top: 0; }
+.cat-services--tiles li { flex-direction: column; align-items: flex-start; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-panel) var(--radius-panel) var(--radius-panel) 0; background: var(--surface-raised); }
+.cat-services--tiles .cat-services__main { flex: 1 0 auto; max-width: 100%; }
+
+.cat-steps { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding-left: var(--space-5); }
+.cat-steps li > * { margin-bottom: var(--space-2); }
+.cat-steps h3 { font-size: 16px; line-height: 22px; margin-bottom: 0; }
+.cat-code { margin-top: 0; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface); font: 500 13px/20px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.cat-head { display: flex; align-items: flex-start; gap: var(--space-4); }
+.cat-head .pl-pagehead { flex: 1; min-width: 0; }
+.cat-head .pl-pagehead > div:first-child { flex-basis: 220px; }
+
+.cat-sections { display: flex; flex-direction: column; gap: var(--space-6); }
+.cat-sections section { display: flex; flex-direction: column; gap: var(--space-3); }
+.cat-sectionhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+aside.cat-sections { gap: var(--space-4); }
+.cat-sections .cat-aside { padding: var(--space-4); background: var(--surface); border-radius: var(--radius-panel); }
+
+/* The box height and gap are also in DependencyMap.tsx. */
+.cat-map { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 0; row-gap: var(--space-2); }
+.cat-map__side { display: grid; grid-row: 1 / 3; grid-template-rows: subgrid; }
+.cat-map__side h3 { font: 500 12px/16px var(--font-sans); color: var(--ink-muted); }
+.cat-map__side > :last-child { align-self: center; min-width: 0; }
+.cat-map ul { display: flex; flex-direction: column; gap: 12px; }
+.cat-map__lines { grid-row: 2; align-self: center; width: 100%; stroke: var(--border-strong); stroke-width: 1.5; }
+.cat-map__box { display: flex; flex-direction: column; justify-content: center; height: 56px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px 10px 10px 0; background: var(--surface-raised); color: var(--ink); font: 500 13px/18px var(--font-mono); text-decoration: none; }
+.cat-map__box:hover { color: var(--ink); background: var(--surface); }
+.cat-map__box span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cat-map__box small { font: 400 12px/16px var(--font-sans); color: var(--ink-muted); }
+.cat-map__box--traffic { border-style: dashed; }
+.cat-map__box--self, .cat-map__box--self:hover { background: var(--action); border-color: var(--action); color: var(--on-action); }
+.cat-map__none { display: flex; align-items: center; min-height: 56px; color: var(--ink-muted); }
+
+.cat-impact li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr); gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.cat-impact li:last-child { border-bottom: 0; }
+
+.cat-change { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+.cat-change:last-child { border-bottom: 0; }
+.cat-change__main { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+
+.cat-teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--space-4); }
+.cat-teams__actions { margin-top: auto; }
+
+.cat-picker { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.cat-picker legend { font-weight: 700; margin-bottom: var(--space-2); padding: 0; }
+.cat-picker__list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 240px; overflow-y: auto; padding: var(--space-1); overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  .cat-head > .pl-avatar { display: none; }
+  .cat-filters > * { flex-basis: 100%; }
+  .cat-map { display: flex; flex-direction: column; gap: var(--space-4); }
+  .cat-map__side { display: flex; flex-direction: column; gap: var(--space-2); }
+  .cat-map__side > :last-child { align-self: stretch; }
+  .cat-map__lines { display: none; }
+  .cat-impact li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
