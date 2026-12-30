@@ -1,5 +1,6 @@
 //! Shared by every Polder product. Changes here need their own approved task.
 
+mod accounts;
 pub mod audit;
 pub mod auth;
 pub mod config;

@@ -11,6 +11,7 @@ export const ALL = [
   'teams:write',
   'people:read',
   'people:write',
+  'accounts:write',
 ];
 
 export const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET');

@@ -21,7 +21,7 @@ struct Web;
 pub const PRODUCT: Product = Product {
     name: "Polder Test",
     command: "polder-test",
-    permissions: &["people:read", "people:write"],
+    permissions: &["people:read", "people:write", "accounts:write"],
     migrations: || Migrator::DEFAULT,
     router,
     web: Web::get,

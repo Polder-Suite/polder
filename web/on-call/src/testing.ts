@@ -9,6 +9,7 @@ export const session = {
     'alerts:write',
     'people:read',
     'people:write',
+    'accounts:write',
     'schedules:read',
     'schedules:write',
     'policies:read',

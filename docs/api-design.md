@@ -73,11 +73,23 @@ Added while building:
 | `GET /v1/session` | Shows who is signed in, in which workspace and with which permissions |
 | `POST /v1/session` | Signs in with a password |
 | `DELETE /v1/session` | Signs out |
+| `PUT /v1/session/password` | Changes your own password. Needs the current one, and ends your other sessions. |
+| `PUT /v1/people/{key}/sign-in-link` | Makes a link to choose a password, and returns its secret once |
+| `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open link |
+| `DELETE /v1/people/{key}/sign-in` | Removes the account, its sessions, and the links for and by this person |
+| `POST /v1/sign-in-links/look-up` | Shows which person and workspace a link is for. Needs no token. |
+| `POST /v1/sign-in-links/use` | Saves the password and signs in. Needs no token. |
 
 - **Every product has these calls.** Only passwords work for now. Passkeys and the company login come later.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product’s own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
-- **Only the first person can make an account.** Others still use a token.
+- **The first person makes an account at setup, others through a link.** Nothing is sent: whoever makes the link passes on `/set-password#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
+- **An invitation needs `permissions`:** `["all"]`, which includes those of later versions, or a list of names. For someone with an account the same call makes a link for a new password. It takes no permissions, and using it ends all sessions of that person.
+- **Links and accounts need `accounts:write`,** because whoever makes a link can sign in as that person. Nobody can give permissions they do not have, or make a link for or remove someone who has more. Someone with all permissions always stays. `people:write` is not enough, and agents and services are refused.
+- **A personal token with `accounts:write` works too,** but never does more than the account of its person, and nothing without one. It is the way back in when the only account forgot its password. Changing your own password works only in a browser.
+- **A session follows the account.** It has the permissions that the account has now. Tokens are separate: they keep working after the account is removed, except for managing accounts.
+- **Making a link is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending it again makes a new link.
+- **`GET /v1/people` shows `sign_in`:** `active`, `invited` or `none`, with the end of an open link in `link_expires_at`.
 - **Ten wrong passwords for one person** stop new tries for up to 15 minutes. A browser where that person signed in before has its own count, so someone else cannot lock them out there.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
 - **`not_ready` with a 503** means the server is starting or cannot reach Postgres. Every call can answer this.
@@ -219,7 +231,7 @@ Added while building:
 - **A policy lists its services.** One policy can be the default, for every other service.
 - **A step that reaches nobody passes on right away.** The waits after it stay the same.
 - **A running alert keeps its own copy of the policy,** so a change applies to new alerts only.
-- **Permissions:** `events:write`, `alerts:read`, `alerts:write`, `people:read`, `people:write`, `schedules:read`, `schedules:write`, `policies:read`, `policies:write`.
+- **Permissions:** `events:write`, `alerts:read`, `alerts:write`, `people:read`, `people:write`, `accounts:write`, `schedules:read`, `schedules:write`, `policies:read`, `policies:write`.
 - **Until approvals exist,** agents cannot escalate, swap shifts or change people, schedules and policies.
 
 ### Receiving an event
@@ -360,7 +372,7 @@ Added while building:
 
 - **`PUT /v1/services/{key}` holds what people set.** A field that is left out is filled in by a source. `GET /v1/services/{key}` shows what people set in `set_by_hand`, with `null` for what they left out.
 - **A sync reports what it could not use,** such as an unknown team, and saves the rest.
-- **Permissions:** `services:read` (also for changes), `services:write`, `sources:write`, `changes:write`, `teams:read`, `teams:write`, `people:read`, `people:write`.
+- **Permissions:** `services:read` (also for changes), `services:write`, `sources:write`, `changes:write`, `teams:read`, `teams:write`, `people:read`, `people:write`, `accounts:write`.
 - **Until approvals exist,** agents cannot change who owns a service, and there is no `set_owner` tool.
 
 ### What breaks if this breaks

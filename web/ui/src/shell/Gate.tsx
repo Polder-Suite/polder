@@ -26,7 +26,7 @@ export function Gate({ product, title, children }: { product: Product; title: st
   );
 }
 
-function useSubmit(submit: () => Promise<void>) {
+export function useSubmit(submit: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   async function onSubmit(event: FormEvent) {

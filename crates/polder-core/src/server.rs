@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, migrate::Migrator};
 
 use crate::{
+    accounts,
     auth::{self, Actor, ActorKind, NewToken, create_token},
     config::Config,
     database, error, http, idempotency, logging,
@@ -45,6 +46,7 @@ where
     let api = api
         .merge(people::routes())
         .merge(sign_in::routes())
+        .merge(accounts::routes())
         .route_layer(from_fn_with_state(pool.clone(), idempotency::replay))
         .route_layer(from_fn_with_state(
             (pool.clone(), sign_in.clone()),
@@ -52,6 +54,7 @@ where
         ))
         // Everything above needs a session or a token.
         .merge(sign_in::public_routes())
+        .merge(accounts::public_routes())
         .layer(Extension(sign_in.clone()));
     let web = sign_in.product.web;
     Router::new()

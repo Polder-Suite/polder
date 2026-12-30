@@ -12,6 +12,7 @@ use axum::{
     extract::{Path, State},
     routing::{get, put as put_route},
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -30,6 +31,17 @@ struct Person {
     email: Option<String>,
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+struct ListedPerson {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    person: Person,
+    /// `active` can sign in, `invited` has an open invitation, or `none`.
+    sign_in: String,
+    /// Of an open invitation, or an open link for a new password.
+    link_expires_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct NewPerson {
@@ -39,8 +51,15 @@ struct NewPerson {
 
 async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
     actor.require("people:read")?;
-    let people: Vec<Person> = sqlx::query_as(
-        "SELECT id, key, name, email FROM people WHERE workspace_id = $1 ORDER BY key",
+    let people: Vec<ListedPerson> = sqlx::query_as(
+        "SELECT p.id, p.key, p.name, p.email, l.expires_at AS link_expires_at,
+            CASE WHEN a.person_id IS NOT NULL THEN 'active'
+                 WHEN l.person_id IS NOT NULL THEN 'invited'
+                 ELSE 'none' END AS sign_in
+         FROM people p
+         LEFT JOIN local_accounts a ON a.person_id = p.id
+         LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
+         WHERE p.workspace_id = $1 ORDER BY p.key",
     )
     .bind(&actor.workspace_id)
     .fetch_all(&pool)

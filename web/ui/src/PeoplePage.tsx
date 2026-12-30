@@ -2,17 +2,23 @@ import { useState, type FormEvent } from 'react';
 import { api } from './api';
 import { Button } from './components/Button';
 import { Dialog } from './components/Dialog';
-import { Avatar } from './components/display';
+import { Avatar, StatusTag } from './components/display';
 import { TextField } from './components/fields';
 import { Loaded, EmptyState, ErrorState, PageHeader } from './components/states';
 import { KEY_PATTERN, suggestKey, usePeople, type Person } from './people';
 import { useSession } from './session';
+import { SignInDialog } from './SignInDialog';
 
 export function PeoplePage() {
   const people = usePeople();
-  const canWrite = useSession().can('people:write');
+  const { can, person: me } = useSession();
+  const canWrite = can('people:write');
+  const canManage = can('accounts:write');
   // `null` is closed and `'new'` adds someone.
   const [editing, setEditing] = useState<Person | 'new' | null>(null);
+  const [managing, setManaging] = useState<string | null>(null);
+  // The newest version, so that the dialog follows what changed.
+  const managed = people.data?.find((person) => person.key === managing);
   const add = canWrite && (
     <Button icon="plus" onClick={() => setEditing('new')}>
       Add person
@@ -36,7 +42,8 @@ export function PeoplePage() {
                     <th scope="col">Name</th>
                     <th scope="col">Key</th>
                     <th scope="col">Email</th>
-                    {canWrite && (
+                    <th scope="col">Sign-in</th>
+                    {(canWrite || canManage) && (
                       <th scope="col">
                         <span className="pl-hidden">Actions</span>
                       </th>
@@ -54,11 +61,25 @@ export function PeoplePage() {
                       </th>
                       <td className="pl-key">{person.key}</td>
                       <td>{person.email ?? <span className="pl-muted">None</span>}</td>
-                      {canWrite && (
+                      <td>
+                        <SignInTag person={person} />
+                      </td>
+                      {(canWrite || canManage) && (
                         <td>
-                          <Button variant="quiet" onClick={() => setEditing(person)}>
-                            Edit<span className="pl-hidden"> {person.name}</span>
-                          </Button>
+                          <div className="pl-table__actions">
+                            {canWrite && (
+                              <Button variant="quiet" onClick={() => setEditing(person)}>
+                                Edit<span className="pl-hidden"> {person.name}</span>
+                              </Button>
+                            )}
+                            {/* Your own password is in the menu at the top. */}
+                            {canManage && person.key !== me.key && (
+                              <Button variant="quiet" onClick={() => setManaging(person.key)}>
+                                {person.sign_in === 'none' ? 'Invite' : 'Manage sign-in'}
+                                <span className="pl-hidden"> {person.name}</span>
+                              </Button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -86,8 +107,22 @@ export function PeoplePage() {
           />
         )}
       </Dialog>
+      {managed && (
+        <SignInDialog
+          key={managed.key}
+          person={managed}
+          onClose={() => setManaging(null)}
+          onChanged={() => void people.refetch()}
+        />
+      )}
     </>
   );
+}
+
+function SignInTag({ person }: { person: Person }) {
+  if (person.sign_in === 'active') return <StatusTag tone="success">Can sign in</StatusTag>;
+  if (person.sign_in === 'invited') return <StatusTag tone="warning">Invited</StatusTag>;
+  return <StatusTag>No sign-in</StatusTag>;
 }
 
 function PersonForm({

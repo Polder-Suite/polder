@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, onUnauthorized } from '../api';
 import { ErrorState, LoadingState } from '../components/states';
-import { navigate } from '../router';
+import { SET_PASSWORD_PATH } from '../people';
+import { navigate, usePath } from '../router';
 import { SessionContext, type Session } from '../session';
 import { Gate, SetupScreen, SignInScreen } from './Gate';
 import { Layout, type LayoutProps } from './Layout';
+import { SetPasswordScreen } from './SetPasswordScreen';
 
 type Status =
   | { at: 'loading' }
@@ -15,6 +17,7 @@ type Status =
 
 export function PolderApp(props: LayoutProps) {
   const { product, productName } = props;
+  const path = usePath();
   const name = `Polder ${productName}`;
   const [status, setStatus] = useState<Status>({ at: 'loading' });
   const signedIn = useCallback((session: Session) => setStatus({ at: 'in', session }), []);
@@ -43,6 +46,20 @@ export function PolderApp(props: LayoutProps) {
       ),
     [],
   );
+
+  // Works for everyone, signed in or not.
+  if (path === SET_PASSWORD_PATH) {
+    return (
+      <SetPasswordScreen
+        product={product}
+        current={status.at === 'in' ? status.session : undefined}
+        onDone={(session) => {
+          signedIn(session);
+          navigate('/', { replace: true });
+        }}
+      />
+    );
+  }
 
   switch (status.at) {
     case 'loading':

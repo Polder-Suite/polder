@@ -35,7 +35,7 @@ pub struct SignIn {
     /// For example `https://on-call.acme.example`.
     public_url: Option<String>,
     setup_code: OnceLock<String>,
-    limiter: Limiter,
+    pub(crate) limiter: Limiter,
 }
 
 impl SignIn {
@@ -136,11 +136,16 @@ impl SignIn {
         .bind(&login.key)
         .fetch_optional(pool)
         .await?;
-        Ok(auth::hash(&match known {
-            Some(session) => format!("browser {session}"),
-            None => format!("person {}", login.key),
-        }))
+        Ok(match known {
+            Some(session) => browser_guess_key(&session),
+            None => auth::hash(&format!("person {}", login.key)),
+        })
     }
+}
+
+/// See [`SignIn::guess_key`].
+pub(crate) fn browser_guess_key(session_id: &str) -> Vec<u8> {
+    auth::hash(&format!("browser {session_id}"))
 }
 
 /// Setup and login need no token.
@@ -201,12 +206,7 @@ async fn set_up(
     let workspace = check_name("workspace", &new.workspace)?;
     let name = check_name("name", &new.name)?;
     check_key("person", &new.key)?;
-    if !(12..=200).contains(&new.password.chars().count()) {
-        return Err(ApiError::invalid(
-            "The password is too short or too long",
-            "Use 12 to 200 characters",
-        ));
-    }
+    password::check_length(&new.password)?;
     let password_hash = password::hash(new.password).await?;
 
     let mut transaction = pool.begin().await?;
@@ -237,6 +237,7 @@ async fn set_up(
         .execute(&mut *transaction)
         .await?;
     let account = Account {
+        person_id,
         workspace_id,
         password_hash,
         permissions: None,
@@ -264,10 +265,11 @@ struct Login {
 }
 
 #[derive(sqlx::FromRow)]
-struct Account {
-    workspace_id: String,
-    password_hash: String,
-    permissions: Option<Vec<String>>,
+pub(crate) struct Account {
+    pub person_id: String,
+    pub workspace_id: String,
+    pub password_hash: String,
+    pub permissions: Option<Vec<String>>,
 }
 
 async fn log_in(
@@ -279,7 +281,7 @@ async fn log_in(
     sign_in.check_same_origin(&headers)?;
     let workspace = login.workspace.as_deref().map(str::trim);
     let mut accounts: Vec<Account> = sqlx::query_as(
-        "SELECT p.workspace_id, a.password_hash, a.permissions
+        "SELECT a.person_id, p.workspace_id, a.password_hash, a.permissions
          FROM local_accounts a
          JOIN people p ON p.id = a.person_id
          JOIN workspaces w ON w.id = p.workspace_id
@@ -302,22 +304,31 @@ async fn log_in(
     let hash = account.as_ref().map(|a| a.password_hash.clone());
     let is_right = password::matches(login.password, hash).await?;
     let Some(account) = account.filter(|_| is_right) else {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "wrong_login",
-            "The name or the password is not right",
-            "Check both. When there are several workspaces, also send the workspace.",
-        ));
+        return Err(wrong_login());
     };
     sign_in.limiter.give_back(&guess_key);
 
     let mut transaction = pool.begin().await?;
+    // The password may have changed since it was checked. A change that comes
+    // later waits for this, and then ends the new session too.
+    let is_current = sqlx::query(
+        "SELECT 1 FROM local_accounts WHERE person_id = $1 AND password_hash = $2 FOR SHARE",
+    )
+    .bind(&account.person_id)
+    .bind(&account.password_hash)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .is_some();
+    if !is_current {
+        return Err(wrong_login());
+    }
     let (actor, secret) = start_session(&mut transaction, &sign_in, account, &login.key).await?;
     transaction.commit().await?;
     signed_in(&pool, &sign_in, StatusCode::OK, &actor, &secret).await
 }
 
-async fn start_session(
+/// The caller holds a lock on the account.
+pub(crate) async fn start_session(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     account: Account,
@@ -341,12 +352,13 @@ async fn start_session(
         kind: ActorKind::Person,
         person_key: Some(key.to_owned()),
         permissions,
+        is_session: true,
     };
     audit::record(connection, &actor, "session.started", key, json!({})).await?;
     Ok((actor, secret))
 }
 
-async fn signed_in(
+pub(crate) async fn signed_in(
     pool: &PgPool,
     sign_in: &SignIn,
     status: StatusCode,
@@ -463,6 +475,15 @@ fn check_name<'a>(what: &str, name: &'a str) -> Result<&'a str, ApiError> {
     }
 }
 
+fn wrong_login() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "wrong_login",
+        "The name or the password is not right",
+        "Check both. When there are several workspaces, also send the workspace.",
+    )
+}
+
 fn already_set_up() -> ApiError {
     ApiError::conflict(
         "already_set_up",
@@ -471,7 +492,7 @@ fn already_set_up() -> ApiError {
     )
 }
 
-fn too_many_tries(wait: std::time::Duration) -> Response {
+pub(crate) fn too_many_tries(wait: std::time::Duration) -> Response {
     let seconds = wait.as_secs() + 1;
     let error = ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,

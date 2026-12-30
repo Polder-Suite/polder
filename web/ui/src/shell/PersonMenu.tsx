@@ -3,11 +3,13 @@ import { Button } from '../components/Button';
 import { Avatar } from '../components/display';
 import { ErrorState } from '../components/states';
 import { useSession } from '../session';
+import { PasswordDialog } from './PasswordDialog';
 import { ThemeSelect } from './ThemeSelect';
 
 export function PersonMenu() {
   const { person, signOut } = useSession();
   const [open, setOpen] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [error, setError] = useState<unknown>();
   const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -48,11 +50,23 @@ export function PersonMenu() {
           </div>
           <ThemeSelect />
           {error !== undefined && <ErrorState error={error} />}
+          <Button
+            variant="secondary"
+            onClick={() => {
+              // The menu closes, so the focus must have a place to come back to.
+              button.current?.focus();
+              setOpen(false);
+              setChanging(true);
+            }}
+          >
+            Change password
+          </Button>
           <Button variant="secondary" onClick={() => signOut().catch(setError)}>
             Sign out
           </Button>
         </div>
       )}
+      <PasswordDialog open={changing} onClose={() => setChanging(false)} />
     </div>
   );
 }

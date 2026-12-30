@@ -1,69 +1,18 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[path = "common/site.rs"]
+mod site;
 
-use std::sync::Arc;
-
-use axum::{Router, http::StatusCode};
+use axum::http::StatusCode;
 use common::PRODUCT;
 use polder_core::{auth::ActorKind, sign_in::SignIn};
-use polder_testing::{Answer, send, token};
+use polder_testing::{send, token};
 use serde_json::{Value, json};
+use site::{PASSWORD, SAME_SITE, Site, cookies};
 use sqlx::PgPool;
 
-const PASSWORD: &str = "correct horse battery";
-const SAME_SITE: (&str, &str) = ("sec-fetch-site", "same-origin");
-
-struct Site {
-    pool: PgPool,
-    router: Router,
-    code: String,
-}
-
 impl Site {
-    async fn new(pool: PgPool) -> Self {
-        Self::at(pool, None).await
-    }
-
-    async fn at(pool: PgPool, public_url: Option<&str>) -> Self {
-        polder_core::database::migrate(&pool, (PRODUCT.migrations)())
-            .await
-            .unwrap();
-        let sign_in: Arc<SignIn> = SignIn::new(&PRODUCT, public_url.map(str::to_owned));
-        let code = sign_in.prepare_setup(&pool).await.unwrap();
-        Self {
-            code: code.unwrap_or_default().to_owned(),
-            router: (PRODUCT.router)(pool.clone(), sign_in.clone()),
-            pool,
-        }
-    }
-
-    async fn send(&self, method: &str, path: &str, cookie: &str, body: Value) -> Answer {
-        let headers = [SAME_SITE, ("cookie", cookie)];
-        send(&self.router, method, path, &headers, body).await
-    }
-
-    fn account(&self) -> Value {
-        json!({
-            "code": self.code,
-            "workspace": "acme",
-            "key": "noor",
-            "name": "Noor de Vries",
-            "password": PASSWORD,
-        })
-    }
-
-    async fn set_up(&self) -> Answer {
-        let answer = self.send("POST", "/v1/setup", "", self.account()).await;
-        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
-        answer
-    }
-
-    async fn log_in(&self, cookie: &str, password: &str) -> Answer {
-        let body = json!({ "key": "noor", "password": password });
-        self.send("POST", "/v1/session", cookie, body).await
-    }
-
     async fn count(&self, table: &'static str) -> i64 {
         sqlx::query_scalar(match table {
             "people" => "SELECT count(*) FROM people",
@@ -73,17 +22,6 @@ impl Site {
         .await
         .unwrap()
     }
-}
-
-/// What a browser sends back.
-fn cookies(answer: &Answer) -> String {
-    let cookies: Vec<&str> = answer
-        .headers
-        .get_all("set-cookie")
-        .iter()
-        .map(|value| value.to_str().unwrap().split(';').next().unwrap())
-        .collect();
-    cookies.join("; ")
 }
 
 #[sqlx::test(migrations = false)]
@@ -97,7 +35,7 @@ async fn setup_works_once(pool: PgPool) {
         "product": "Polder Test",
         "workspace": { "name": "acme" },
         "person": { "key": "noor", "name": "Noor de Vries" },
-        "permissions": ["people:read", "people:write"],
+        "permissions": ["people:read", "people:write", "accounts:write"],
     });
     assert_eq!(answer.body, session);
     for cookie in answer.headers.get_all("set-cookie") {

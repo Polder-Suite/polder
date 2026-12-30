@@ -12,6 +12,7 @@ workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 axum.workspace = true
+chrono.workspace = true
 getrandom.workspace = true
 rust-embed.workspace = true
 serde.workspace = true

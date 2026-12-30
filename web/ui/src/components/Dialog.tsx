@@ -25,7 +25,7 @@ function OpenDialog({ title, onClose, children }: DialogProps) {
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     const first =
-      body.current?.querySelector<HTMLElement>('[autofocus], input, select, textarea') ??
+      body.current?.querySelector<HTMLElement>('[autofocus], input:not([hidden]), select, textarea') ??
       body.current?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panel.current)?.focus();
     const root = document.getElementById('root');

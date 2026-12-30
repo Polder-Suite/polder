@@ -37,6 +37,7 @@ pub const PRODUCT: Product = Product {
         "teams:write",
         "people:read",
         "people:write",
+        "accounts:write",
     ],
     migrations: || sqlx::migrate!(),
     router,

@@ -11,7 +11,7 @@ use axum::{
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{error::ApiError, id, sign_in::SignIn};
+use crate::{error::ApiError, id, server::Product, sign_in::SignIn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -40,6 +40,8 @@ pub struct Actor {
     /// The person, or the person an agent acts for. Empty for a service.
     pub person_key: Option<String>,
     pub permissions: Vec<String>,
+    /// A person in a browser, and not a token.
+    pub is_session: bool,
 }
 
 impl Actor {
@@ -100,13 +102,13 @@ pub async fn authenticate(
 ) -> Result<Response, ApiError> {
     let headers = request.headers();
     let actor = match bearer(headers) {
-        Some(token) => find_actor(&pool, token, false).await?,
+        Some(token) => find_actor(&pool, token).await?,
         None => {
             let secret = sign_in.session(headers).ok_or_else(unauthorized)?;
             if !request.method().is_safe() {
                 sign_in.check_same_origin(headers)?;
             }
-            find_actor(&pool, secret, true).await?
+            find_session(&pool, sign_in.product, secret).await?
         }
     };
     request.extensions_mut().insert(actor);
@@ -120,7 +122,7 @@ pub async fn authenticate_token(
     next: Next,
 ) -> Result<Response, ApiError> {
     let token = bearer(request.headers()).ok_or_else(unauthorized)?;
-    let actor = find_actor(&pool, token, false).await?;
+    let actor = find_actor(&pool, token).await?;
     request.extensions_mut().insert(actor);
     Ok(next.run(request).await)
 }
@@ -137,15 +139,32 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// A session only works as a cookie and a token only as a header.
-async fn find_actor(pool: &PgPool, secret: &str, is_session: bool) -> Result<Actor, ApiError> {
+async fn find_actor(pool: &PgPool, secret: &str) -> Result<Actor, ApiError> {
     sqlx::query_as(
-        "SELECT workspace_id, id AS token_id, kind, person_key, permissions
+        "SELECT workspace_id, id AS token_id, kind, person_key, permissions, is_session
          FROM tokens
-         WHERE hash = $1 AND is_session = $2 AND revoked_at IS NULL
+         WHERE hash = $1 AND NOT is_session AND revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > now())",
     )
     .bind(hash(secret))
-    .bind(is_session)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(unauthorized)
+}
+
+/// A session has the permissions that the account has now, and not a copy from
+/// when it started. Without an account it does not work.
+async fn find_session(pool: &PgPool, product: &Product, secret: &str) -> Result<Actor, ApiError> {
+    sqlx::query_as(
+        "SELECT t.workspace_id, t.id AS token_id, t.kind, t.person_key,
+            coalesce(a.permissions, $2) AS permissions, t.is_session
+         FROM tokens t
+         JOIN people p ON p.workspace_id = t.workspace_id AND p.key = t.person_key
+         JOIN local_accounts a ON a.person_id = p.id
+         WHERE t.hash = $1 AND t.is_session AND t.revoked_at IS NULL AND t.expires_at > now()",
+    )
+    .bind(hash(secret))
+    .bind(product.permissions)
     .fetch_optional(pool)
     .await?
     .ok_or_else(unauthorized)
@@ -195,9 +214,7 @@ async fn insert(
     new: NewToken<'_>,
     session_days: Option<i32>,
 ) -> Result<(String, String), sqlx::Error> {
-    let secret: [u8; 32] = random()?;
-    let secret: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
-    let token = format!("polder_{secret}");
+    let token = new_secret()?;
     let id = id::new("tok");
     sqlx::query(
         "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions,
@@ -215,6 +232,13 @@ async fn insert(
     .execute(connection)
     .await?;
     Ok((id, token))
+}
+
+/// Far too long to guess, so a fast hash is enough to store it.
+pub(crate) fn new_secret() -> Result<String, sqlx::Error> {
+    let secret: [u8; 32] = random()?;
+    let secret: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("polder_{secret}"))
 }
 
 pub(crate) fn random<const N: usize>() -> Result<[u8; N], sqlx::Error> {
