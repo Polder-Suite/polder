@@ -1,12 +1,13 @@
 # Polder Suite: rules for coding agents
 
-Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Each product works alone or with the others: On-call, Catalog, Incidents, Work and Docs. Only the foundation and an empty On-call product exist today.
+Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Each product works alone or with the others: On-call (which includes incidents), Catalog, Work and Docs. Only the foundation and an empty On-call product exist today.
 
 ## Layout
 
 - `crates/polder-core`: shared library. Configuration, database pool, logging.
 - `products/<name>`: one binary per product. `products/on-call` is the first.
 - `xtask`: the logic behind the `just` commands.
+- `docs/api-design.md`: the API design for all products.
 - `compose.yaml`: Postgres for development, shared by all worktrees.
 
 ## Commands
