@@ -11,7 +11,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 
 ## Commands
 
-- `just setup`: run once per clone or worktree. Needs Docker. Creates a database and picks a port, both written to `.env`. Safe to run again.
+- `just setup`: run once per clone or worktree. Needs Docker, or an existing Postgres in `POLDER_DEV_POSTGRES` (see `README.md`). Creates a database and picks a port, both written to `.env`. Safe to run again.
 - `just check`: formatting and lints.
 - `just test`: all tests. Needs `just setup` first.
 - `just run`: start On-call on the address in `.env`.

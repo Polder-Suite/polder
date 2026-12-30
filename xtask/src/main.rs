@@ -14,6 +14,10 @@ type Result<T> = std::result::Result<T, String>;
 const FIRST_PORT: u16 = 4100;
 const PORT_COUNT: u16 = 900;
 
+/// Set this to use an existing Postgres instead of the one in `compose.yaml`.
+const POSTGRES_VARIABLE: &str = "POLDER_DEV_POSTGRES";
+const COMPOSE_POSTGRES: &str = "postgres://polder:polder@127.0.0.1:54329";
+
 fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
     let result = match task.as_str() {
@@ -47,28 +51,83 @@ fn check() -> Result<()> {
 
 fn setup() -> Result<()> {
     let root = root()?;
-    docker(&["up", "--detach", "--wait"])
-        .map_err(|error| format!("{error}\nIs Docker running?"))?;
+    let postgres = Postgres::start()?;
 
     let database = database_name(&root);
-    let exists = psql(&format!(
+    let exists = postgres.query(&format!(
         "SELECT 1 FROM pg_database WHERE datname = '{database}'"
     ))?;
     if exists.trim().is_empty() {
-        psql(&format!("CREATE DATABASE {database}"))?;
+        postgres.query(&format!("CREATE DATABASE {database}"))?;
     }
 
     let env_file = root.join(".env");
-    if !env_file.exists() {
-        let port = pick_port(&root)?;
-        let content = format!(
-            "DATABASE_URL=postgres://polder:polder@127.0.0.1:54329/{database}\n\
-             LISTEN_ADDR=127.0.0.1:{port}\n"
-        );
-        fs::write(&env_file, content)
-            .map_err(|error| format!("cannot write {}: {error}", env_file.display()))?;
+    let old = if env_file.exists() {
+        fs::read_to_string(&env_file)
+            .map_err(|error| format!("cannot read {}: {error}", env_file.display()))?
+    } else {
+        format!("LISTEN_ADDR=127.0.0.1:{}\n", pick_port(&root)?)
+    };
+    let new = with_database_url(&old, &format!("{}/{database}", postgres.url()));
+    fs::write(&env_file, new)
+        .map_err(|error| format!("cannot write {}: {error}", env_file.display()))
+}
+
+/// Sets `DATABASE_URL` and keeps every other line.
+fn with_database_url(env: &str, url: &str) -> String {
+    let mut result = format!("DATABASE_URL={url}\n");
+    for line in env.lines().filter(|l| !l.starts_with("DATABASE_URL=")) {
+        result.push_str(line);
+        result.push('\n');
     }
-    Ok(())
+    result
+}
+
+/// The server that holds the development databases.
+enum Postgres {
+    Compose,
+    Existing(String),
+}
+
+impl Postgres {
+    fn start() -> Result<Self> {
+        match std::env::var(POSTGRES_VARIABLE) {
+            Ok(url) if !url.is_empty() => Ok(Self::Existing(url.trim_end_matches('/').to_owned())),
+            _ => {
+                docker(&["up", "--detach", "--wait"]).map_err(|error| {
+                    format!(
+                        "{error}\nIs Docker running? To use an existing Postgres, set \
+                         {POSTGRES_VARIABLE}. See README.md."
+                    )
+                })?;
+                Ok(Self::Compose)
+            }
+        }
+    }
+
+    /// Without a database name or a slash at the end.
+    fn url(&self) -> &str {
+        match self {
+            Self::Compose => COMPOSE_POSTGRES,
+            Self::Existing(url) => url,
+        }
+    }
+
+    fn query(&self, sql: &str) -> Result<String> {
+        let options = ["-w", "-v", "ON_ERROR_STOP=1", "-tAc", sql];
+        match self {
+            Self::Compose => {
+                let mut args = vec!["exec", "-T", "postgres", "psql", "-U", "polder"];
+                args.extend(options);
+                docker(&args)
+            }
+            Self::Existing(url) => run(Command::new("psql")
+                .arg(format!("{url}/postgres"))
+                .args(options))
+            // The URL can hold a password.
+            .map_err(|error| error.replace(url.as_str(), POSTGRES_VARIABLE)),
+        }
+    }
 }
 
 /// The worktree this was started from.
@@ -137,21 +196,6 @@ fn docker(args: &[&str]) -> Result<String> {
     run(Command::new("docker").arg("compose").args(args))
 }
 
-fn psql(sql: &str) -> Result<String> {
-    docker(&[
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "polder",
-        "-v",
-        "ON_ERROR_STOP=1",
-        "-tAc",
-        sql,
-    ])
-}
-
 /// Runs a command in the workspace root and returns its standard output.
 fn run(command: &mut Command) -> Result<String> {
     let name = format!("{command:?}");
@@ -186,6 +230,23 @@ mod tests {
             database_name(Path::new("/a/suite")),
             database_name(Path::new("/b/suite"))
         );
+    }
+
+    #[test]
+    fn changes_only_the_database_url() {
+        let env = "DATABASE_URL=old\nLISTEN_ADDR=127.0.0.1:4321\nRUST_LOG=debug\n";
+        assert_eq!(
+            with_database_url(env, "new"),
+            "DATABASE_URL=new\nLISTEN_ADDR=127.0.0.1:4321\nRUST_LOG=debug\n"
+        );
+    }
+
+    #[test]
+    fn errors_do_not_show_the_postgres_password() {
+        // Nothing listens on port 1, and psql may not be installed. Both must fail safely.
+        let postgres = Postgres::Existing("postgres://polder:hunter2@127.0.0.1:1".to_owned());
+        let error = postgres.query("SELECT 1").unwrap_err();
+        assert!(!error.contains("hunter2"), "{error}");
     }
 
     #[test]
