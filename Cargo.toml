@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "products/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+
+[workspace.dependencies]
+polder-core = { path = "crates/polder-core" }
+anyhow = "1.0.105"
+axum = "0.8.9"
+serde_json = "1.0.158"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
+thiserror = "2.0.27"
+tokio = "1.55.1"
+tower = "0.5.3"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
