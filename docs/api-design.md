@@ -322,6 +322,26 @@ POST /v1/incidents/INC-58/updates
 - **A follow-up becomes work** in Polder Work when it is connected. Otherwise it stays a checklist on the incident.
 - **Alerts appear in the timeline by themselves.** Releases do too when Catalog is connected.
 
+Added while building:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/incidents/{key}` | Shows one incident with its roles, linked alert and follow-ups. The `ETag` goes into `If-Match`. |
+| `POST /v1/incidents/{key}/follow-ups/{id}/done` and `/reopen` | Ticks a follow-up off, or back |
+
+- **Lists take `status`** (`open`, or one status), `service` and `alert`, newest first, with the last key as cursor.
+- **Keys count per workspace** from `INC-1` and are never used again.
+- **Open incidents move between statuses freely,** also back. A resolved one takes no status change and cannot be reopened yet. Updates without a status, corrections, roles and follow-ups still work.
+- **`resolve` needs a `text`,** like every status change. A correction is an update with `corrects` set to the `id` of an entry.
+- **Postgres refuses to change or remove timeline entries.** Entries of the linked alert are read from the alert when asked, have no `id` and are not stored twice.
+- **One alert has at most one open incident.** A second declaration gets `incident_exists`. Declaring copies the service of the alert, and does not acknowledge it or stop paging. `from_alert` also needs `alerts:read`.
+- **Public updates go nowhere:** there is no status page yet. They are stored and marked public.
+- **Severity and services cannot be changed** after declaring, and alerts cannot be linked later.
+- **The postmortem is `{ "key", "markdown" }`.** Text that someone typed is escaped or put in a code block.
+- **Permissions:** `incidents:read`, which includes the history of the linked alert, and `incidents:write`. Tokens made before need a new one; accounts with all permissions have them.
+- **Changing incidents needs a person,** or an agent acting for one. A service token can only read.
+- **Until approvals exist,** agents cannot declare severity 1, post public updates, end an incident (with `resolve` or an update) or give someone a role. Declaring still makes their person lead. They may tick off follow-ups.
+
 ### The pager stays separate
 
 Paging runs as its own small process, apart from incidents, the status page and postmortems. A bug or a slow query there can never hold up a phone call.
@@ -342,6 +362,8 @@ Paging runs as its own small process, apart from incidents, the status page and 
 | declare\_incident | Start an incident, from an alert or from nothing |
 | post\_update | Add an update for the team or for customers, or end the incident |
 | add\_follow\_up | Remember this for later |
+
+`list_open` also returns `incidents`, and `get_details` takes `alert_id` or `incident_key`.
 
 Needs approval: `page_person`, `swap_shift` when the other person has not agreed yet, `declare_incident` for severity 1, and `post_update` for customers or to end an incident.
 

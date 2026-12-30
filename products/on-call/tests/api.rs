@@ -565,7 +565,7 @@ async fn an_agent_can_help_through_mcp(pool: PgPool) {
     );
     let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
     let answer = api.post(&api.agent, "/mcp", list.clone()).await.body;
-    assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 7);
 
     let (_, who) = api
         .tool(

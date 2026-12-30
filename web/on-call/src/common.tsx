@@ -1,7 +1,7 @@
 /** Small things that several screens share. */
-import { useEffect, useState, type ReactNode } from 'react';
-import { formatDateTime, StatusTag, usePeople } from '@polder/ui';
-import type { Severity } from './model';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ApiError, formatDateTime, newIdempotencyKey, StatusTag, usePeople, type Tone } from '@polder/ui';
+import type { IncidentStatus, Severity } from './model';
 
 /** Names for person keys. A key without a known person is shown as it is. */
 export function useNames() {
@@ -45,4 +45,45 @@ export function useNow(): Date {
     return () => clearInterval(timer);
   }, []);
   return now;
+}
+
+export const STATUS_WORDS: Record<IncidentStatus, string> = {
+  investigating: 'Investigating',
+  fixing: 'Fixing',
+  monitoring: 'Monitoring',
+  resolved: 'Resolved',
+};
+
+const STATUS_TONES: Record<IncidentStatus, Tone> = {
+  investigating: 'danger',
+  fixing: 'warning',
+  monitoring: 'progress',
+  resolved: 'success',
+};
+
+export function IncidentStatusTag({ status }: { status: IncidentStatus }) {
+  return <StatusTag tone={STATUS_TONES[status]}>{STATUS_WORDS[status]}</StatusTag>;
+}
+
+/**
+ * The `Idempotency-Key` for what a form sends: the same again after a lost answer
+ * does it once. A refusal is stored with its key, so after one the next try gets
+ * a new key.
+ */
+export function useAttempt() {
+  const attempt = useRef({ body: '', key: '' });
+  function done() {
+    attempt.current = { body: '', key: '' };
+  }
+  return {
+    key(body: unknown): string {
+      const text = JSON.stringify(body);
+      if (attempt.current.body !== text) attempt.current = { body: text, key: newIdempotencyKey() };
+      return attempt.current.key;
+    },
+    done,
+    failed(error: unknown) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) done();
+    },
+  };
 }

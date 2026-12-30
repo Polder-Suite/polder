@@ -16,6 +16,7 @@ const api = (value: object = alert, extra: Parameters<typeof mockApi>[0] = {}) =
     'GET /v1/people': people,
     'GET /v1/alerts/alr_1': { body: value },
     'GET /v1/alerts/alr_1/timeline': list(queued),
+    'GET /v1/incidents?alert=alr_1': list(),
     ...extra,
   });
 const show = (as = session) =>

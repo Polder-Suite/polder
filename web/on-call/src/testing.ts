@@ -14,12 +14,14 @@ export const session = {
     'schedules:write',
     'policies:read',
     'policies:write',
+    'incidents:read',
+    'incidents:write',
   ],
 };
 
 export const readOnly = {
   ...TEST_SESSION,
-  permissions: ['alerts:read', 'people:read', 'schedules:read', 'policies:read'],
+  permissions: ['alerts:read', 'people:read', 'schedules:read', 'policies:read', 'incidents:read'],
 };
 
 export const list = (...items: unknown[]) => ({ body: { items, next_cursor: null } });

@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod escalation;
+pub mod incident;
 pub mod rotation;
 pub mod tools;
 pub mod worker;
@@ -10,7 +11,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use polder_core::{
     server::{self, Product},
@@ -19,7 +20,7 @@ use polder_core::{
 use rust_embed::RustEmbed;
 use sqlx::PgPool;
 
-use crate::api::{alerts, events, on_call, policies, schedules};
+use crate::api::{alerts, events, incidents, on_call, policies, schedules};
 
 /// Read from disk in a debug build, and part of the program in a release build.
 #[derive(RustEmbed)]
@@ -41,6 +42,8 @@ pub const PRODUCT: Product = Product {
         "schedules:write",
         "policies:read",
         "policies:write",
+        "incidents:read",
+        "incidents:write",
     ],
     migrations: || sqlx::migrate!(),
     router,
@@ -69,6 +72,28 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .route(
             "/escalation-policies/{id}",
             get(policies::get).put(policies::put),
+        )
+        .route("/incidents", get(incidents::list).post(incidents::declare))
+        .route("/incidents/{key}", get(incidents::get))
+        .route("/incidents/{key}/updates", post(incidents::post_update))
+        .route("/incidents/{key}/timeline", get(incidents::get_timeline))
+        .route("/incidents/{key}/roles/{role}", put(incidents::put_role))
+        .route(
+            "/incidents/{key}/follow-ups",
+            post(incidents::post_follow_up),
+        )
+        .route(
+            "/incidents/{key}/follow-ups/{id}/done",
+            post(incidents::finish_follow_up),
+        )
+        .route(
+            "/incidents/{key}/follow-ups/{id}/reopen",
+            post(incidents::reopen_follow_up),
+        )
+        .route("/incidents/{key}/resolve", post(incidents::resolve))
+        .route(
+            "/incidents/{key}/postmortem",
+            get(incidents::get_postmortem),
         );
     server::router(pool.clone(), sign_in, api, tools::Tools { pool })
 }

@@ -9,6 +9,7 @@ import {
   formatTime,
   Icon,
   Link,
+  LinkButton,
   Loaded,
   PageHeader,
   StatusTag,
@@ -19,7 +20,8 @@ import {
   type Page,
 } from '@polder/ui';
 import { Announce, SeverityTag, useNames, useNow, when } from '../common';
-import type { Alert, Entry } from '../model';
+import { DeclareDialog } from '../components/DeclareDialog';
+import type { Alert, Entry, Incident } from '../model';
 import { sentence } from '../timeline';
 
 const ICONS: Record<string, IconName> = {
@@ -80,6 +82,16 @@ function Detail({
   const count = useRef(entries.length);
   const holder = alert.acknowledged_by ? name(alert.acknowledged_by) : null;
   const write = session.can('alerts:write');
+  const [declaring, setDeclaring] = useState(false);
+  // The open incident of this alert, or else the last one.
+  const incidents = useData(
+    session.can('incidents:read') ? `incidents of ${alert.id}` : null,
+    (signal) => api.get<Page<Incident>>(`/v1/incidents?alert=${encodeURIComponent(alert.id)}`, { signal }),
+    { pollMs: 3000 },
+  ).data?.items;
+  const incident = incidents?.find((item) => item.status !== 'resolved') ?? incidents?.[0];
+  const openIncident = incident !== undefined && incident.status !== 'resolved';
+  const declare = session.can('incidents:write') && !openIncident;
 
   useEffect(() => {
     const latest = entries.at(-1);
@@ -109,9 +121,19 @@ function Detail({
       <PageHeader
         title={alert.title}
         actions={
-          write &&
-          alert.status !== 'resolved' && (
-            <div className="pl-row">
+          <div className="pl-row">
+            {incident && (
+              <LinkButton variant="secondary" href={`/incidents/${incident.key}`}>
+                Open {incident.key}
+              </LinkButton>
+            )}
+            {declare && (
+              <Button variant="secondary" onClick={() => setDeclaring(true)}>
+                Declare incident
+              </Button>
+            )}
+            {write && alert.status !== 'resolved' && (
+              <>
               {alert.status === 'triggered' && (
                 <Button onClick={() => void act('acknowledge')} busy={busy === 'acknowledge'}>
                   Acknowledge
@@ -125,8 +147,9 @@ function Detail({
               <Button variant="secondary" onClick={() => void act('resolve')} busy={busy === 'resolve'}>
                 Resolve
               </Button>
-            </div>
-          )
+              </>
+            )}
+          </div>
         }
       >
         On <span className="pl-key">{alert.service}</span> since {when(alert.triggered_at)}.
@@ -175,6 +198,7 @@ function Detail({
           <Links links={alert.links} />
         </aside>
       </div>
+      <DeclareDialog open={declaring} alert={alert} onClose={() => setDeclaring(false)} />
       <Dialog open={confirming} title="Page the next person now?" onClose={() => setConfirming(false)}>
         <div className="pl-stack">
           <p>
