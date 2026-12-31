@@ -8,28 +8,30 @@ import {
   Time,
   useSession,
   useWorkspaces,
-  WorkspaceName,
+  ReadOnly,
 } from '@polder/ui';
 import { actorName, pageHref, useNames, usePaged, type Summary } from '../data';
 import { KindTag, LoadMore } from '../parts';
 
 export function HomePage() {
   const { can } = useSession();
-  const { chosen, name } = useWorkspaces();
-  const list = usePaged<Summary>(can('pages:read') ? inWorkspace('/v1/pages', chosen) : null);
+  const { current, many, name, canMake } = useWorkspaces();
+  const list = usePaged<Summary>(can('pages:read') ? inWorkspace('/v1/pages', current) : null);
   return (
     <>
-      <PageHeader title={chosen === null ? 'Pages' : name(chosen)} />
+      <PageHeader title={many && current !== null ? name(current) : 'Pages'} />
+      <ReadOnly />
       {!can('pages:read') ? (
-        <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
+        <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
       ) : (
         <Loaded data={list.first}>
           {(pages) =>
             pages.length === 0 ? (
               <EmptyState
-                title={chosen === null ? 'There are no pages yet' : 'This workspace has no pages yet'}
+                title={many ? 'This workspace has no pages yet' : 'There are no pages yet'}
                 action={
-                  can('pages:write') && (
+                  can('pages:write') &&
+                  canMake && (
                     <LinkButton size="large" href="/new">
                       Write the first page
                     </LinkButton>
@@ -66,7 +68,6 @@ export function PageList({ pages, extra }: { pages: Summary[]; extra?: (page: Su
               Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
             </span>
           </div>
-          <WorkspaceName workspace={page.workspace} />
           <KindTag kind={page.kind} />
           {extra?.(page)}
         </li>

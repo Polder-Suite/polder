@@ -1,6 +1,6 @@
 /** Search and the button to make a page, above the pages of Docs. */
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Button, LinkButton, navigate, TextField, usePath, useSession } from '@polder/ui';
+import { Button, LinkButton, navigate, TextField, usePath, useSession, useWorkspaces } from '@polder/ui';
 
 function SearchField() {
   const [text, setText] = useState('');
@@ -17,19 +17,23 @@ function SearchField() {
   );
 }
 
-export function DocsFrame({ page, children }: {
+export function DocsFrame({ page, workspace, children }: {
   /** The page on screen. A new one goes under it. */
   page?: string;
+  /** Where that page is. In one that you cannot change, a new one goes elsewhere. */
+  workspace?: string;
   children: ReactNode;
 }) {
   const { can } = useSession();
   const path = usePath();
+  const { canMake, canChange } = useWorkspaces();
+  const under = page && canChange(workspace) ? page : undefined;
   return (
     <>
       <div className="dc-bar">
         {path !== '/search' && can('pages:read') && <SearchField />}
-        {can('pages:write') && path !== '/new' && (
-          <LinkButton icon="plus" href={page ? `/new?parent=${encodeURIComponent(page)}` : '/new'} className="dc-bar__create">
+        {can('pages:write') && canMake && path !== '/new' && (
+          <LinkButton icon="plus" href={under ? `/new?parent=${encodeURIComponent(under)}` : '/new'} className="dc-bar__create">
             New page
           </LinkButton>
         )}

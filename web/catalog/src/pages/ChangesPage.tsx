@@ -10,8 +10,7 @@ import {
   useSearch,
   inWorkspace,
   useWorkspaces,
-  WorkspaceName,
-} from '@polder/ui';
+  } from '@polder/ui';
 import { itemHref, useAllItems, usePaged, type Change } from '../data';
 import { ChangeItem, LoadMore } from '../parts';
 
@@ -46,13 +45,13 @@ export function ChangesPage() {
   const search = useSearch();
   const service = search.get('service') ?? '';
   const period = PERIODS.find((option) => option.value === search.get('period')) ?? PERIODS[0]!;
-  const { chosen } = useWorkspaces();
-  const items = useAllItems(chosen);
-  const list = usePaged<Change>(`changes ${period.value} ${chosen} ${service}`, () => {
+  const { current } = useWorkspaces();
+  const items = useAllItems(current);
+  const list = usePaged<Change>(`changes ${period.value} ${current} ${service}`, () => {
     const query = new URLSearchParams({ limit: '50' });
     if (service) query.set('service', service);
     if (period.ms) query.set('since', new Date(Date.now() - period.ms).toISOString());
-    return inWorkspace(`/v1/changes?${query}`, chosen);
+    return inWorkspace(`/v1/changes?${query}`, current);
   });
   const known = items.data ?? [];
 
@@ -107,7 +106,6 @@ export function ChangesPage() {
                         <Link className="code cat-wrap" href={itemHref(change.service)}>
                           {change.service}
                         </Link>
-                        <WorkspaceName workspace={change.workspace} />
                       </ChangeItem>
                     ))}
                   </ul>

@@ -1,18 +1,22 @@
 import { useState, type FormEvent } from 'react';
 import {
   api,
+  browser,
   Button,
+  Checkbox,
   Dialog,
   ErrorState,
   formatDateTime,
+  Loaded,
   Select,
   ShownOnce,
   Time,
-  useSession,
+  useData,
   withBase,
-  type Choice,
   type Person,
+  type Workspace,
 } from '@polder/ui';
+import { ROLE_MEANS, ROLE_OPTIONS, type Role } from '../roles';
 import { INVITATION_PATH } from './InvitationScreen';
 
 /** The body of `PUT /v1/people/{key}/sign-in-link`. */
@@ -25,33 +29,42 @@ function invitationLink(secret: string): string {
   return `${window.location.origin}${withBase(INVITATION_PATH)}#${secret}`;
 }
 
-/** Invites someone to Hub, or blocks or unblocks them. */
+/** Invites someone to Hub, changes their role, or blocks or unblocks them. */
 export function InviteDialog({
   person,
+  role,
+  self,
   blocked,
   withoutGitHub,
-  choices,
   onClose,
   onChanged,
 }: {
   person: Person;
+  /** The role of an account. Not there for someone without one. */
+  role?: Role;
+  /** This is you, so only the role can change. */
+  self: boolean;
   blocked: boolean;
   /** Has an account from before, and no GitHub account to log in to it with. */
   withoutGitHub: boolean;
-  choices: Choice[];
   onClose: () => void;
   /** Runs after every try, because someone else may have changed it too. */
   onChanged: () => void;
 }) {
-  const { permissions: own } = useSession();
-  const [choice, setChoice] = useState(0);
   const [link, setLink] = useState<NewLink>();
   const [confirmingBlock, setConfirmingBlock] = useState(false);
+  const [newRole, setNewRole] = useState<Role>('member');
+  const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const path = `/v1/people/${encodeURIComponent(person.key)}/sign-in-link`;
   const blockPath = `/v1/people/${encodeURIComponent(person.key)}/block`;
   const hasAccount = person.sign_in === 'active';
+  const inviting = !hasAccount && !blocked;
+  const workspaces = useData(inviting ? '/v1/workspaces' : null, (signal) =>
+    api.all<Workspace>('/v1/workspaces', { signal }),
+  );
+  const open = workspaces.data?.filter((workspace) => !workspace.archived);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -68,8 +81,14 @@ export function InviteDialog({
   function makeLink(event: FormEvent) {
     event.preventDefault();
     // An account that exists keeps what it may do, so there is nothing to send then.
-    const permissions = hasAccount ? undefined : choices[choice]!.permissions(own);
-    void run(async () => setLink(await api.put<NewLink>(path, { permissions })));
+    const body = hasAccount
+      ? {}
+      : {
+          role: newRole,
+          // With one workspace there is nothing to choose, and it is that one.
+          workspaces: open!.length > 1 ? picked : open!.map((workspace) => workspace.key),
+        };
+    void run(async () => setLink(await api.put<NewLink>(path, body)));
   }
 
   const withdraw = () =>
@@ -125,70 +144,200 @@ export function InviteDialog({
     );
   }
 
+  if (self) {
+    return (
+      <Dialog open title="Your role" onClose={onClose}>
+        {role && <RoleForm person={person} role={role} self onClose={onClose} onChanged={onChanged} />}
+      </Dialog>
+    );
+  }
+
   const until = person.link_expires_at && <Time value={person.link_expires_at} />;
+  const linking = !hasAccount || withoutGitHub;
   return (
     <Dialog
       open
       title={person.sign_in === 'none' ? `Invite ${person.name}` : `Sign-in of ${person.name}`}
       onClose={onClose}
     >
-      <form className="pl-stack" onSubmit={makeLink}>
-        {error !== undefined && <ErrorState error={error} />}
-        {blocked ? (
-          <p>
-            {person.name} is blocked and cannot sign in to Polder Hub or any product. Unblock them to allow
-            sign-in again.
-          </p>
-        ) : (
-          <>
-            {hasAccount && !withoutGitHub && <p>{person.name} has an account and logs in with GitHub.</p>}
-            {withoutGitHub && (
-              <p>
-                {person.name} has an account but no GitHub account is linked to it, so they cannot log in. A link lets
-                them link one. What they may do stays the same.
-              </p>
-            )}
-            {until && (
-              <p>
-                There is an open link until {until}. A new link replaces it.
-              </p>
-            )}
-            {(!hasAccount || withoutGitHub) && <p>Nothing is sent. You get the link here, to pass on yourself.</p>}
-            {!hasAccount && (
-              <Select
-                label={`What can ${person.name} do?`}
-                hint="Each product decides separately what someone may do there."
-                value={choice}
-                onChange={(event) => setChoice(Number(event.target.value))}
-                options={choices.map(({ label }, index) => ({ value: String(index), label }))}
-              />
-            )}
-          </>
+      <div className="pl-stack">
+        {hasAccount && !blocked && role && (
+          <RoleForm person={person} role={role} onClose={onClose} onChanged={onChanged} />
         )}
-        <div className="pl-actions">
+        <form className="pl-stack" onSubmit={makeLink}>
+          {error !== undefined && <ErrorState error={error} />}
           {blocked ? (
-            <Button busy={busy} onClick={() => void toggleBlock(false)}>
-              Unblock
-            </Button>
+            <p>
+              {person.name} is blocked and cannot sign in to Polder Hub or any product. Unblock them to allow
+              sign-in again.
+            </p>
           ) : (
             <>
-              <Button variant="secondary" disabled={busy} onClick={() => setConfirmingBlock(true)}>
-                Block
-              </Button>
-              {until && (
-                <Button variant="secondary" disabled={busy} onClick={() => void withdraw()}>
-                  Withdraw link
-                </Button>
+              {hasAccount && !withoutGitHub && <p>{person.name} has an account and logs in with GitHub.</p>}
+              {withoutGitHub && (
+                <p>
+                  {person.name} has an account but no GitHub account is linked to it, so they cannot log in. A link
+                  lets them link one. What they may do stays the same.
+                </p>
               )}
-              {(!hasAccount || withoutGitHub) && (
-                <Button type="submit" busy={busy}>
-                  Make invitation link
-                </Button>
+              {until && <p>There is an open link until {until}. A new link replaces it.</p>}
+              {linking && <p>Nothing is sent. You get the link here, to pass on yourself.</p>}
+              {inviting && (
+                <>
+                  <Select
+                    label="Role in the organisation"
+                    hint={ROLE_MEANS[newRole]}
+                    value={newRole}
+                    onChange={(event) => setNewRole(event.target.value as Role)}
+                    options={ROLE_OPTIONS}
+                  />
+                  <Loaded data={workspaces}>
+                    {(all) => (
+                      <Membership
+                        name={person.name}
+                        role={newRole}
+                        open={all.filter((workspace) => !workspace.archived)}
+                        picked={picked}
+                        onPick={setPicked}
+                      />
+                    )}
+                  </Loaded>
+                </>
               )}
             </>
           )}
-        </div>
-      </form>
+          <div className="pl-actions">
+            {blocked ? (
+              <Button busy={busy} onClick={() => void toggleBlock(false)}>
+                Unblock
+              </Button>
+            ) : (
+              <>
+                <Button variant="secondary" disabled={busy} onClick={() => setConfirmingBlock(true)}>
+                  Block
+                </Button>
+                {until && (
+                  <Button variant="secondary" disabled={busy} onClick={() => void withdraw()}>
+                    Withdraw link
+                  </Button>
+                )}
+                {linking && (
+                  <Button type="submit" busy={busy} disabled={!hasAccount && open === undefined}>
+                    Make invitation link
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </form>
+      </div>
     </Dialog>
+  );
+}
+
+/** Which workspaces someone new becomes a member of. */
+function Membership({
+  name,
+  role,
+  open,
+  picked,
+  onPick,
+}: {
+  name: string;
+  role: Role;
+  open: Workspace[];
+  picked: string[];
+  onPick: (keys: string[]) => void;
+}) {
+  // With one workspace that one is filled in.
+  if (open.length < 2) return null;
+  return (
+    <>
+      <fieldset className="pl-checks">
+        <legend>Workspaces they are a member of</legend>
+        {open.map((workspace) => (
+          <Checkbox
+            key={workspace.key}
+            label={workspace.name}
+            hint={workspace.private ? 'Private' : undefined}
+            checked={picked.includes(workspace.key)}
+            onChange={(event) =>
+              onPick(event.target.checked ? [...picked, workspace.key] : picked.filter((key) => key !== workspace.key))
+            }
+          />
+        ))}
+      </fieldset>
+      <p className="pl-muted" role="status">
+        {picked.length > 0
+          ? ''
+          : role === 'admin'
+            ? 'No workspace is chosen. As an admin they can change every workspace anyway.'
+            : `No workspace is chosen. ${name} can read the open ones, but change nothing until someone adds them.`}
+      </p>
+    </>
+  );
+}
+
+function RoleForm({
+  person,
+  role,
+  self = false,
+  onClose,
+  onChanged,
+}: {
+  person: Person;
+  role: Role;
+  self?: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [chosen, setChosen] = useState<Role>(role);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    // Only another admin can give it back, so ask once more.
+    if (self && chosen === 'member' && !confirming) return setConfirming(true);
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.put(`/v1/people/${encodeURIComponent(person.key)}/role`, { role: chosen });
+      // What you may do here changed, so the app starts again.
+      if (self) return browser.go(withBase('/'));
+      onClose();
+    } catch (caught) {
+      setError(caught);
+      setConfirming(false);
+      setBusy(false);
+    }
+    onChanged();
+  }
+
+  return (
+    <form className="pl-stack" onSubmit={save}>
+      {error !== undefined && <ErrorState error={error} />}
+      <Select
+        label="Role in the organisation"
+        hint={ROLE_MEANS[chosen]}
+        value={chosen}
+        onChange={(event) => {
+          setChosen(event.target.value as Role);
+          setConfirming(false);
+        }}
+        options={ROLE_OPTIONS}
+      />
+      {confirming && (
+        <p role="alert">
+          You will not be able to manage people and workspaces anymore. Another admin has to give the role back.
+        </p>
+      )}
+      <div className="pl-actions">
+        <Button type="submit" variant={confirming ? 'danger' : 'secondary'} busy={busy} disabled={chosen === role}>
+          {confirming ? 'Give up my admin role' : 'Save role'}
+        </Button>
+      </div>
+    </form>
   );
 }

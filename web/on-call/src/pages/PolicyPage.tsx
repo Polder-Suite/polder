@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { api, Button, Link, Loaded, PageHeader, StatusTag, useData, useSession, useOpenedWorkspace, WorkspaceName } from '@polder/ui';
-import { Announce } from '../common';
+import { api, Button, Link, Loaded, PageHeader, StatusTag, useData, useSession, useOpenedWorkspace, ReadOnly, useWorkspaces, MoveWorkspace } from '@polder/ui';
+import { NotMembers, Announce } from '../common';
 import { PolicyChain } from '../components/PolicyChain';
 import { PolicyForm } from '../components/PolicyForm';
 import { WhoWouldBePaged } from '../components/WhoWouldBePaged';
@@ -23,6 +23,7 @@ export function PolicyPage({ id }: { id: string }) {
   const [news, setNews] = useState('');
   const policy = data.data?.policy;
   useOpenedWorkspace(id, policy?.workspace);
+  const { canChange } = useWorkspaces();
 
   return (
     <>
@@ -31,15 +32,31 @@ export function PolicyPage({ id }: { id: string }) {
         actions={
           policy &&
           !editing &&
-          session.can('policies:write') && (
-            <Button variant="secondary" onClick={() => setEditing({ policy, etag: data.data!.etag })}>
-              Edit policy
-            </Button>
+          session.can('policies:write') &&
+          canChange(policy.workspace) && (
+            <div className="pl-row">
+              <Button variant="secondary" onClick={() => setEditing({ policy, etag: data.data!.etag })}>
+                Edit policy
+              </Button>
+              {policy.workspace !== undefined && (
+                <MoveWorkspace
+                  what={policy.name}
+                  workspace={policy.workspace}
+                  along="From then on it handles its services there. A policy that pages a schedule cannot be moved."
+                  onMove={async (workspace) => {
+                    await api.put(path, { ...policy, workspace }, { ifMatch: data.data!.etag ?? undefined });
+                    await data.refetch();
+                  }}
+                />
+              )}
+            </div>
           )
         }
       >
         {policy && usedBy(policy)}
       </PageHeader>
+      {policy && <ReadOnly workspace={policy.workspace} />}
+      {!editing && <NotMembers keys={policy?.not_members} />}
       <Announce>{news}</Announce>
       <Loaded data={data}>
         {({ policy: saved, others, schedules }) =>
@@ -67,7 +84,6 @@ export function PolicyPage({ id }: { id: string }) {
             <>
               <div className="pl-row">
                 {saved.default && <StatusTag tone="progress">Default</StatusTag>}
-                <WorkspaceName workspace={saved.workspace} always />
                 <Link href="/policies">All policies</Link>
               </div>
               <PolicyChain steps={saved.steps} schedules={schedules} />

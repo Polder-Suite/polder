@@ -19,7 +19,8 @@ import {
   type IconName,
   type Page,
   useOpenedWorkspace,
-  WorkspaceName,
+  ReadOnly,
+  useWorkspaces,
 } from '@polder/ui';
 import { Announce, SeverityTag, useNames, useNow, when } from '../common';
 import { DeclareDialog } from '../components/DeclareDialog';
@@ -85,7 +86,11 @@ function Detail({
   const [news, setNews] = useState('');
   const count = useRef(entries.length);
   const holder = alert.acknowledged_by ? name(alert.acknowledged_by) : null;
-  const write = session.can('alerts:write');
+  const { canChange, canMake } = useWorkspaces();
+  const member = canChange(alert.workspace);
+  // Whoever was paged can handle the alert without being a member. The server decides.
+  const paged = entries.some((entry) => entry.kind === 'page_queued' && entry.person === session.person.key);
+  const write = session.can('alerts:write') && (member || paged);
   const [declaring, setDeclaring] = useState(false);
   // The open incident of this alert, or else the last one.
   const incidents = useData(
@@ -95,7 +100,10 @@ function Detail({
   ).data?.items;
   const incident = incidents?.find((item) => item.status !== 'resolved') ?? incidents?.[0];
   const openIncident = incident !== undefined && incident.status !== 'resolved';
-  const declare = session.can('incidents:write') && !openIncident;
+  // The incident goes to the workspace of the alert, which is only left out for whoever
+  // was paged and is not in it.
+  const declare =
+    session.can('incidents:write') && !openIncident && alert.workspace !== null && member && canMake;
 
   useEffect(() => {
     const latest = entries.at(-1);
@@ -161,7 +169,6 @@ function Detail({
       </PageHeader>
       <div className="pl-row">
         <SeverityTag severity={alert.severity} />
-        <WorkspaceName workspace={alert.workspace} always />
         {alert.status === 'resolved' ? (
           <StatusTag tone="success">Resolved</StatusTag>
         ) : holder ? (
@@ -171,6 +178,7 @@ function Detail({
         )}
         <Link href="/">All alerts</Link>
       </div>
+      {!paged && <ReadOnly workspace={alert.workspace} />}
       <Announce>{news}</Announce>
       {error !== undefined && <ErrorState error={error} />}
       {takenBy !== undefined && (

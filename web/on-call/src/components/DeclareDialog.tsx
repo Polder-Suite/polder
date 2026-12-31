@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, ApiError, Banner, Button, Dialog, ErrorState, Link, navigate, Select, TextField, useWorkspaces, useWorkspaceValue, WorkspaceField } from '@polder/ui';
+import { api, ApiError, Banner, Button, Dialog, ErrorState, Link, navigate, Select, TextField, useWorkspaces } from '@polder/ui';
 import { useAttempt } from '../common';
 import type { Alert, Incident } from '../model';
 
@@ -21,10 +21,7 @@ export function DeclareDialog({ open, alert, onClose }: { open: boolean; alert?:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const attempt = useAttempt();
-  // An alert without a workspace, or in an archived one, gives nothing to start from.
-  const { open: workspaces } = useWorkspaces();
-  const ofAlert = workspaces.find((one) => one.key === alert?.workspace)?.key;
-  const where = useWorkspaceValue(ofAlert);
+  const { current } = useWorkspaces();
 
   async function declare(event: FormEvent) {
     event.preventDefault();
@@ -33,8 +30,8 @@ export function DeclareDialog({ open, alert, onClose }: { open: boolean; alert?:
       severity: Number(severity),
       services: services.split(',').map((service) => service.trim()).filter(Boolean),
       from_alert: alert?.id,
-      // Left out copies that of the alert.
-      ...(where.value && where.value !== alert?.workspace && workspaces.length > 1 ? { workspace: where.value } : {}),
+      // An incident from an alert gets the workspace of that alert.
+      ...(!alert && current !== null ? { workspace: current } : {}),
     };
     setBusy(true);
     setError(undefined);
@@ -73,7 +70,6 @@ export function DeclareDialog({ open, alert, onClose }: { open: boolean; alert?:
           maxLength={200}
           required
         />
-        <WorkspaceField value={where.value} onChange={where.setValue} />
         <Select
           label="Severity"
           value={severity}

@@ -34,7 +34,7 @@ export function CatalogMenu() {
   const onList = usePath() === '/items';
   const chosen = useSearch().get('kind');
   const isCurrent = ({ kind }: InUse) => onList && chosen === kind;
-  const { chosen: workspace } = useWorkspaces();
+  const { current: workspace } = useWorkspaces();
   const found = useSharedData(
     allowed ? `catalog kinds ${workspace}` : null,
     (signal) => kindsInUse(workspace, signal),

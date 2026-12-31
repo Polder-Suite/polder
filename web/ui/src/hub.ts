@@ -2,7 +2,7 @@
 import type { Session } from './session';
 
 export const HUB = 'Polder Hub';
-export const SIGN_IN_SETTINGS_PATH = '/sign-in-settings';
+
 /** Hub sends people back to this page. */
 export const SIGNED_IN_PATH = '/signed-in';
 /** The command `sign-in` prints a link to this page, for when Hub is lost. */

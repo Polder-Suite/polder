@@ -1,5 +1,5 @@
 /** What On-call shows in the menu: what is broken now, and who is on call. */
-import { api, Link, MenuCount, MenuSection, useFolded, usePath, useSession, useSharedData, type Page, inWorkspace, useWorkspaces, WorkspaceName } from '@polder/ui';
+import { api, Link, MenuCount, MenuSection, useFolded, usePath, useSession, useSharedData, type Page, inWorkspace, useWorkspaces, } from '@polder/ui';
 import { useNames, useSchedules, when } from './common';
 import type { Alert, Incident } from './model';
 
@@ -9,7 +9,7 @@ const ACTIVE = '/v1/incidents?status=open&limit=6';
 /** The open alerts that nobody took. */
 export function AlertCount() {
   const allowed = useSession().can('alerts:read');
-  const path = inWorkspace(NOT_TAKEN, useWorkspaces().chosen);
+  const path = inWorkspace(NOT_TAKEN, useWorkspaces().current);
   const found = useSharedData(allowed ? path : null, (signal) => api.get<Page<Alert>>(path, { signal }), {
     pollMs: 5000,
   });
@@ -20,7 +20,7 @@ export function AlertCount() {
 function ActiveIncidents() {
   const path = usePath();
   const allowed = useSession().can('incidents:read');
-  const asked = inWorkspace(ACTIVE, useWorkspaces().chosen);
+  const asked = inWorkspace(ACTIVE, useWorkspaces().current);
   const found = useSharedData(allowed ? asked : null, (signal) => api.get<Page<Incident>>(asked, { signal }), {
     pollMs: 15_000,
   });
@@ -38,7 +38,6 @@ function ActiveIncidents() {
             >
               <span className="pl-key">{incident.key}</span>
               <span>{incident.title}</span>
-              <WorkspaceName workspace={incident.workspace} />
             </Link>
           </li>
         ))}
@@ -56,8 +55,8 @@ function OnCallNow() {
   const path = usePath();
   const { name } = useNames();
   const schedules = useSchedules();
-  const { chosen } = useWorkspaces();
-  const here = (schedules.data ?? []).filter((schedule) => chosen === null || schedule.workspace === chosen);
+  const { current } = useWorkspaces();
+  const here = (schedules.data ?? []).filter((schedule) => current === null || schedule.workspace === current);
   const { shown, more } = useFolded(here, (schedule) => path === `/schedules/${schedule.id}`, 5);
   if (shown.length === 0) return null;
   return (
@@ -75,7 +74,6 @@ function OnCallNow() {
                 {schedule.name}
                 {schedule.now?.until && `, until ${when(schedule.now.until)}`}
               </small>
-              <WorkspaceName workspace={schedule.workspace} />
             </Link>
           </li>
         ))}

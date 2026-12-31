@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession, type Reply, choose } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, type Call, type Reply, choose } from '@polder/ui/testing';
 import { HubPeoplePage } from './routes';
 
 const MANAGER = { ...TEST_SESSION, permissions: ['products:use', 'people:read', 'people:write', 'accounts:write'] };
@@ -17,6 +17,16 @@ const person = (key: string, name: string, sign_in: string, link_expires_at: str
 const EXPIRES = '2027-01-08T12:00:00Z';
 const LINK = { body: { secret: 'polder_abc', expires_at: EXPIRES } };
 
+const WORKSPACE = (key: string, name: string, more: object = {}) => ({
+  key,
+  name,
+  archived: false,
+  private: false,
+  can_change: true,
+  ...more,
+});
+const list = (...items: unknown[]): Reply => ({ body: { items, next_cursor: null } });
+
 function show(
   people: () => unknown[],
   routes: Record<string, Reply>,
@@ -30,6 +40,8 @@ function show(
     'GET /v1/people/without-github': () => ({
       body: { items: withoutGitHub.map((key) => ({ key })), next_cursor: null },
     }),
+    'GET /v1/people/roles': list({ key: 'noor', role: 'admin' }, { key: 'eva', role: 'member' }),
+    'GET /v1/workspaces': list(WORKSPACE('general', 'General'), WORKSPACE('old', 'Old', { archived: true })),
     ...routes,
   });
   render(
@@ -39,35 +51,43 @@ function show(
   );
   return calls;
 }
+const sent = (calls: Call[], method = 'PUT') => calls.find((call) => call.method === method)!.body;
+const invite = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
+  return screen.findByRole('button', { name: 'Make invitation link' });
+};
+const TWO = list(WORKSPACE('general', 'General'), WORKSPACE('shop', 'Web shop', { private: true }));
+const EVA_NEW = () => [person('eva', 'Eva Smit', 'none')];
+const EVA = () => [person('noor', 'Noor Bakker', 'active'), person('eva', 'Eva Smit', 'active')];
 
 describe('Sign-in of people in Hub', () => {
-  it('shows who can sign in, and only offers changes to who may make them', async () => {
+  it('shows the role of each person, and only offers changes to who may make them', async () => {
     const people = [
       person('noor', 'Noor Bakker', 'active'),
-      person('eva', 'Eva Smit', 'invited', EXPIRES),
+      person('eva', 'Eva Smit', 'active'),
       person('tom', 'Tom Vos', 'none'),
     ];
     show(() => people, {}, { ...MANAGER, permissions: ['products:use', 'people:read', 'people:write'] });
-    await screen.findByRole('row', { name: /Noor Bakker.*Has an account/ });
-    screen.getByRole('row', { name: /Eva Smit.*Invited/ });
-    screen.getByRole('row', { name: /Tom Vos.*No sign-in/ });
-    expect(screen.queryByRole('button', { name: /Invite|Manage/ })).toBeNull();
+    await screen.findByRole('row', { name: /Noor Bakker.*Admin.*Has an account/ });
+    screen.getByRole('row', { name: /Eva Smit.*Member.*Has an account/ });
+    screen.getByRole('row', { name: /Tom Vos.*None yet.*No sign-in/ });
+    screen.getByText(/A member can use every product/);
+    expect(screen.queryByRole('button', { name: /Invite|Manage|role/ })).toBeNull();
   });
 
-  it('makes an invitation and shows the link once', async () => {
+  it('makes a link for one workspace without asking which, and shows it once', async () => {
     const user = userEvent.setup();
     const calls = show(() => [person('noor', 'Noor Bakker', 'active'), person('eva', 'Eva Smit', 'none')], {
       'PUT /v1/people/eva/sign-in-link': LINK,
     });
-    await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
-    // Not for yourself.
-    expect(screen.queryByRole('button', { name: 'Manage sign-in Noor Bakker' })).toBeNull();
-    await choose(user, screen.getByLabelText('What can Eva Smit do?'), 'Sign in to products');
-    await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
+    const make = await invite(user);
+    await waitFor(() => expect(make).toHaveProperty('disabled', false));
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    await user.click(make);
     const link = await screen.findByLabelText<HTMLInputElement>('Link');
     expect(link.value).toBe(`${window.location.origin}/invitation#polder_abc`);
     expect(document.activeElement).toBe(link);
-    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['products:use'] });
+    expect(sent(calls)).toEqual({ role: 'member', workspaces: ['general'] });
 
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
     await screen.findByText('Copied.');
@@ -76,14 +96,57 @@ describe('Sign-in of people in Hub', () => {
     expect(screen.queryByDisplayValue(/polder_abc/)).toBeNull();
   });
 
-  it('can invite an administrator of Hub', async () => {
+  it('lets several workspaces be chosen, and says what none means', async () => {
     const user = userEvent.setup();
-    const calls = show(() => [person('eva', 'Eva Smit', 'none')], { 'PUT /v1/people/eva/sign-in-link': LINK });
-    await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
-    await choose(user, screen.getByLabelText('What can Eva Smit do?'), 'Also manage Hub: people and accounts');
+    const calls = show(EVA_NEW, { 'GET /v1/workspaces': TWO, 'PUT /v1/people/eva/sign-in-link': LINK });
+    await invite(user);
+    await screen.findByText(/No workspace is chosen. Eva Smit can read the open ones/);
+    await user.click(screen.getByLabelText('Web shop'));
+    expect(screen.queryByText(/No workspace is chosen/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     await screen.findByLabelText('Link');
-    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['all'] });
+    expect(sent(calls)).toEqual({ role: 'member', workspaces: ['shop'] });
+  });
+
+  it('can invite an admin', async () => {
+    const user = userEvent.setup();
+    const calls = show(EVA_NEW, { 'GET /v1/workspaces': TWO, 'PUT /v1/people/eva/sign-in-link': LINK });
+    await invite(user);
+    await choose(user, screen.getByLabelText('Role in the organisation'), 'admin');
+    await screen.findByText(/As an admin they can change every workspace anyway/);
+    await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
+    await screen.findByLabelText('Link');
+    expect(sent(calls)).toEqual({ role: 'admin', workspaces: [] });
+  });
+
+  it('changes the role of someone with an account', async () => {
+    const user = userEvent.setup();
+    const calls = show(EVA, { 'PUT /v1/people/eva/role': { status: 204 } });
+    await screen.findByRole('row', { name: /Eva Smit.*Member/ });
+    await user.click(screen.getByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    expect(screen.getByRole('button', { name: 'Save role' })).toHaveProperty('disabled', true);
+    await choose(user, screen.getByLabelText('Role in the organisation'), 'admin');
+    await user.click(screen.getByRole('button', { name: 'Save role' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent(calls)).toEqual({ role: 'admin' });
+  });
+
+  it('asks before you give up your own role, and says that the last admin stays', async () => {
+    const user = userEvent.setup();
+    const refusal = {
+      status: 409,
+      body: { code: 'last_account', title: 'Nobody else can manage all accounts', fix: 'Make someone else an admin first' },
+    };
+    const calls = show(EVA, { 'PUT /v1/people/noor/role': refusal });
+    await user.click(await screen.findByRole('button', { name: 'Change role Noor Bakker' }));
+    // Nothing else can be done with yourself.
+    expect(screen.queryByRole('button', { name: /Block|link/ })).toBeNull();
+    await choose(user, screen.getByLabelText('Role in the organisation'), 'member');
+    await user.click(screen.getByRole('button', { name: 'Save role' }));
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Give up my admin role' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Make someone else an admin first');
+    screen.getByRole('dialog');
   });
 
   it('withdraws an open invitation', async () => {
@@ -101,7 +164,7 @@ describe('Sign-in of people in Hub', () => {
     const user = userEvent.setup();
     show(() => [person('eva', 'Eva Smit', 'active')], {});
     await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
-    expect(screen.queryByLabelText('What can Eva Smit do?')).toBeNull();
+    expect(screen.queryByLabelText(/Workspaces/)).toBeNull();
     expect(screen.queryByRole('button', { name: /link/i })).toBeNull();
     screen.getByRole('button', { name: 'Block' });
   });
@@ -119,7 +182,7 @@ describe('Sign-in of people in Hub', () => {
     await user.click(screen.getByRole('button', { name: 'Manage sign-in Eva Smit' }));
     screen.getByText(/no GitHub account is linked to it/);
     // What they may do stays, so there is nothing to choose.
-    expect(screen.queryByLabelText('What can Eva Smit do?')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     await screen.findByLabelText('Link');
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({});

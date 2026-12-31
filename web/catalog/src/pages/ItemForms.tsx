@@ -12,9 +12,7 @@ import {
   Select,
   TextArea,
   TextField,
-  useWorkspaceValue,
-  WorkspaceField,
-} from '@polder/ui';
+  } from '@polder/ui';
 import {
   applyTicks,
   itemPath,
@@ -169,7 +167,6 @@ export function EditItemForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [conflict, setConflict] = useState(false);
-  const where = useWorkspaceValue(item.workspace);
   const set = item.set_by_hand;
   const value = (field: Field) => typed[field] ?? set[field] ?? '';
   const change = (field: Field | 'lifecycle') => (event: { target: { value: string } }) =>
@@ -201,14 +198,11 @@ export function EditItemForm({
     event.preventDefault();
     const lifecycle = typed.lifecycle ?? set.lifecycle;
     const nextProperties = buildProperties(set.properties, properties);
-    const body: Partial<Record<Field | 'workspace', string>> & { lifecycle: string; properties: Properties } = {
+    const body: Partial<Record<Field, string>> & { lifecycle: string; properties: Properties } = {
       lifecycle,
       properties: nextProperties,
-      // Left out keeps it where it is.
-      ...where.body,
     };
     let changed =
-      body.workspace !== undefined ||
       lifecycle !== set.lifecycle ||
       !sameProperties(set.properties, nextProperties);
     for (const field of FIELDS) {
@@ -261,7 +255,6 @@ export function EditItemForm({
         </p>
       )}
       <TextField label="Name" value={value('name')} onChange={change('name')} hint={hint('name')} />
-      <WorkspaceField value={where.value} onChange={where.setValue} current={item.workspace} />
       <TextArea
         label="Description"
         value={value('description')}
@@ -325,7 +318,7 @@ export function RelationsForm({
   onCancel: () => void;
   onSaved: () => void;
 }) {
-  const items = useAllItems();
+  const items = useAllItems(item.workspace);
   const [type, setType] = useState<RelationType>('runs_on');
   const [ticks, setTicks] = useState(new Map<string, boolean>());
   const [busy, setBusy] = useState(false);

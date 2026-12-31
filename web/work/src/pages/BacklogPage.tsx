@@ -12,7 +12,8 @@ import {
   Select,
   StatusTag,
   useSession,
-  WorkspaceName,
+  ReadOnly,
+  useWorkspaces,
 } from '@polder/ui';
 import {
   isConflict,
@@ -32,7 +33,7 @@ const MAX_BATCH = 100;
 
 export function BacklogPage({ project }: { project: Project }) {
   const { can } = useSession();
-  const canWrite = can('items:write');
+  const canWrite = can('items:write') && useWorkspaces().canChange(project.workspace);
   const { name } = useNames();
   const cycles = useCycles(project.key);
   const list = usePaged<Item>(`/v1/items?project=${encodeURIComponent(project.key)}&cycle=none&limit=50`);
@@ -87,9 +88,7 @@ export function BacklogPage({ project }: { project: Project }) {
   return (
     <>
       <PageHeader title="Backlog">Items that are not in a cycle, newest first.</PageHeader>
-      <div>
-        <WorkspaceName workspace={project.workspace} />
-      </div>
+      <ReadOnly workspace={project.workspace} />
       {moved && <Banner tone="success">{moved}</Banner>}
       {isConflict(error) ? (
         <Banner tone="warning" title="Someone else changed one of these items.">
@@ -101,7 +100,7 @@ export function BacklogPage({ project }: { project: Project }) {
       <Loaded data={list.first}>
         {(items) =>
           items.length === 0 ? (
-            <EmptyState title="The backlog is empty">Use Create to add an item.</EmptyState>
+            <EmptyState title="The backlog is empty">{canWrite && 'Use Create to add an item.'}</EmptyState>
           ) : (
             <>
               {canWrite && (

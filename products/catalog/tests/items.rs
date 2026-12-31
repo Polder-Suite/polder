@@ -766,12 +766,6 @@ async fn every_item_is_in_a_workspace(pool: PgPool) {
     assert_eq!(read_back["workspace"], "ops");
     assert_eq!(read_back["set_by_hand"].get("workspace"), None);
 
-    // Relations and impact cross workspaces.
-    relate(&api, "web", &[("needs", "db")]).await;
-    let impact = read(&api, "/v1/items/db/impact").await;
-    assert_eq!(keys(&impact), ["web"]);
-    assert_eq!(impact["items"][0]["workspace"], "general");
-
     let body = json!({ "title": "Release" });
     let change = api.post(&api.noor, "/v1/items/db/changes", body).await;
     assert_eq!(change.status, StatusCode::CREATED, "{}", change.body);
@@ -873,4 +867,46 @@ async fn a_source_only_places_what_is_new(pool: PgPool) {
         "{}",
         refused.body
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn moving_an_item_removes_only_the_relations_with_what_stays(pool: PgPool) {
+    let api = catalog(pool).await;
+    api.workspace("org_1", "ops").await;
+    for key in ["web", "db", "queue", "box"] {
+        item(&api, key, json!({ "workspace": "general" })).await;
+    }
+    relate(&api, "web", &[("needs", "db")]).await;
+    relate(&api, "db", &[("runs_on", "box")]).await;
+    relate(&api, "queue", &[("needs", "web")]).await;
+    sync(
+        &api,
+        "aws",
+        json!([{ "key": "queue", "relations": [{ "type": "needs", "item": "db" }] }]),
+    )
+    .await;
+    assert_eq!(
+        keys(&read(&api, "/v1/items/db/impact").await),
+        ["queue", "web"]
+    );
+
+    item(&api, "db", json!({ "workspace": "ops" })).await;
+    let moved = read(&api, "/v1/items/db").await;
+    assert_eq!(moved["relations"], json!([]), "{moved}");
+    assert_eq!(moved["incoming"], json!([]), "{moved}");
+    assert_eq!(keys(&read(&api, "/v1/items/db/impact").await), [""; 0]);
+    // The items and what connects the ones that stayed are still there.
+    for key in ["web", "queue", "box"] {
+        assert_eq!(
+            read(&api, &format!("/v1/items/{key}")).await["workspace"],
+            "general"
+        );
+    }
+    let queue = read(&api, "/v1/items/queue").await;
+    assert_eq!(queue["relations"].as_array().unwrap().len(), 1, "{queue}");
+    assert_eq!(queue["relations"][0]["item"], "web");
+    let (_, answer) = api
+        .tool(&api.agent, "what_breaks_if", json!({ "item": "box" }))
+        .await;
+    assert!(!answer.to_string().contains("db"), "{answer}");
 }

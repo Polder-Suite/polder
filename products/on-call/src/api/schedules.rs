@@ -9,7 +9,7 @@ use axum::{
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 use polder_core::{
-    audit,
+    access, audit,
     auth::Actor,
     error::ApiError,
     http::{Body, Query, check_key, check_version, etag},
@@ -109,19 +109,38 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("schedules:read")?;
-    let (rotation, version, workspace): (Jsonb<Rotation>, i32, String) = sqlx::query_as(
-        "SELECT s.rotation, s.version, w.key
+    let mut connection = pool.acquire().await?;
+    let (rotation, version, workspace, workspace_id): (Jsonb<Rotation>, i32, String, String) =
+        sqlx::query_as(
+            "SELECT s.rotation, s.version, w.key, w.id
          FROM schedules s JOIN workspaces w ON w.id = s.workspace_id
          WHERE s.organisation_id = $1 AND s.id = $2
            AND ($3::text[] IS NULL OR s.workspace_id = ANY($3))",
+        )
+        .bind(&actor.organisation_id)
+        .bind(&id)
+        .bind(actor.readable())
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| unknown(&id))?;
+    // Those of an override too, because they are paged just the same.
+    let mut people: Vec<String> = sqlx::query_scalar(
+        "SELECT person_key FROM overrides
+         WHERE organisation_id = $1 AND schedule_id = $2 AND ends_at > now()",
     )
     .bind(&actor.organisation_id)
     .bind(&id)
-    .bind(actor.readable())
-    .fetch_optional(&pool)
-    .await?
-    .ok_or_else(|| unknown(&id))?;
+    .fetch_all(&mut *connection)
+    .await?;
+    people.extend(rotation.people.iter().cloned());
     let saved = Saved {
+        not_members: not_members(
+            &mut connection,
+            &actor.organisation_id,
+            &workspace_id,
+            &people,
+        )
+        .await?,
         workspace,
         rotation: rotation.0,
     };
@@ -134,6 +153,51 @@ struct Saved {
     workspace: String,
     #[serde(flatten)]
     rotation: Rotation,
+    /// The people in it who are not a member of the workspace anymore.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    not_members: Vec<String>,
+}
+
+/// Which of these people cannot be given work in the workspace.
+pub async fn not_members(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    workspace_id: &str,
+    people: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    let Some(members) = access::members_of(connection, organisation_id, workspace_id).await? else {
+        return Ok(Vec::new());
+    };
+    let mut found: Vec<String> = people
+        .iter()
+        .filter(|person| !members.contains(person))
+        .cloned()
+        .collect();
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+/// Refuses to put someone in a workspace's rota or policy who is not a member of it.
+/// `there` are those who are in it already.
+pub async fn check_members(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    workspace_id: &str,
+    people: &[String],
+    there: &[String],
+) -> Result<(), ApiError> {
+    let mut outside = not_members(connection, organisation_id, workspace_id, people).await?;
+    outside.retain(|person| !there.contains(person));
+    if outside.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::BAD_REQUEST,
+        "not_in_workspace",
+        format!("Not a member of this workspace: {}", outside.join(", ")),
+        "Add them to the workspace in Polder Hub, or choose someone who is a member",
+    ))
 }
 
 /// The fields of a `Rotation`, and the key of a workspace.
@@ -143,6 +207,9 @@ pub struct NewSchedule {
     /// Left out keeps it where it is, or for a new one is the only workspace.
     workspace: Option<String>,
     name: String,
+    /// In an answer, and ignored when sent.
+    #[serde(default, rename = "not_members")]
+    _not_members: Option<Value>,
     time_zone: Tz,
     starts_on: NaiveDate,
     handoff_time: NaiveTime,
@@ -185,8 +252,13 @@ pub async fn put(
 
     let mut transaction = pool.begin().await?;
     check_people(&mut transaction, &actor.organisation_id, &rotation.people).await?;
-    let current: Option<(i32, String, String)> = sqlx::query_as(
-        "SELECT s.version, w.id, w.key
+    // As for policies, so that no step can start to use a schedule that is moving.
+    sqlx::query("SELECT 1 FROM organisations WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(&actor.organisation_id)
+        .execute(&mut *transaction)
+        .await?;
+    let current: Option<(i32, String, String, Jsonb<Rotation>)> = sqlx::query_as(
+        "SELECT s.version, w.id, w.key, s.rotation
          FROM schedules s JOIN workspaces w ON w.id = s.workspace_id
          WHERE s.organisation_id = $1 AND s.id = $2 FOR UPDATE OF s",
     )
@@ -194,7 +266,7 @@ pub async fn put(
     .bind(&id)
     .fetch_optional(&mut *transaction)
     .await?;
-    if let Some((_, at, _)) = &current {
+    if let Some((_, at, ..)) = &current {
         // An id that something hidden has can only be said to be taken.
         if !actor.may_read(Some(at)) {
             return Err(ApiError::conflict(
@@ -208,18 +280,44 @@ pub async fn put(
     check_version(&headers, current.as_ref().map(|(version, ..)| *version))?;
     let organisation = &actor.organisation_id;
     let asked = asked.as_deref();
+    let before = current
+        .as_ref()
+        .map(|(_, at, _, rotation)| (at.clone(), rotation.people.clone()));
     let (workspace_id, workspace) = match current {
         None => {
             let new = workspaces::for_new(&mut transaction, &actor, asked).await?;
             (new.id, new.key)
         }
-        Some((_, at, key)) => match asked {
+        Some((_, at, key, _)) => match asked {
             None => (at, key),
-            Some(asked) => workspaces::move_to(&mut transaction, &actor, &at, asked)
-                .await?
-                .map_or((at, key), |moved| (moved.id, moved.key)),
+            Some(asked) => match workspaces::move_to(&mut transaction, &actor, &at, asked).await? {
+                None => (at, key),
+                Some(moved) => {
+                    check_unused(&mut transaction, &actor, &id).await?;
+                    (moved.id, moved.key)
+                }
+            },
         },
     };
+    // Who is in it already may stay, unless it moves.
+    let there = before
+        .filter(|(at, _)| *at == workspace_id)
+        .map_or_else(Vec::new, |(_, people)| people);
+    check_members(
+        &mut transaction,
+        organisation,
+        &workspace_id,
+        &rotation.people,
+        &there,
+    )
+    .await?;
+    let not_members = not_members(
+        &mut transaction,
+        organisation,
+        &workspace_id,
+        &rotation.people,
+    )
+    .await?;
     let version: i32 = sqlx::query_scalar(
         "INSERT INTO schedules AS s (organisation_id, id, rotation, workspace_id)
          VALUES ($1, $2, $3, $4)
@@ -237,6 +335,7 @@ pub async fn put(
     let saved = Saved {
         workspace,
         rotation,
+        not_members,
     };
     audit::record(
         &mut transaction,
@@ -281,6 +380,7 @@ pub async fn add_override(
     actor.require_change(Some(&at))?;
     let people = std::slice::from_ref(&new.person);
     check_people(&mut transaction, &actor.organisation_id, people).await?;
+    check_members(&mut transaction, &actor.organisation_id, &at, people, &[]).await?;
     let id = id::new("ovr");
     sqlx::query(
         "INSERT INTO overrides (id, organisation_id, schedule_id, person_key, starts_at, ends_at)
@@ -369,6 +469,42 @@ async fn workspace_of(
     .bind(actor.readable())
     .fetch_optional(connection)
     .await
+}
+
+/// Moving a schedule that a policy pages would change who is paged without saying so.
+async fn check_unused(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    id: &str,
+) -> Result<(), ApiError> {
+    let used: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.id, p.workspace_id FROM escalation_policies p
+         WHERE p.organisation_id = $1 AND EXISTS
+            (SELECT 1 FROM jsonb_array_elements(p.steps) AS step WHERE step ->> 'schedule' = $2)
+         ORDER BY p.id",
+    )
+    .bind(&actor.organisation_id)
+    .bind(id)
+    .fetch_all(connection)
+    .await?;
+    if used.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<&str> = used
+        .iter()
+        .filter(|(_, at)| actor.may_read(Some(at)))
+        .map(|(policy, _)| policy.as_str())
+        .collect();
+    let title = if named.is_empty() {
+        "A policy pages this schedule".to_owned()
+    } else {
+        format!("The schedule is used by the policies {}", named.join(", "))
+    };
+    Err(ApiError::conflict(
+        "in_use_here",
+        title,
+        "Take it out of those policies first, or make a new schedule there",
+    ))
 }
 
 /// Which of these schedules exist and the actor cannot see.

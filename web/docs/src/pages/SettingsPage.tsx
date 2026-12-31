@@ -7,34 +7,21 @@ import {
   EmptyState,
   ErrorState,
   Loaded,
-  navigate,
   PageHeader,
-  Select,
   useData,
-  useSearch,
   useSession,
   useWorkspaces,
+  ReadOnly,
 } from '@polder/ui';
 import { settingsPath, type Settings } from '../data';
 
 export function SettingsPage() {
-  const { all, open, many, chosen } = useWorkspaces();
-  const asked = useSearch().get('workspace');
-  // The one asked for, the chosen one, or the first. With one workspace there is only that.
-  const key = many ? (all.find((one) => one.key === asked)?.key ?? chosen ?? open[0]?.key) : open[0]?.key;
+  const { current, open } = useWorkspaces();
+  // Without the list there may still be the only one.
+  const key = current ?? open[0]?.key;
   return (
     <>
       <PageHeader title="Agent settings">What agents may do with the pages in Docs.</PageHeader>
-      {many && (
-        <div className="dc-choose">
-          <Select
-            label="Workspace"
-            value={key}
-            onChange={(event) => navigate(`/settings?workspace=${encodeURIComponent(event.target.value)}`)}
-            options={all.map((one) => ({ value: one.key, label: one.archived ? `${one.name} (archived)` : one.name }))}
-          />
-        </div>
-      )}
       {key === undefined ? (
         <EmptyState title="These settings cannot be shown">The workspaces could not be loaded.</EmptyState>
       ) : (
@@ -51,8 +38,8 @@ function WorkspaceSettings({ workspace }: { workspace: string }) {
 }
 
 function AgentsForm({ settings }: { settings: Settings }) {
-  const canWrite = useSession().can('spaces:write');
-  const { many } = useWorkspaces();
+  const { many, canChange } = useWorkspaces();
+  const canWrite = useSession().can('spaces:write') && canChange(settings.workspace);
   const [saved, setSaved] = useState(settings.agents_edit_directly);
   const [chosen, setChosen] = useState(saved);
   const [busy, setBusy] = useState(false);
@@ -75,6 +62,7 @@ function AgentsForm({ settings }: { settings: Settings }) {
 
   return (
     <form className="pl-stack dc-form" onSubmit={save}>
+      <ReadOnly workspace={settings.workspace} />
       <div role="status">{done && <Banner tone="success">Saved.</Banner>}</div>
       {error !== undefined && <ErrorState error={error} />}
       <Checkbox

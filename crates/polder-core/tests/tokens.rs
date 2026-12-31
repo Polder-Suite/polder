@@ -349,10 +349,13 @@ async fn revoking_what_is_not_yours_needs_permission(pool: PgPool) {
         .made(&noor, "strong", "person", &["people:write"])
         .await;
 
-    for id in [&toms, &ci, &strong] {
+    for id in [&toms, &strong] {
         let answer = site.revoke(&eva, id).await;
         assert_code(&answer, StatusCode::FORBIDDEN, "missing_permission");
     }
+    // A token of a service of a workspace that is not theirs to manage is not there.
+    let answer = site.revoke(&eva, &ci).await;
+    assert_code(&answer, StatusCode::NOT_FOUND, "not_found");
     let answer = site.revoke(&tom, &strong).await;
     assert_code(&answer, StatusCode::FORBIDDEN, "more_than_you_have");
     assert_eq!(site.list(&noor).await.len(), 4);

@@ -484,8 +484,10 @@ async fn copy_one(connection: &mut PgConnection, from_hub: &FromHub) -> Result<b
              WHERE organisation_id = $2 AND id = $1"
         }
         None => {
-            "INSERT INTO workspaces (id, organisation_id, key, name, hub_id, archived_at, version)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)"
+            // The moment of this row, so that the order of Hub, the oldest first, stays.
+            "INSERT INTO workspaces
+                (id, organisation_id, key, name, hub_id, archived_at, version, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())"
         }
     };
     sqlx::query(statement)

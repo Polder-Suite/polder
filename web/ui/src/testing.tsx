@@ -18,11 +18,17 @@ export interface Call {
   headers: Record<string, string>;
 }
 
+const GENERAL = { key: 'general', name: 'General', archived: false, private: false, can_change: true };
+
 /** What the screens of a product ask when they open, answered as with one workspace. */
 const ALWAYS: Record<string, Reply> = {
-  'GET /v1/workspaces': { body: { items: [], next_cursor: null } },
+  'GET /v1/workspaces': { body: { items: [GENERAL], next_cursor: null } },
   'POST /v1/hub/refresh': { body: { refreshed: false } },
 };
+
+/** A list of the one workspace of `ALWAYS` is answered by the route without it. */
+const withoutGeneral = (path: string) =>
+  path.replace(/([?&])workspace=general(&|$)/, (_, before: string, after: string) => (after ? before : ''));
 
 /**
  * Replaces `fetch`. The routes are named like `'GET /v1/people'`, including anything after `?`.
@@ -38,7 +44,10 @@ export function mockApi(routes: Record<string, Reply | ((call: Call) => Reply)>)
       headers: (init.headers ?? {}) as Record<string, string>,
     };
     calls.push(call);
-    const route = routes[`${call.method} ${call.path}`] ?? ALWAYS[`${call.method} ${call.path}`];
+    const route =
+      routes[`${call.method} ${call.path}`] ??
+      routes[`${call.method} ${withoutGeneral(call.path)}`] ??
+      ALWAYS[`${call.method} ${call.path}`];
     const reply: Reply = (typeof route === 'function' ? route(call) : route) ?? {
       status: 404,
       body: { code: 'not_found', title: 'No mock for this call', fix: `Add ${call.method} ${call.path}` },

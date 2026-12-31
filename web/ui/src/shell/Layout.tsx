@@ -4,10 +4,10 @@ import { Avatar, Banner } from '../components/display';
 import { Icon, type IconName } from '../components/Icon';
 import type { Product } from '../components/ProductIcon';
 import { EmptyState, LoadingState } from '../components/states';
-import { SIGN_IN_SETTINGS_PATH } from '../hub';
+import { HUB } from '../hub';
+import { PeopleElsewhere } from '../PeopleElsewhere';
 import { Link, matchPath, navigate, usePath, useSearch, type Route } from '../router';
 import { useSession } from '../session';
-import { SignInSettingsPage } from '../SignInSettingsPage';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
 import { useWorkspaces } from '../workspaces';
 import { MenuSection } from './Menu';
@@ -53,16 +53,17 @@ export interface LayoutProps {
 /** What in an address belongs to one workspace. */
 const OF_WORKSPACE = ['project', 'parent', 'page', 'workspace'];
 
+/** Where a product had its People and Sign-in settings pages. */
+const PEOPLE_PATHS = ['/people', '/sign-in-settings'];
+
 /** Every product has these. Hub has its own. */
-const SHARED: { item: NavItem; route: Route }[] = [
-  {
-    item: { label: 'API tokens', icon: 'link', href: TOKENS_PATH },
-    route: { path: TOKENS_PATH, render: () => <TokensPage /> },
-  },
-  {
-    item: { label: 'Sign-in settings', icon: 'check', href: SIGN_IN_SETTINGS_PATH, permission: 'accounts:write' },
-    route: { path: SIGN_IN_SETTINGS_PATH, render: () => <SignInSettingsPage /> },
-  },
+const SHARED_ITEMS: NavItem[] = [
+  { label: 'API tokens', icon: 'link', href: TOKENS_PATH },
+  { label: `People in ${HUB}`, icon: 'people', href: PEOPLE_PATHS[0]!, also: PEOPLE_PATHS, permission: 'accounts:write' },
+];
+const SHARED_ROUTES: Route[] = [
+  { path: TOKENS_PATH, render: () => <TokensPage /> },
+  ...PEOPLE_PATHS.map((path) => ({ path, render: () => <PeopleElsewhere /> })),
 ];
 
 function isCurrent(item: NavItem, path: string, search: URLSearchParams) {
@@ -82,8 +83,8 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
   const main = useRef<HTMLElement>(null);
   const isShown = (item: { permission?: string }) => !item.permission || can(item.permission);
   const shown = useRef(path);
-  const shared = product === 'hub' ? [] : SHARED;
-  const allSettings = [...settings, ...shared.map(({ item }) => item)];
+  const forProducts = product !== 'hub';
+  const allSettings = [...settings, ...(forProducts ? SHARED_ITEMS : [])];
   const inSettings = allSettings.some((item) => isCurrent(item, path, search));
   const firstSettings = allSettings.find(isShown);
 
@@ -111,7 +112,7 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
 
   let page = <EmptyState title="This page does not exist">Check the address, or choose a page in the menu.</EmptyState>;
   let leave: string | undefined;
-  for (const route of [...routes, ...shared.map((each) => each.route), ...account]) {
+  for (const route of [...routes, ...(forProducts ? SHARED_ROUTES : []), ...account]) {
     const params = matchPath(route.path, path);
     if (params) {
       // A new path starts a new page, so that no state from the old one stays behind.
@@ -124,10 +125,10 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
   // Nothing is asked before it is known which workspace is chosen.
   if (workspaces.loading) page = <LoadingState />;
 
-  function choose(key: string | null) {
+  function choose(key: string) {
     workspaces.choose(key);
     // The page of one thing shows something of the old workspace, so go to the list.
-    if (key !== null && leave !== undefined) return navigate(leave);
+    if (leave !== undefined) return navigate(leave);
     const query = new URLSearchParams(window.location.search);
     const before = query.toString();
     OF_WORKSPACE.forEach((name) => query.delete(name));
@@ -211,6 +212,11 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
               }
             >
               Everything is shown.
+            </Banner>
+          )}
+          {!workspaces.loading && forProducts && workspaces.current === null && workspaces.error === undefined && (
+            <Banner tone="warning" title="You cannot see any workspace.">
+              An admin of your organisation can add you to one.
             </Banner>
           )}
           {page}

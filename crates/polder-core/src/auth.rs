@@ -255,6 +255,8 @@ pub struct NewToken<'a> {
     pub kind: ActorKind,
     pub person_key: Option<&'a str>,
     pub permissions: &'a [String],
+    /// The id of the one workspace of a token of a service. Empty for everything else.
+    pub workspace_id: Option<&'a str>,
 }
 
 /// Stores a new token and returns it. It cannot be read again later.
@@ -297,8 +299,8 @@ async fn insert(
     let id = id::new("tok");
     sqlx::query(
         "INSERT INTO tokens (id, organisation_id, name, hash, kind, person_key, permissions,
-            is_session, expires_at, made_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9), $10)",
+            is_session, expires_at, made_by, workspace_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9), $10, $11)",
     )
     .bind(&id)
     .bind(new.organisation_id)
@@ -310,6 +312,7 @@ async fn insert(
     .bind(is_session)
     .bind(days)
     .bind(made_by)
+    .bind(new.workspace_id)
     .execute(connection)
     .await?;
     Ok((id, token))

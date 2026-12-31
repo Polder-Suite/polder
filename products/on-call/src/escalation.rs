@@ -27,13 +27,6 @@ pub enum Method {
     Call,
 }
 
-impl Target {
-    /// Whether it is one of these schedules.
-    pub fn is_one_of(&self, schedules: &[String]) -> bool {
-        matches!(self, Self::Schedule(id) if schedules.contains(id))
-    }
-}
-
 /// How far an alert is. Only an alert that nobody has taken moves on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {

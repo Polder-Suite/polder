@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { api, Button, ErrorState, formatDate, formatTime, newIdempotencyKey, Select, TextField } from '@polder/ui';
-import { useNames } from '../common';
+import { useMembers } from '../common';
 import { fromLocal, offsetName, toLocal, type Zoned } from '../zone';
 
 /** What the server gets, in words, so that a clock change is not a surprise. */
@@ -15,16 +15,18 @@ function explain(zoned: Zoned | null, timeZone: string): string {
 
 export function OverrideForm({
   scheduleId,
+  workspace,
   timeZone,
   onSaved,
   onCancel,
 }: {
   scheduleId: string;
+  workspace: string | undefined;
   timeZone: string;
   onSaved: () => void;
   onCancel: () => void;
 }) {
-  const { people } = useNames();
+  const people = useMembers(workspace);
   const [person, setPerson] = useState('');
   const [from, setFrom] = useState(() => `${toLocal(new Date(), timeZone).slice(0, 13)}:00`);
   const [until, setUntil] = useState('');

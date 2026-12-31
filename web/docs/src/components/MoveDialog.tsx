@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, Banner, Dialog, ErrorState, Loaded, useWorkspaces } from '@polder/ui';
+import { api, Banner, Dialog, ErrorState, Loaded } from '@polder/ui';
 import { isConflict, pagePath, useTree, type FullPage } from '../data';
 import { useDraft } from '../draft';
 import { Actions } from '../parts';
@@ -12,7 +12,6 @@ export function MoveDialog({ page, etag, reload, onClose }: {
   onClose: () => void;
 }) {
   const tree = useTree(page.workspace);
-  const { many } = useWorkspaces();
   const draft = useDraft({ parent: page.parent ?? '', position: String(page.position) });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -65,7 +64,7 @@ export function MoveDialog({ page, etag, reload, onClose }: {
           )}
         </Loaded>
         <p className="pl-muted">
-          Pages under this one move along.{many && ' To move it to another workspace, edit the page.'}
+          Pages under this one move along.
         </p>
         <Actions busy={busy} label="Move" onCancel={onClose} />
       </form>

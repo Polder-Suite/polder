@@ -71,15 +71,15 @@ async fn what_was_there_before_organisations_stays_and_works(pool: PgPool) {
     let incident = read(&api, "/v1/incidents/INC-1").await;
     assert_eq!(incident["title"], "Shop is down");
 
-    // All of it is in general. What no policy handled has no workspace.
+    // All of it is in general, also what no policy handled.
     assert_eq!(schedules["items"][0]["workspace"], "general");
     assert_eq!(policies["items"][0]["workspace"], "general");
-    assert_eq!(incident["workspace"], Value::Null);
-    assert_eq!(
-        read(&api, "/v1/alerts/alr_old").await["workspace"],
-        Value::Null
-    );
-    for path in ["/v1/alerts/alr_handled", "/v1/incidents/INC-2"] {
+    assert_eq!(incident["workspace"], "general");
+    for path in [
+        "/v1/alerts/alr_old",
+        "/v1/alerts/alr_handled",
+        "/v1/incidents/INC-2",
+    ] {
         assert_eq!(read(&api, path).await["workspace"], "general", "{path}");
     }
 
@@ -90,4 +90,66 @@ async fn what_was_there_before_organisations_stays_and_works(pool: PgPool) {
         .await;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
     assert_eq!(made.body["key"], "INC-3");
+}
+
+/// The database from before this version, with alerts and incidents without a workspace.
+#[sqlx::test(migrations = false)]
+async fn what_had_no_workspace_gets_one(pool: PgPool) {
+    let mut core = sqlx::migrate!("../../crates/polder-core/migrations");
+    core.set_ignore_missing(true);
+    core.run_to(6, &pool).await.unwrap();
+    let mut own = (PRODUCT.migrations)();
+    own.set_ignore_missing(true);
+    // In the order in which a product migrates.
+    own.run_to(1002, &pool).await.unwrap();
+    core.run(&pool).await.unwrap();
+    own.run_to(1005, &pool).await.unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO organisations (id, name) VALUES ('org_x', 'x');
+        INSERT INTO workspaces (id, organisation_id, key, name, created_at, archived_at) VALUES
+            ('wsk_gone', 'org_x', 'gone', 'Gone', '2026-01-01', '2026-05-01'),
+            ('wsk_new', 'org_x', 'new', 'New', '2026-03-01', NULL),
+            ('wsk_old', 'org_x', 'old', 'Old', '2026-02-01', NULL);
+        INSERT INTO people (id, organisation_id, key, name)
+            VALUES ('per_x', 'org_x', 'noor', 'Noor');
+        INSERT INTO escalation_policies (organisation_id, id, name, steps, is_default, workspace_id)
+            VALUES ('org_x', 'web', 'Web', '[]', true, 'wsk_new');
+        INSERT INTO service_policies (organisation_id, service, policy_id)
+            VALUES ('org_x', 'web', 'web');
+        INSERT INTO alerts (id, organisation_id, service, dedup_key, status, severity, title,
+                details, links, triggered_at, steps, steps_start_at, workspace_id)
+            VALUES ('alr_none', 'org_x', 'api', 'a', 'triggered', 1, 't', '{}', '{}', now(),
+                '[]', now(), NULL),
+            ('alr_new', 'org_x', 'web', 'a', 'triggered', 1, 't', '{}', '{}', now(), '[]',
+                now(), 'wsk_new');
+        INSERT INTO incidents (organisation_id, number, title, severity, status, services,
+                declared_at, declared_by, declared_actor, from_alert, workspace_id)
+            VALUES ('org_x', 1, 't', 1, 'investigating', '{}', now(), 'noor', 'person', 'alr_new', NULL),
+            ('org_x', 2, 't', 1, 'investigating', '{}', now(), 'noor', 'person', NULL, NULL);"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let api = Api::new(&PRODUCT, pool).await;
+    for (query, expected) in [
+        (
+            "SELECT id || ' ' || workspace_id FROM alerts ORDER BY 1",
+            vec!["alr_new wsk_new", "alr_none wsk_old"],
+        ),
+        (
+            "SELECT number || ' ' || workspace_id FROM incidents ORDER BY 1",
+            vec!["1 wsk_new", "2 wsk_old"],
+        ),
+        (
+            "SELECT service || ' ' || workspace_id FROM service_policies",
+            vec!["web wsk_new"],
+        ),
+    ] {
+        let found: Vec<String> = sqlx::query_scalar(query)
+            .fetch_all(&api.pool)
+            .await
+            .unwrap();
+        assert_eq!(found, expected, "{query}");
+    }
 }

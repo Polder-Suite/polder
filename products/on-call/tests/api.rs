@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
 use polder_core::auth::ActorKind;
 use polder_on_call::{PRODUCT, worker::tick};
-use polder_testing::token;
+use polder_testing::{service_token, token};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -870,87 +870,307 @@ async fn schedules_and_policies_are_in_a_workspace(pool: PgPool) {
     assert_eq!(ids(&list), ["search"]);
 }
 
+async fn monitor(api: &Api, workspace: &str) -> String {
+    service_token(&api.pool, "org_1", workspace, PRODUCT.permissions).await
+}
+
+/// Sends an event with these changes, and returns what came of it.
+async fn send_event(api: &Api, token: &str, changes: Value) -> Value {
+    let mut body = event();
+    for (field, value) in changes.as_object().unwrap() {
+        body[field] = value.clone();
+    }
+    let answer = api.post(token, "/v1/events", body).await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    answer.body
+}
+
+async fn workspace_of(api: &Api, received: &Value) -> Value {
+    let id = received["alert_id"].as_str().unwrap();
+    api.get(&format!("/v1/alerts/{id}")).await.body["workspace"].clone()
+}
+
 #[sqlx::test(migrations = false)]
-async fn an_alert_is_in_the_workspace_of_its_policy(pool: PgPool) {
+async fn an_event_of_a_service_goes_to_the_workspace_of_its_token(pool: PgPool) {
     let api = two_workspaces(pool).await;
-    let in_general = api.trigger().await;
-    let mut search = event();
-    search["service"] = json!("search");
+    let ops = monitor(&api, "ops").await;
+    // A service name is only looked up there: there is no default in ops, and that of
+    // general does not stand in for it.
+    let received = send_event(&api, &ops, json!({ "service": "other" })).await;
+    assert_eq!(workspace_of(&api, &received).await, "ops");
+    assert!(
+        received["warning"]
+            .as_str()
+            .unwrap()
+            .contains("Nobody is paged"),
+        "{received}"
+    );
+    let named = send_event(&api, &ops, json!({ "service": "search" })).await;
+    assert_eq!(named["warning"], Value::Null, "{named}");
+    // And search is nothing special in general.
+    let elsewhere = send_event(&api, &api.service, json!({ "service": "search" })).await;
+    assert_eq!(workspace_of(&api, &elsewhere).await, "general");
+    api.tick(0).await;
+    let mut paged = api.paged().await;
+    paged.sort();
+    assert_eq!(paged, ["eva", "noor"]);
+
+    // It can say its own workspace. Another one is like one that does not exist.
+    send_event(&api, &ops, json!({ "workspace": "ops" })).await;
+    for workspace in [json!("general"), json!("nowhere"), json!(12)] {
+        let mut body = event();
+        body["workspace"] = workspace;
+        let refused = api.post(&ops, "/v1/events", body).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(refused.body["code"], "unknown_workspace");
+    }
     // An archived workspace never loses an alert.
     api.archive_workspace("org_1", "ops").await;
-    let answer = api.post(&api.service, "/v1/events", search).await;
-    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
-    let in_ops = answer.body["alert_id"].as_str().unwrap().to_owned();
-    let read = api.get(&format!("/v1/alerts/{in_ops}")).await.body;
-    assert_eq!(read["workspace"], "ops");
-    let list = api.get("/v1/alerts?workspace=ops").await.body;
-    assert_eq!(ids(&list), [&in_ops]);
-    let list = api.get("/v1/alerts?workspace=general").await.body;
-    assert_eq!(ids(&list), [&in_general]);
-    let taken = api
-        .post(
-            &api.noor,
-            &format!("/v1/alerts/{in_ops}/acknowledge"),
-            json!({}),
-        )
-        .await;
-    assert_eq!(taken.body["workspace"], "ops", "{}", taken.body);
+    let kept = send_event(&api, &ops, json!({ "dedup_key": "later" })).await;
+    assert_eq!(kept["result"], "created", "{kept}");
+    assert_eq!(workspace_of(&api, &kept).await, "ops");
+}
 
-    // Asking in another workspace never reads as if nobody is paged.
-    let answer = api
-        .get("/v1/on-call?service=search&workspace=general")
-        .await;
-    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
-    assert_eq!(answer.body["code"], "other_workspace");
-    assert!(answer.body["title"].as_str().unwrap().contains("ops"));
-    let answer = api.get("/v1/on-call?service=search").await.body;
-    assert_eq!(answer["workspace"], "ops");
-    assert_eq!(answer["steps"][0]["person"], "eva");
+#[sqlx::test(migrations = false)]
+async fn a_person_says_which_workspace_an_event_is_for(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let refused = api.post(&api.noor, "/v1/events", event()).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["code"], "workspace_required");
+    let mut body = event();
+    body["workspace"] = json!("ops");
+    let received = send_event(&api, &api.noor, body).await;
+    assert_eq!(workspace_of(&api, &received).await, "ops");
+    api.archive_workspace("org_1", "ops").await;
+    let received = send_event(&api, &api.noor, json!({ "dedup_key": "b" })).await;
+    assert_eq!(workspace_of(&api, &received).await, "general");
+}
 
-    // Without a policy there is no workspace, and it is never filtered away.
-    sqlx::raw_sql("DELETE FROM service_policies; DELETE FROM escalation_policies")
-        .execute(&api.pool)
-        .await
-        .unwrap();
-    let mut other = event();
-    other["service"] = json!("other");
-    let answer = api.post(&api.service, "/v1/events", other).await;
-    let nowhere = answer.body["alert_id"].as_str().unwrap().to_owned();
-    let list = api.get("/v1/alerts?workspace=ops").await.body;
-    assert_eq!(ids(&list), [&nowhere, &in_ops]);
+#[sqlx::test(migrations = false)]
+async fn two_workspaces_keep_their_own_alerts_for_one_key(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let ops = monitor(&api, "ops").await;
+    let general = api.service.clone();
+    let first = send_event(&api, &general, json!({})).await;
+    let second = send_event(&api, &ops, json!({})).await;
+    assert_eq!(second["result"], "created", "{second}");
+    assert_ne!(first["alert_id"], second["alert_id"]);
+    for (token, alert) in [(&general, &first), (&ops, &second)] {
+        let again = send_event(&api, token, json!({})).await;
+        assert_eq!(again["result"], "merged");
+        assert_eq!(again["alert_id"], alert["alert_id"]);
+    }
+    let path = format!(
+        "/v1/alerts/{}/acknowledge",
+        second["alert_id"].as_str().unwrap()
+    );
+    let taken = api.post(&api.noor, &path, json!({})).await;
+    assert_eq!(taken.body["status"], "acknowledged", "{}", taken.body);
+    let resolve = json!({ "action": "resolve" });
+    let resolved = send_event(&api, &ops, resolve.clone()).await;
+    assert_eq!(resolved["alert_id"], second["alert_id"]);
+    assert_eq!(send_event(&api, &ops, resolve).await["result"], "ignored");
+    let still = send_event(&api, &general, json!({})).await;
+    assert_eq!(still["result"], "merged", "{still}");
 
-    // An incident takes the workspace of its alert, or the one given.
+    // All at the same time: each workspace ends with exactly one open alert.
+    let busy = json!({ "dedup_key": "busy" });
+    let all = tokio::join!(
+        send_event(&api, &general, busy.clone()),
+        send_event(&api, &ops, busy.clone()),
+        send_event(&api, &general, busy.clone()),
+        send_event(&api, &ops, busy.clone()),
+    );
+    assert_eq!(all.0["alert_id"], all.2["alert_id"]);
+    assert_eq!(all.1["alert_id"], all.3["alert_id"]);
+    assert_ne!(all.0["alert_id"], all.1["alert_id"]);
+    let resolve = json!({ "action": "resolve", "dedup_key": "busy" });
+    let path = format!(
+        "/v1/alerts/{}/acknowledge",
+        all.0["alert_id"].as_str().unwrap()
+    );
+    let (taken, closed, other) = tokio::join!(
+        api.post(&api.noor, &path, json!({})),
+        send_event(&api, &general, resolve.clone()),
+        send_event(&api, &ops, resolve.clone()),
+    );
+    assert!(
+        taken.status == StatusCode::OK || taken.status == StatusCode::CONFLICT,
+        "{}",
+        taken.body
+    );
+    assert_eq!(closed["alert_id"], all.0["alert_id"]);
+    assert_eq!(other["alert_id"], all.1["alert_id"]);
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM alerts WHERE dedup_key = 'busy' AND status <> 'resolved'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(open, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn who_is_on_call_only_looks_in_one_workspace(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    for (query, workspace, person) in [
+        ("service=search&workspace=ops", "ops", "eva"),
+        ("service=search&workspace=general", "general", "noor"),
+    ] {
+        let answer = api.get(&format!("/v1/on-call?{query}")).await.body;
+        assert_eq!(answer["workspace"], workspace, "{query}: {answer}");
+        assert_eq!(answer["steps"][0]["person"], person, "{query}: {answer}");
+    }
+    let answer = api.get("/v1/on-call?service=other&workspace=ops").await;
+    assert_eq!(answer.body["code"], "no_policy", "{}", answer.body);
+    let answer = api.get("/v1/on-call?service=search").await;
+    assert_eq!(answer.body["code"], "workspace_required", "{}", answer.body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_incident_is_in_the_workspace_of_its_alert(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let ops = monitor(&api, "ops").await;
+    let alert = send_event(&api, &ops, json!({})).await["alert_id"].clone();
     let declare = |body: Value| api.post(&api.noor, "/v1/incidents", body);
-    let from = declare(json!({ "title": "One", "severity": 2, "from_alert": in_general })).await;
+    let refused = declare(json!({ "title": "x", "severity": 2, "from_alert": alert,
+        "workspace": "general" }))
+    .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.body["code"], "other_workspace");
+    let from = declare(json!({ "title": "One", "severity": 2, "from_alert": alert })).await;
     assert_eq!(from.status, StatusCode::CREATED, "{}", from.body);
-    assert_eq!(from.body["workspace"], "general");
-    let none = declare(json!({ "title": "Two", "severity": 2 })).await;
-    assert_eq!(none.body["workspace"], Value::Null, "{}", none.body);
+    assert_eq!(from.body["workspace"], "ops");
+    // Without an alert, it has to be said when it could be either.
+    let none = declare(json!({ "title": "x", "severity": 2 })).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST, "{}", none.body);
+    assert_eq!(none.body["code"], "workspace_required");
+    api.workspace("org_1", "web").await;
+    let given = declare(json!({ "title": "Two", "severity": 2, "workspace": "web" })).await;
+    assert_eq!(given.body["workspace"], "web", "{}", given.body);
+    for (workspace, title) in [("ops", "One"), ("web", "Two")] {
+        let list = api
+            .get(&format!("/v1/incidents?workspace={workspace}"))
+            .await
+            .body;
+        assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+        assert_eq!(list["items"][0]["title"], title);
+    }
+    api.archive_workspace("org_1", "ops").await;
+    api.archive_workspace("org_1", "web").await;
     let refused = declare(json!({ "title": "x", "severity": 2, "workspace": "ops" })).await;
     assert_eq!(refused.body["code"], "workspace_archived");
-    api.workspace("org_1", "web").await;
-    let given = declare(json!({ "title": "Three", "severity": 2, "workspace": "web" })).await;
-    assert_eq!(given.body["workspace"], "web", "{}", given.body);
-    let list = api.get("/v1/incidents?workspace=web").await.body;
-    let titles: Vec<&str> = list["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["title"].as_str().unwrap())
-        .collect();
-    assert_eq!(titles, ["Three", "Two"]);
+    // With one left to choose from, it goes there.
+    let only = declare(json!({ "title": "Three", "severity": 2 })).await;
+    assert_eq!(only.body["workspace"], "general", "{}", only.body);
 
     let (_, open) = api
-        .tool(&api.agent, "list_open", json!({ "workspace": "web" }))
+        .tool(&api.agent, "list_open", json!({ "workspace": "ops" }))
         .await;
-    assert_eq!(open["items"][0]["id"], json!(nowhere));
-    assert_eq!(open["incidents"][0]["workspace"], "web", "{open}");
+    assert_eq!(open["items"][0]["id"], alert, "{open}");
+    assert_eq!(open["incidents"][0]["workspace"], "ops", "{open}");
     let (_, listed) = api.tool(&api.agent, "list_workspaces", json!({})).await;
     assert_eq!(listed["items"].as_array().unwrap().len(), 3);
     let question = json!({ "service": "x", "workspace": "nope" });
     let (failed, answer) = api.tool(&api.agent, "who_is_on_call", question).await;
     assert!(failed);
     assert_eq!(answer["code"], "unknown_workspace");
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_workspace_has_its_own_default_and_services(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let step = json!([{ "after_minutes": 0, "person": "eva", "notify": ["push"] }]);
+    let policy = |name: &str| {
+        json!({ "name": name, "workspace": "ops", "default": true, "services": ["search"],
+            "steps": step })
+    };
+    let made = api
+        .put("/v1/escalation-policies/search", policy("Search"))
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let general = api.get("/v1/escalation-policies/default").await.body;
+    assert_eq!(general["default"], true, "{general}");
+    // The same service in two workspaces.
+    let body = json!({ "name": "Ours", "workspace": "general", "services": ["search"],
+        "steps": step });
+    let made = api.put("/v1/escalation-policies/ours", body).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    // But only one of a workspace takes it.
+    let body = json!({ "name": "Again", "workspace": "ops", "services": ["search"],
+        "steps": step });
+    let refused = api.put("/v1/escalation-policies/again", body).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    // Another default in ops takes over there, and only there.
+    let body = json!({ "name": "Next", "workspace": "ops", "default": true, "steps": step });
+    api.put("/v1/escalation-policies/next", body).await;
+    for (id, default) in [("search", false), ("next", true), ("default", true)] {
+        let found = api.get(&format!("/v1/escalation-policies/{id}")).await.body;
+        assert_eq!(found["default"], default, "{found}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_policy_and_its_schedules_stay_in_one_workspace(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let mut body = weekly(&["noor"]);
+    body["workspace"] = json!("ops");
+    body["starts_on"] = json!("2026-01-05");
+    api.put("/v1/schedules/there", body).await;
+    let policy = |workspace: &str, schedule: &str| {
+        json!({ "name": "Web", "workspace": workspace, "services": ["web"],
+            "steps": [{ "after_minutes": 0, "schedule": schedule, "notify": ["push"] }] })
+    };
+    // A schedule of another workspace is like one that does not exist.
+    for who in [&api.noor, &api.service] {
+        let path = "/v1/escalation-policies/web";
+        api.same_as_unknown(who, "PUT", path, "there", "ghost", policy("general", "{}"))
+            .await;
+    }
+    let made = api
+        .put("/v1/escalation-policies/web", policy("ops", "there"))
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    // Neither of the two leaves the other behind.
+    let mut moved = weekly(&["noor"]);
+    moved["workspace"] = json!("general");
+    for (path, body, named) in [
+        ("/v1/schedules/there", moved.clone(), "web"),
+        (
+            "/v1/escalation-policies/web",
+            policy("general", "there"),
+            "there",
+        ),
+    ] {
+        let refused = api.put(path, body).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::CONFLICT,
+            "{path}: {}",
+            refused.body
+        );
+        assert_eq!(refused.body["code"], "in_use_here", "{path}");
+        assert!(refused.body["title"].as_str().unwrap().contains(named));
+    }
+    // Nothing changed, and it still pages.
+    assert_eq!(api.get("/v1/escalation-policies/web").await.body, made.body);
+    let ops = monitor(&api, "ops").await;
+    let received = send_event(&api, &ops, json!({ "service": "web" })).await;
+    assert_eq!(workspace_of(&api, &received).await, "ops");
+    api.tick(0).await;
+    assert_eq!(api.paged().await.len(), 1);
+    // Without the schedule, the policy moves and its services go along.
+    let mut body = json!({ "name": "Web", "workspace": "ops", "services": ["web"],
+        "steps": [{ "after_minutes": 0, "person": "eva", "notify": ["push"] }] });
+    api.put("/v1/escalation-policies/web", body.clone()).await;
+    body["workspace"] = json!("general");
+    let gone = api.put("/v1/escalation-policies/web", body).await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+    assert_eq!(gone.body["services"], json!(["web"]));
+    let freed = api.put("/v1/schedules/there", moved).await;
+    assert_eq!(freed.body["workspace"], "general", "{}", freed.body);
+    // The alert that was open stays where it was.
+    assert_eq!(workspace_of(&api, &received).await, "ops");
 }
 
 #[sqlx::test(migrations = false)]

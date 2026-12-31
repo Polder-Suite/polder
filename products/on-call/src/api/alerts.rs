@@ -13,10 +13,10 @@ use crate::escalation::{Position, Step, run_next_now};
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Alert {
     pub id: String,
-    /// The key of the workspace of the policy that handles it. Empty without a policy.
+    /// The key of its workspace. Empty only for someone who was paged and cannot see it.
     pub workspace: Option<String>,
     #[serde(skip)]
-    pub workspace_id: Option<String>,
+    pub workspace_id: String,
     pub service: String,
     pub status: String,
     pub severity: i16,
@@ -50,7 +50,8 @@ pub struct Filter {
     /// `triggered`, `acknowledged`, `resolved`, or `open` for the first two.
     pub status: Option<String>,
     pub service: Option<String>,
-    /// The key of a workspace. Alerts without one are always included.
+    /// The key of a workspace. What the actor was paged for in a workspace that they
+    /// cannot see is included too, because no list of theirs would have it.
     pub workspace: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
@@ -90,8 +91,10 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<A
         " FROM alerts
          WHERE organisation_id = $1 AND status = ANY($2) AND ($3::text IS NULL OR service = $3)
            AND ($4::text IS NULL OR id < $4)
-           AND ($6::text IS NULL OR workspace_id = $6 OR workspace_id IS NULL)
-           AND ($7::text[] IS NULL OR workspace_id IS NULL OR workspace_id = ANY($7)
+           AND ($6::text IS NULL OR workspace_id = $6
+                OR (NOT workspace_id = ANY($7) AND EXISTS (SELECT 1 FROM pages
+                    WHERE pages.alert_id = alerts.id AND pages.person_key = $8)))
+           AND ($7::text[] IS NULL OR workspace_id = ANY($7)
                 OR EXISTS (SELECT 1 FROM pages
                     WHERE pages.alert_id = alerts.id AND pages.person_key = $8))
          ORDER BY id DESC LIMIT $5"
@@ -296,7 +299,7 @@ async fn visible(
     alert: Option<Alert>,
 ) -> Result<Alert, ApiError> {
     let alert = alert.ok_or_else(|| unknown(id))?;
-    if actor.may_read(alert.workspace_id.as_deref()) || is_paged(connection, actor, id).await? {
+    if actor.may_read(Some(&alert.workspace_id)) || is_paged(connection, actor, id).await? {
         return Ok(seen(actor, alert));
     }
     Err(unknown(id))
@@ -323,7 +326,7 @@ async fn is_paged(
 
 /// Does not name a workspace that the actor cannot see.
 fn seen(actor: &Actor, mut alert: Alert) -> Alert {
-    if !actor.may_read(alert.workspace_id.as_deref()) {
+    if !actor.may_read(Some(&alert.workspace_id)) {
         alert.workspace = None;
     }
     alert
@@ -342,7 +345,7 @@ async fn lock(connection: &mut PgConnection, actor: &Actor, id: &str) -> Result<
     .await?;
     let alert = visible(connection, actor, id, alert).await?;
     if !is_paged(connection, actor, id).await? {
-        actor.require_change(alert.workspace_id.as_deref())?;
+        actor.require_change(Some(&alert.workspace_id))?;
     }
     Ok(alert)
 }

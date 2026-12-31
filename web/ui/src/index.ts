@@ -8,20 +8,17 @@ export { Link, navigate, usePath, useSearch, matchPath, type Route, type Params,
 export { useSession, type Session, type SessionValue } from './session';
 export { useProductUrl, type InstalledProduct } from './products';
 export { usePeople, suggestKey, KEY_PATTERN, type Person } from './people';
-export { PeopleList, PeoplePage } from './PeoplePage';
-export { ALL, type Choice } from './permissions';
 export { browser, HUB, type Redirect } from './hub';
 export { useLinkSecret } from './useLinkSecret';
 export {
   inWorkspace,
   useWorkspaces,
-  useWorkspaceLabel,
   useOpenedWorkspace,
   type Workspace,
   type Workspaces,
 } from './workspaces';
-export { WorkspaceField, useWorkspaceValue } from './components/WorkspaceField';
-export { WorkspaceName } from './components/WorkspaceName';
+export { MoveWorkspace } from './components/MoveWorkspace';
+export { ReadOnly } from './components/ReadOnly';
 export { Gate, useSubmit, type DoorProps } from './shell/Gate';
 export { startApp } from './startApp';
 export { PolderApp, type AppProps } from './shell/PolderApp';

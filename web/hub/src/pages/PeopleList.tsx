@@ -1,55 +1,39 @@
+/** The table of people in Hub, and the form to add or edit one. */
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { AccessDialog } from './AccessDialog';
-import { api } from './api';
-import { Button } from './components/Button';
-import { Dialog } from './components/Dialog';
-import { Avatar, StatusTag } from './components/display';
-import { TextField } from './components/fields';
-import { EmptyState, ErrorState, Loaded, PageHeader } from './components/states';
-import { KEY_PATTERN, suggestKey, usePeople, type Person } from './people';
-import { useSession } from './session';
-
-/** The people of a product. Who can sign in comes from Hub. */
-export function PeoplePage() {
-  const { can } = useSession();
-  return (
-    <PeopleList
-      columns={[{ title: 'Access', render: (person) => <AccessTag person={person} /> }]}
-      manage={(person) => (person.sign_in === 'active' ? 'Change access' : 'Give access')}
-      dialog={(person, dialog) => <AccessDialog person={person} {...dialog} />}
-      add={can('accounts:write') ? { label: 'Give access', dialog: (dialog) => <AccessDialog {...dialog} /> } : undefined}
-    >
-      Everyone in your organisation, also people who never sign in. For example someone who is only on a schedule.
-    </PeopleList>
-  );
-}
-
-function AccessTag({ person }: { person: Person }) {
-  if (person.sign_in !== 'active') return <StatusTag>No access</StatusTag>;
-  if (person.linked) return <StatusTag tone="success">Has access</StatusTag>;
-  return <StatusTag tone="warning">Not in Polder Hub yet</StatusTag>;
-}
+import {
+  api,
+  Avatar,
+  Button,
+  Dialog,
+  EmptyState,
+  ErrorState,
+  KEY_PATTERN,
+  Loaded,
+  PageHeader,
+  suggestKey,
+  TextField,
+  usePeople,
+  useSession,
+  type Person,
+} from '@polder/ui';
 
 interface DialogActions {
   onClose: () => void;
   onChanged: () => void;
 }
 
-/** A table to add and edit people, for a product and for Hub. */
+/** A table to add and edit people. */
 export function PeopleList({
   children,
   columns,
   manage,
   dialog,
-  add,
 }: {
   children: ReactNode;
   columns: { title: string; render: (person: Person) => ReactNode }[];
   /** The name of the button for who manages accounts. */
   manage: (person: Person) => string | null;
   dialog: (person: Person, actions: DialogActions) => ReactNode;
-  /** One more way to add people. */
-  add?: { label: string; dialog: (actions: DialogActions) => ReactNode };
 }) {
   const people = usePeople();
   const { can } = useSession();
@@ -58,19 +42,13 @@ export function PeopleList({
   // `null` is closed and `'new'` adds someone.
   const [editing, setEditing] = useState<Person | 'new' | null>(null);
   const [managing, setManaging] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   // The newest version, so that the dialog follows what changed.
   const managed = people.data?.find((person) => person.key === managing);
   const onChanged = () => void people.refetch();
-  const actions = (canWrite || add) && (
-    <>
-      {canWrite && (
-        <Button icon="plus" variant={add ? 'secondary' : 'primary'} onClick={() => setEditing('new')}>
-          Add person
-        </Button>
-      )}
-      {add && <Button onClick={() => setAdding(true)}>{add.label}</Button>}
-    </>
+  const actions = canWrite && (
+    <Button icon="plus" onClick={() => setEditing('new')}>
+      Add person
+    </Button>
   );
 
   return (
@@ -159,7 +137,6 @@ export function PeopleList({
         )}
       </Dialog>
       {managed && dialog(managed, { onClose: () => setManaging(null), onChanged })}
-      {adding && add?.dialog({ onClose: () => setAdding(false), onChanged })}
     </>
   );
 }

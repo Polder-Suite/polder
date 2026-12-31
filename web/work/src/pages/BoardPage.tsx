@@ -14,7 +14,8 @@ import {
   useData,
   useSearch,
   useSession,
-  WorkspaceName,
+  ReadOnly,
+  useWorkspaces,
 } from '@polder/ui';
 import {
   applyMove,
@@ -105,7 +106,9 @@ function Columns({ project, active, cycles, reloadCycles }: {
 }) {
   const { can, person: me } = useSession();
   const { people, name } = useNames();
-  const canWrite = can('items:write');
+  const { canChange, canMake } = useWorkspaces();
+  const mine = canChange(project.workspace);
+  const canWrite = can('items:write') && mine;
   const search = useSearch();
   const asked = (search.get('scope') as Scope | null) ?? 'cycle';
   const scope: Scope = asked === 'cycle' && !active ? 'all' : asked;
@@ -236,7 +239,7 @@ function Columns({ project, active, cycles, reloadCycles }: {
             >
               {filtering ? 'Filter (on)' : 'Filter'}
             </Button>
-            {scope === 'cycle' && can('projects:write') && (
+            {scope === 'cycle' && can('projects:write') && mine && (
               <Button variant="secondary" onClick={() => setCompleting(active)}>
                 Complete cycle
               </Button>
@@ -254,9 +257,7 @@ function Columns({ project, active, cycles, reloadCycles }: {
         {scope === 'all' && (active ? 'Every item of this project.' : 'No cycle is active, so this is every item.')}
       </PageHeader>
 
-      <div>
-        <WorkspaceName workspace={project.workspace} />
-      </div>
+      <ReadOnly workspace={project.workspace} />
 
       <div className="wk-scopes" role="group" aria-label="Which items">
         {(
@@ -434,7 +435,7 @@ function Columns({ project, active, cycles, reloadCycles }: {
                       )}
                     </div>
                   )}
-                  {canWrite && (
+                  {canWrite && canMake && (
                     <QuickAdd
                       project={project.key}
                       status={column.id}

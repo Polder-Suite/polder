@@ -18,9 +18,11 @@ import {
   type Page,
   type Shift,
   useOpenedWorkspace,
-  WorkspaceName,
+  ReadOnly,
+  useWorkspaces,
+  MoveWorkspace,
 } from '@polder/ui';
-import { Announce, useNames, useNow, when } from '../common';
+import { NotMembers, Announce, useNames, useNow, when } from '../common';
 import { OverrideForm } from '../components/OverrideForm';
 import { RotationForm } from '../components/RotationForm';
 import type { Planned, Rotation, Schedule } from '../model';
@@ -65,7 +67,8 @@ function Detail({
   etag: string | null;
   reload: () => Promise<void>;
 }) {
-  const canWrite = useSession().can('schedules:write');
+  const { canChange } = useWorkspaces();
+  const canWrite = useSession().can('schedules:write') && canChange(rotation.workspace);
   useOpenedWorkspace(id, rotation.workspace);
   const { name } = useNames();
   const zone = rotation.time_zone;
@@ -130,6 +133,17 @@ function Detail({
               <Button variant="secondary" onClick={() => setEditing({ rotation, etag })}>
                 Edit rotation
               </Button>
+              {rotation.workspace !== undefined && (
+                <MoveWorkspace
+                  what={rotation.name}
+                  workspace={rotation.workspace}
+                  along="Its overrides move along. A schedule that a policy pages cannot be moved."
+                  onMove={async (workspace) => {
+                    await api.put(path, { ...rotation, workspace }, { ifMatch: etag ?? undefined });
+                    await reload();
+                  }}
+                />
+              )}
               <Button icon="plus" onClick={() => setAdding(true)}>
                 Add override
               </Button>
@@ -140,9 +154,8 @@ function Detail({
         Handoff at {rotation.handoff_time.slice(0, 5)}, {zone} time. Shifts of {days}.
       </PageHeader>
       <Announce>{news}</Announce>
-      <div>
-        <WorkspaceName workspace={rotation.workspace} always />
-      </div>
+      <ReadOnly workspace={rotation.workspace} />
+      <NotMembers keys={rotation.not_members} />
       {current.data && (
         <section className="oc-hero" aria-label="On call now">
           <Avatar name={now ? name(now.person) : '?'} size={56} decorative />
@@ -229,6 +242,7 @@ function Detail({
       <Dialog open={adding} title="Add override" onClose={() => setAdding(false)}>
         <OverrideForm
           scheduleId={id}
+          workspace={rotation.workspace}
           timeZone={zone}
           onCancel={() => setAdding(false)}
           onSaved={() => void saved('The override is saved.')}

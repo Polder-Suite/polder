@@ -12,7 +12,7 @@ import {
   useSearch,
   useSession,
   type IconName,
-  WorkspaceName,
+  useWorkspaces,
 } from '@polder/ui';
 import { ProjectForm } from './components/ProjectForm';
 import { remember, remembered, useProjects, useShownProjects } from './Frame';
@@ -46,7 +46,8 @@ export function WorkMenu() {
     navigate(to(view ?? '/', key));
   }
 
-  const add = can('projects:write') && (
+  const { canMake } = useWorkspaces();
+  const add = can('projects:write') && canMake && (
     <Button variant="quiet" icon="plus" onClick={() => setMaking(true)}>
       New project
     </Button>
@@ -60,7 +61,6 @@ export function WorkMenu() {
           <li key={project.key}>
             <Link href={to(view ?? '/', project.key)} aria-current={project === current ? 'true' : undefined}>
               {project.name}
-              <WorkspaceName workspace={project.workspace} />
             </Link>
             {project === current && (
               <ul className="pl-side__sub" aria-label={`Pages of ${project.name}`}>

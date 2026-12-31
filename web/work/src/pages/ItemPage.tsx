@@ -20,7 +20,8 @@ import {
   useData,
   useSession,
   useOpenedWorkspace,
-  WorkspaceName,
+  ReadOnly,
+  useWorkspaces,
 } from '@polder/ui';
 import {
   etagOf,
@@ -97,8 +98,8 @@ function Found({ itemKey, project }: { itemKey: string; project: Project | undef
     <>
       <p>
         <Link href="/">Board</Link> <span className="pl-muted">/</span> <span className="pl-key">{found.key}</span>{' '}
-        <WorkspaceName workspace={found.workspace} always />
       </p>
+      <ReadOnly workspace={found.workspace} />
       {item.error !== undefined && <ErrorState error={item.error} onRetry={() => void item.refetch()} />}
       <PageHeader title={found.title}>
         {TYPE_WORDS[found.type]}, made by <Maker item={found} />. <Time value={found.created_at} />.
@@ -106,7 +107,7 @@ function Found({ itemKey, project }: { itemKey: string; project: Project | undef
       <div className="pl-columns">
         <div className="wk-sections">
           <Text item={found} etag={etag} reload={reload} />
-          <Comments itemKey={found.key} comments={comments} onAdded={() => void reload()} />
+          <Comments itemKey={found.key} workspace={found.workspace} comments={comments} onAdded={() => void reload()} />
           <section aria-labelledby="history">
             <h2 id="history" className="heading">
               History
@@ -135,7 +136,8 @@ interface Editing {
 
 /** The description and the services, and the form for them and the title. */
 function Text({ item, etag, reload }: Editing) {
-  const canWrite = useSession().can('items:write');
+  const { canChange } = useWorkspaces();
+  const canWrite = useSession().can('items:write') && canChange(item.workspace);
   const [editing, setEditing] = useState(false);
   return (
     <section aria-labelledby="description">
@@ -268,7 +270,8 @@ function TextForm({ item, etag, reload, onClose }: Editing & { onClose: () => vo
 function Fields({ item, etag, project, cycles, reload }: Editing & { project: Project | undefined; cycles: Cycle[] }) {
   const { can, person: me } = useSession();
   const { people, name } = useNames();
-  const canWrite = can('items:write');
+  const { canChange } = useWorkspaces();
+  const canWrite = can('items:write') && canChange(item.workspace);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [deleting, setDeleting] = useState(false);
@@ -413,12 +416,14 @@ function DeleteDialog({ item, ifMatch, reload, onClose }: {
   );
 }
 
-function Comments({ itemKey, comments, onAdded }: {
+function Comments({ itemKey, workspace, comments, onAdded }: {
   itemKey: string;
+  workspace: string;
   comments: ReturnType<typeof useData<Comment[]>>;
   onAdded: () => void;
 }) {
-  const canWrite = useSession().can('items:write');
+  const { canChange } = useWorkspaces();
+  const canWrite = useSession().can('items:write') && canChange(workspace);
   const { name } = useNames();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);

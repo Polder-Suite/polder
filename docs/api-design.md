@@ -49,7 +49,7 @@ Every request has one actor: a person, an agent or a service. The audit log alwa
 
 - **People** sign in through Polder Hub, with OpenID Connect.
 - **Agents** sign in to MCP with OAuth. They can never do more than the person they act for.
-- **Services** such as a CI pipeline use a token that belongs to the organisation, not to a person.
+- **Services** such as a CI pipeline use a token that belongs to no person and is of one workspace.
 
 ### Login
 
@@ -122,7 +122,7 @@ Calls on Polder Hub:
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
 - **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [organisation]` for someone with all permissions and no linked GitHub account. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
 - **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
-- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the organisation. A personal or agent token never does more than its person may do now. Blocking someone revokes their personal and agent tokens; service tokens keep working.
+- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` is of one workspace. A personal or agent token never does more than its person may do now. Blocking someone revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
 - **`GET /v1/people` shows `sign_in`:** `active` (has an account), `invited` or `none`, with `linked` on products and `link_expires_at` when an invitation is open.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
@@ -222,13 +222,13 @@ GET /v1/workspaces
 
 - **An organisation has admins and members.** An admin has every permission in every product, a member all except `accounts:write`. An admin is who has `accounts:write` in Hub, and there is always one. Before the upgrade to roles everyone in an organisation becomes a member of every workspace.
 - **A product follows at the next copy,** also for sessions, tokens and agents: when someone is made a member instead of an admin, or taken out of a workspace. An answer of Hub that is older than what is there changes nothing. Until the first copy with roles, everything is as it was before.
-- **A person and their agent** read the open workspaces and those they are a member of, and change those they are a member of. An admin reads and changes all. **A token of a service** sees and changes the whole organisation, private workspaces too.
+- **A person and their agent** read the open workspaces and those they are a member of, and change those they are a member of. An admin reads and changes all. **A token of a service** reads and changes one workspace only.
+- **A token of a service is of one workspace,** everywhere: API, MCP, events and syncs. Every other one is unknown to it, and it never has to send `workspace`. An organisation admin makes one for any workspace and an admin of a workspace for theirs, with `workspace` in `PUT /v1/tokens`, which can be left out when there is only one to choose. It cannot move. `GET /v1/tokens` names the workspace, shows someone only those of workspaces they manage, and lists in `service_workspaces` where they can make one. The command `token` takes `--workspace`, or else takes the oldest open one. In Hub a service token is of the organisation.
 - **Someone who is not known in Hub,** such as a person who only has a token made on the server, reads and changes the open workspaces.
 - **What is hidden answers like what does not exist:** the same status, code and words, also in filters and MCP tools, and it is left out of lists, counts, search and history. A key that is taken by something hidden only says that it is taken: `key_taken` or `id_taken`.
 - **What can be seen but not changed** answers 403 `not_a_member`. Moving needs both.
-- **Whoever was paged for an alert** can see and handle that alert, also when they are not a member of its workspace. The workspace is not named then, and nothing else of it is shown.
-- **Saving keeps what is hidden.** A relation, dependency or policy step that points to something the writer cannot see is left out of the answer and stays when they save.
-- **Without a workspace** (some alerts and incidents, teams, people) it is for every member of the organisation.
+- **Whoever was paged for an alert** can see and handle that alert, also when they are not a member of its workspace. The workspace is not named then, and nothing else of it is shown. The alert is also in their list of alerts, with and without `?workspace=`.
+- **Without a workspace** (teams and people) it is for every member of the organisation.
 - **Events, paging and escalation never depend on membership.**
 - **A repeated `Idempotency-Key`** answers 409 `answer_not_available` when the sender can no longer see all that they saw.
 
@@ -238,16 +238,25 @@ GET /v1/workspaces
 | --- | --- |
 | Work | Projects. Items follow their project |
 | Docs | Pages |
-| On-call | Schedules and escalation policies. Alerts and incidents when there is one to copy |
+| On-call | Schedules, escalation policies, alerts and incidents |
 | Catalog | Items, and so services. Changes follow their item |
 
-- **Keys stay unique in the whole organisation,** and so do links between things in different workspaces.
+- **Keys stay unique in the whole organisation.**
+- **Nothing connects two workspaces.** A relation, a parent page or a policy step points to something in the same workspace, also for admins and service tokens. A service named as plain text, such as on an alert or a page, stays text.
 - **Making something takes `workspace`,** a key. It can be left out when only one workspace is not archived, and otherwise the answer is `workspace_required`, which names those you can change.
 - **Answers show `workspace`,** and lists take `?workspace={key}`. Without it they show all workspaces that you can see.
 - **Moving** is changing `workspace`. An agent cannot move anything by itself: `agent_not_allowed`.
 - **Nothing new goes into an archived workspace:** `workspace_archived`. What is in it stays, can be read and can still be changed.
 - **A key that does not exist** is `unknown_workspace` with status 400, also in a filter.
 - **The MCP servers** take the same optional `workspace` where the API does, and have the tool `list_workspaces`.
+
+### In the screens
+
+- **You are always in one workspace,** chosen with the switcher in the top bar. Lists, search, counts, menus and pickers show only that one. It is the one in the address, else the one you used last, else the first by name that you can change, else the first that you can see.
+- **Something new is made in the workspace you are in.** No form asks for it, and the screens send the key.
+- **Moving is its own action,** "Move to another workspace", on a project, page, schedule, policy or item. It says first what moves along or is removed, and the screens go along.
+- **A link to something in another workspace** switches to that one.
+- **Archived workspaces** are folded away at the bottom of the switcher. You can look in them, and there is nothing to make. With one open workspace and no archived ones there is no switcher.
 
 ## Events, webhooks and links
 
@@ -357,7 +366,9 @@ Authorization: Bearer {integration token}
 - **202 means stored.** On-call answers only after the event is saved.
 - **The `dedup_key` joins repeats.** A second event with the same key adds to the open alert, and `result` says `merged`.
 - **`"action": "resolve"`** with the same key closes the alert.
-- **An unknown service still pages someone.** The event goes to the organisation’s default policy instead of being refused.
+- **Every alert is in one workspace,** and everything about it happens there: the service names, the `dedup_key`, the policy, its schedules and incidents. Two workspaces can use the same service and key without touching each other.
+- **The workspace is that of the token.** For a service token it is its own, also when archived, so no alert is lost; a different `workspace` in the body is `unknown_workspace`. A person or agent sends `workspace`, which can be left out when they can change only one: otherwise `workspace_required`.
+- **The policy is the one of that workspace** that names the service, else the default there, and never one of another. Without either, the alert is stored and `warning` says that nobody is paged.
 
 ### Who is on call
 
@@ -374,12 +385,13 @@ GET /v1/on-call?service=checkout-api
 }
 ```
 
-The answer also has the `workspace` of the policy. With `&workspace={key}`, a service that is handled in another workspace answers 409 `other_workspace` and names that one, so the answer never reads as if nobody is paged.
+It only looks in one workspace: `&workspace={key}`, which can be left out like for something new. The answer also has the `workspace`.
 
 - **Schedules and policies** take `workspace` in their `PUT`. Left out keeps them where they are.
-- **An alert copies the workspace of the policy** that handles it, also when that workspace is archived. Without a policy it has none.
-- **An incident** takes `workspace` when it is declared, or else copies that of `from_alert`. It can have none, and does not move.
-- **A filter on `workspace` never hides alerts and incidents without one.**
+- **Each workspace has its own default policy,** and says for itself which policy handles a service.
+- **Only members of the workspace and organisation admins** can be put in its schedules, overrides and policies: `not_in_workspace`. `GET /v1/people?workspace={key}` lists them. Who leaves stays where they are and is still paged, and the schedule and policy name them in `not_members`. Someone who is not known in Hub is not one of them once roles are there.
+- **A policy pages only schedules of its own workspace.** Another one is refused like one that does not exist. A schedule that a policy uses, and a policy that uses schedules, cannot move: 409 `in_use_here`, which names them.
+- **Every alert and incident is in one workspace.** Neither moves. An incident from an alert is in that of the alert, and naming another one is refused: 409 `other_workspace`. Without an alert it takes `workspace`, which can be left out when you can change only one.
 
 An alert moves from `triggered` to `acknowledged` to `resolved`. Two people acknowledging at once is fine: the first one gets it, and the second sees who that is.
 
@@ -512,7 +524,7 @@ PUT /v1/items/cluster-1
 
 ### Relations
 
-A relation points from an item to another item.
+A relation points from an item to another item of the same workspace. Any other target is refused like one that does not exist.
 
 ```http
 PUT /v1/items/checkout-api/relations
@@ -554,14 +566,14 @@ PUT /v1/sources/aws/items
 ```
 
 - **A sync replaces only its own part.** An item that disappears from a source is marked `missing` and not deleted.
-- **A sync reports what it could not use,** such as `unknown_teams` and `unknown_items`, and saves the rest. An invalid kind, type of relation or property refuses the whole request and says why.
+- **A sync reports what it could not use,** such as `unknown_teams` and `unknown_items`, and saves the rest. An item of another workspace is one of the unknown ones. An invalid kind, type of relation or property refuses the whole request and says why.
 - **A source uses one of the two syncs,** items or services, because each replaces everything that the source knows.
 
 ### Workspaces
 
 - **`PUT /v1/items/{key}` and `PUT /v1/services/{key}` take `workspace`.** Left out keeps the item where it is.
 - **A sync takes `workspace` for the whole list or per item,** only for items that are new. Where an item is already stays. `workspace_required`, `unknown_workspace` and `workspace_archived` only refuse a sync that has new items.
-- **`GET /v1/items`, `/v1/services` and `/v1/changes` take `?workspace=`.** Impact always looks at the whole organisation and shows where each item is.
+- **`GET /v1/items`, `/v1/services` and `/v1/changes` take `?workspace=`.** Relations and impact stay within the workspace of the item. Moving an item removes its relations with the items that stay behind.
 - **A change can still be recorded** for an item in an archived workspace, so a release is not lost.
 
 ### Services
@@ -776,7 +788,7 @@ How search works:
 
 **Spaces are gone.** When Docs was upgraded, every space became a page at the top of `general`, with its name as title and its description as text, and its pages under it in the same order. Agents may edit directly in `general` only where every space allowed it. `/v1/spaces` and the `space` fields no longer exist.
 
-**Not built yet:** a rich editor, comments, attachments, private workspaces, deleting a page for good, suggestions for a title or place, and links with the other products.
+**Not built yet:** a rich editor, comments, attachments, deleting a page for good, suggestions for a title or place, and links with the other products.
 
 ## One outage from start to finish
 

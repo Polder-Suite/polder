@@ -110,10 +110,14 @@ describe('Item page', () => {
         <ItemPage itemKey="web" />
       </WithWorkspaces>,
     );
-    await open(user, 'Edit');
-    await choose(user, screen.getByRole('combobox', { name: /^Workspace/ }), 'shop');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(await screen.findByRole('button', { name: 'Move to another workspace' }));
+    // What it is related to stays behind, so those relations go, and that is said first.
+    screen.getByText(/Its relations are removed, with: ledger, box, worker./);
+    await choose(user, screen.getByRole('combobox', { name: /To which workspace/ }), 'shop');
+    await user.click(screen.getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    // The screen goes along.
+    await waitFor(() => expect(localStorage.getItem('polder.workspace.Acme')).toBe('shop'));
     expect(writes(calls)[0]!.body).toEqual({
       workspace: 'shop',
       description: 'The shop',

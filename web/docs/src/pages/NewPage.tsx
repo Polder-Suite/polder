@@ -12,6 +12,8 @@ import {
   useSearch,
   useSession,
   useWorkspaces,
+  useOpenedWorkspace,
+  ReadOnly,
 } from '@polder/ui';
 import { PageFields } from '../components/PageFields';
 import { siblingsOf } from '../components/Placement';
@@ -32,9 +34,15 @@ export function NewPage() {
   const [found, setFound] = useState(() => readDraft(key));
   const [start, setStart] = useState<Stored>();
   const [round, setRound] = useState(0);
+  const { canMake } = useWorkspaces();
 
-  if (!can('pages:write')) {
-    return <EmptyState title="You cannot write pages">Ask someone who manages accounts for access.</EmptyState>;
+  if (!can('pages:write') || !canMake) {
+    return (
+      <>
+        <EmptyState title="You cannot write pages" />
+        <ReadOnly />
+      </>
+    );
   }
   return (
     <>
@@ -80,23 +88,27 @@ function Writer({ tree, parent, storeKey, start }: {
   storeKey: string;
   start: Stored | undefined;
 }) {
-  const { open, many, chosen } = useWorkspaces();
-  const above = parent ? pathTo(tree, parent)?.at(-1) : undefined;
+  const { current, canChange } = useWorkspaces();
+  const asked = parent ? pathTo(tree, parent)?.at(-1) : undefined;
+  // A link to write under a page leads into its workspace.
+  useOpenedWorkspace(parent, asked?.workspace);
+  // Nothing new goes under a page that you cannot change.
+  const above = asked && canChange(asked.workspace) ? asked : undefined;
   const draft = useDraft(
     {
       title: '',
       body: '',
       kind: 'page',
       services: '',
-      parent,
+      parent: asked && !above ? '' : parent,
       position: LAST,
-      workspace: above?.workspace ?? chosen ?? '',
     },
     start?.typed,
   );
-  const workspace = many ? draft.value('workspace') : open[0]?.key;
   // Without a workspace to filter on, such as when the list did not load, all pages.
-  const pages = workspace === undefined ? tree : tree.filter((node) => node.workspace === workspace);
+  const pages = current === null ? tree : tree.filter((node) => node.workspace === current);
+  // Switching the workspace leaves a parent of the other one behind.
+  const under = pages.some((node) => node.id === draft.value('parent')) ? draft.value('parent') : '';
   const [note, setNote] = useState(start?.note ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -113,11 +125,10 @@ function Writer({ tree, parent, storeKey, start }: {
     event.preventDefault();
     setBusy(true);
     setError(undefined);
-    const under = draft.value('parent');
     const position = Number(draft.value('position'));
     const body = {
       // A page under another one goes where that one is.
-      ...(many && !under ? { workspace } : {}),
+      ...(current !== null && !under ? { workspace: current } : {}),
       title: draft.value('title').trim(),
       body: draft.value('body'),
       kind: draft.value('kind'),
@@ -145,11 +156,6 @@ function Writer({ tree, parent, storeKey, start }: {
       <PageFields
         draft={draft}
         tree={pages}
-        onWorkspace={(key) => {
-          draft.set('workspace', key);
-          draft.set('parent', '');
-          draft.set('position', LAST);
-        }}
         base="/new"
         note={note}
         onNote={setNote}

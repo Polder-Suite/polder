@@ -29,6 +29,8 @@ export interface Entry {
 }
 
 export interface Rotation {
+  /** In an answer: who is in it and has left the workspace. */
+  not_members?: string[];
   name: string;
   /** Left out in a `PUT` keeps the schedule where it is. */
   workspace?: string;
@@ -73,6 +75,8 @@ export type Step = { after_minutes: number; notify: Method[] } & (
 );
 
 export interface Policy {
+  /** In an answer: who is in it and has left the workspace. */
+  not_members?: string[];
   name: string;
   /** Left out in a `PUT` keeps the policy where it is. */
   workspace?: string;

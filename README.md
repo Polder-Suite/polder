@@ -112,7 +112,9 @@ While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGE
 
 Start Hub with `just run hub`, then the products you want. Their addresses are in `.env`. `just setup` lets anybody sign up, so logging in for the first time makes your organisation.
 
-To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. Whoever opens it logs in with GitHub and joins your organisation. It works once, for 7 days. Whoever has an account in your organisation can then sign in to every product. In each product you can change what they may do.
+To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. Whoever opens it logs in with GitHub and joins your organisation. It works once, for 7 days. Whoever has an account in your organisation can then sign in to every product.
+
+People are managed in Hub only. Everybody is a member or an admin of the organisation: a member uses every product, an admin also invites people, gives roles and manages every workspace. A workspace is open, so everyone reads it and its members change it, or private, so only its members and organisation admins see that it exists.
 
 To work on the screens, keep the product running and start a development server that reloads on every change:
 
@@ -186,11 +188,16 @@ They have the same form as `PUBLIC_URL`, and a program ignores its own. In a pro
 
 Make a token on the API tokens page, under Settings in the menu. You see it once, and can revoke it there.
 
+To connect a monitoring tool or a pipeline, choose a token for a service. It is of one workspace, the one you are in, and everything it sends goes there. An admin of the organisation or of that workspace can make one.
+
 You can also make one on the command line:
 
 ```
 just run on-call token acme person noor all
+just run on-call token acme service monitoring events:write --workspace general
 ```
+
+Without `--workspace`, a token for a service is of the oldest workspace.
 
 Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp`.
 
@@ -199,7 +206,7 @@ In Hub, a token like this is also the way back in when nobody can log in anymore
 ```
 just run hub token acme person noor all
 curl -X PUT http://{hub-address}/v1/people/noor-new -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{\"name\": \"Noor\"}"
-curl -X PUT http://{hub-address}/v1/people/noor-new/sign-in-link -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{\"permissions\": [\"all\"]}"
+curl -X PUT http://{hub-address}/v1/people/noor-new/sign-in-link -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{\"role\": \"admin\"}"
 ```
 
 Then open `http://{hub-address}/invitation#{secret}` with the secret from the answer, and revoke the token.

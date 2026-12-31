@@ -11,8 +11,7 @@ import {
   useSearch,
   useSession,
   useWorkspaces,
-  WorkspaceName,
-} from '@polder/ui';
+  } from '@polder/ui';
 import { usePaged, type Found } from '../data';
 import { KindTag, LoadMore } from '../parts';
 
@@ -20,7 +19,7 @@ export function SearchPage() {
   const allowed = useSession().can('pages:read');
   const search = useSearch();
   const q = (search.get('q') ?? '').trim();
-  const { chosen } = useWorkspaces();
+  const { current, many } = useWorkspaces();
   const [text, setText] = useState(q);
   useEffect(() => setText(q), [q]);
 
@@ -30,13 +29,13 @@ export function SearchPage() {
   }
 
   const query = new URLSearchParams({ q });
-  const results = usePaged<Found>(allowed && q ? inWorkspace(`/v1/search?${query}`, chosen) : null);
+  const results = usePaged<Found>(allowed && q ? inWorkspace(`/v1/search?${query}`, current) : null);
 
   return (
     <>
       <PageHeader title="Search" />
       {!allowed ? (
-        <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
+        <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
       ) : (
         <>
           <form role="search" className="dc-filters" onSubmit={submit}>
@@ -65,7 +64,7 @@ export function SearchPage() {
                   </p>
                   {found.length === 0 ? (
                     <EmptyState title={`Nothing found for “${q}”`}>
-                      Try fewer words, another spelling{chosen === null ? '' : ', or all workspaces'}.
+                      Try fewer words, another spelling{many ? ', or another workspace' : ''}.
                     </EmptyState>
                   ) : (
                     <ul className="dc-list">
@@ -76,7 +75,6 @@ export function SearchPage() {
                               {one.title}
                               {one.heading && <span className="dc-result__heading"> › {one.heading}</span>}
                             </Link>
-                            <WorkspaceName workspace={one.workspace} />
                             {/* Plain text, as the server says: never read as Markdown or HTML. */}
                             <span>{one.excerpt}</span>
                           </div>

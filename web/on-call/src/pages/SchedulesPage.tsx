@@ -10,7 +10,7 @@ import {
   useSearch,
   useSession,
   useWorkspaces,
-  WorkspaceName,
+  ReadOnly,
 } from '@polder/ui';
 import { useNames, useSchedules, when } from '../common';
 import { RotationForm } from '../components/RotationForm';
@@ -18,7 +18,8 @@ import { RotationForm } from '../components/RotationForm';
 export function SchedulesPage() {
   const schedules = useSchedules();
   const { name } = useNames();
-  const canWrite = useSession().can('schedules:write');
+  const { current, many, canMake } = useWorkspaces();
+  const canWrite = useSession().can('schedules:write') && canMake;
   const creating = useSearch().has('new') && canWrite;
   const add = canWrite && (
     <Button icon="plus" onClick={() => navigate('/schedules?new')}>
@@ -26,18 +27,18 @@ export function SchedulesPage() {
     </Button>
   );
   const close = () => navigate('/schedules', { replace: true });
-  const { chosen } = useWorkspaces();
 
   return (
     <>
       <PageHeader title="Schedules" actions={add}>
         Who takes turns, and who is on call now.
       </PageHeader>
+      <ReadOnly />
       <Loaded data={schedules}>
         {(all) => {
-          const items = all.filter((schedule) => chosen === null || schedule.workspace === chosen);
+          const items = all.filter((schedule) => current === null || schedule.workspace === current);
           return items.length === 0 ? (
-            <EmptyState title={chosen === null ? 'There are no schedules yet' : 'This workspace has no schedules'} action={add}>
+            <EmptyState title={many ? 'This workspace has no schedules' : 'There are no schedules yet'} action={add}>
               A schedule says whose turn it is.
             </EmptyState>
           ) : (
@@ -47,9 +48,6 @@ export function SchedulesPage() {
                   <h2>
                     <Link href={`/schedules/${schedule.id}`}>{schedule.name}</Link>
                   </h2>
-                  <div>
-                    <WorkspaceName workspace={schedule.workspace} />
-                  </div>
                   <div className="oc-who">
                     <Avatar name={schedule.now ? name(schedule.now.person) : '?'} size={36} decorative />
                     <span>

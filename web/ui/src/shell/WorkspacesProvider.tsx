@@ -1,5 +1,5 @@
 /** Loads the workspaces for a product, and keeps the choice. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { useSession } from '../session';
 import { useSharedData } from '../shared';
@@ -34,20 +34,31 @@ function ProductWorkspaces({ children }: { children: ReactNode }) {
 
   const all = found.data ?? [];
   const open = all.filter((one) => !one.archived);
-  const many = open.length > 1;
-  // An unknown or archived one quietly counts as all of them.
-  const chosen = many && open.some((one) => one.key === choice) ? choice : null;
+  const many = all.length > 1 || all.length > open.length;
+  const writable = open.filter((one) => one.can_change !== false);
+  // The one that came along or was remembered. An unknown one quietly gives the first
+  // that can be changed, or else the first that can be seen.
+  const here = all.find((one) => one.key === choice) ?? writable[0] ?? open[0] ?? all[0];
+  const current = here?.key ?? null;
+  // Stays there, also when a workspace with an earlier name appears.
+  useLayoutEffect(() => {
+    if (current !== null && current !== choice) setChoice(current);
+  }, [current, choice]);
   const value: Workspaces = {
     all,
     open,
+    writable,
+    // Without the list, the server decides.
+    canMake: found.data === undefined || (!!here && !here.archived && here.can_change !== false),
+    canChange: (key) => all.find((one) => one.key === key)?.can_change !== false,
     many,
-    chosen,
+    current,
     name: (key) => all.find((one) => one.key === key)?.name ?? key,
     choose(key) {
-      setChoice(key ?? '');
-      writeChoice(organisation.name, key ?? '');
+      setChoice(key);
+      writeChoice(organisation.name, key);
     },
-    carry: (url) => (many ? addChoice(url, chosen ?? '') : url),
+    carry: (url) => (many && current !== null ? addChoice(url, current) : url),
     loading: found.loading,
     error: found.data === undefined ? found.error : undefined,
     retry: () => void found.refetch(),

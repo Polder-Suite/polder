@@ -1,6 +1,7 @@
 /**
- * The workspaces of the organisation, and which one is chosen. With only one that is not
- * archived there is nothing to choose, and no screen shows anything about workspaces.
+ * The workspaces of the organisation, and the one you are in. You are always in exactly
+ * one. With only one there is nothing to switch to, and no screen shows anything about
+ * workspaces.
  */
 import { createContext, useContext, useLayoutEffect } from 'react';
 
@@ -9,6 +10,10 @@ export interface Workspace {
   key: string;
   name: string;
   archived: boolean;
+  /** Only its members and organisation admins see that it exists. */
+  private?: boolean;
+  /** Whether you may change what is in it. */
+  can_change?: boolean;
 }
 
 export interface Workspaces {
@@ -16,13 +21,22 @@ export interface Workspaces {
   all: Workspace[];
   /** Those that are not archived. */
   open: Workspace[];
-  /** More than one is not archived, so there is something to choose. */
+  /** Open ones where you may change things. A thing can be moved to one of these. */
+  writable: Workspace[];
+  /** Whether something new can be made in the current workspace. */
+  canMake: boolean;
+  /** Whether you may change what is in this one. What is in none is for everybody. */
+  canChange: (key: string | null | undefined) => boolean;
+  /** There is something to switch to: more than one, or an archived one. */
   many: boolean;
-  /** The key of the chosen one, or null for all of them. Always null without `many`. */
-  chosen: string | null;
+  /**
+   * The key of the one you are in, which new things are made in. Null when there is
+   * none that you can see, and until the list is there.
+   */
+  current: string | null;
   /** The name, or the key when the workspace is not known. */
   name: (key: string) => string;
-  choose: (key: string | null) => void;
+  choose: (key: string) => void;
   /** Adds the choice to the address of another product. */
   carry: (url: string) => string;
   loading: boolean;
@@ -34,8 +48,11 @@ export interface Workspaces {
 export const NO_WORKSPACES: Workspaces = {
   all: [],
   open: [],
+  writable: [],
+  canMake: true,
+  canChange: () => true,
   many: false,
-  chosen: null,
+  current: null,
   name: (key) => key,
   choose: () => {},
   carry: (url) => url,
@@ -48,7 +65,7 @@ export const WorkspacesContext = createContext<Workspaces>(NO_WORKSPACES);
 
 export const useWorkspaces = () => useContext(WorkspacesContext);
 
-/** Hands the choice to a product on another address. Empty stands for all workspaces. */
+/** Hands the choice to a product on another address. */
 export const CARRIED = 'polder_workspace';
 const PENDING = 'polder.workspace.carried';
 const FORWARD = 'polder.workspace.forward';
@@ -120,30 +137,20 @@ export function addChoice(url: string, choice: string): string {
   return `${before}${join}${CARRIED}=${encodeURIComponent(choice)}${url.slice(before.length)}`;
 }
 
-/** `path` with the filter for the chosen workspace. */
-export function inWorkspace(path: string, chosen: string | null): string {
-  if (chosen === null) return path;
-  return `${path}${path.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(chosen)}`;
+/** `path` with the filter for a workspace. */
+export function inWorkspace(path: string, workspace: string | null): string {
+  if (workspace === null) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(workspace)}`;
 }
 
 /**
- * The name to show next to a thing in a list: only when there is more than one workspace
- * and all of them are shown.
- */
-export function useWorkspaceLabel() {
-  const { many, chosen, name } = useWorkspaces();
-  return (key: string | null | undefined) => (many && chosen === null && key ? name(key) : undefined);
-}
-
-/**
- * For the page of one thing: when another workspace is chosen than the one it is in,
- * that one gets chosen. Once per thing, so that it never fights the person. "All
- * workspaces" stays, and an archived workspace cannot be chosen.
+ * For the page of one thing: when it is in another workspace than the one you are in,
+ * you go there. Once per thing, so that it never fights the person.
  */
 export function useOpenedWorkspace(thing: string, workspace: string | null | undefined) {
-  const { chosen, choose, open } = useWorkspaces();
+  const { current, choose, all } = useWorkspaces();
   useLayoutEffect(() => {
-    if (chosen === null || !workspace || chosen === workspace) return;
-    if (open.some((one) => one.key === workspace)) choose(workspace);
+    if (current === null || !workspace || current === workspace) return;
+    if (all.some((one) => one.key === workspace)) choose(workspace);
   }, [thing, workspace]);
 }

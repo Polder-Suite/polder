@@ -290,6 +290,62 @@ pub async fn token(
     person_key: Option<&str>,
     permissions: &[&str],
 ) -> String {
+    let workspace: Option<String> = if kind == ActorKind::Service {
+        sqlx::query_scalar(
+            "SELECT id FROM workspaces WHERE organisation_id = $1
+             ORDER BY archived_at IS NOT NULL, created_at, id LIMIT 1",
+        )
+        .bind(organisation_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+    } else {
+        None
+    };
+    new_token(
+        pool,
+        organisation_id,
+        kind,
+        person_key,
+        permissions,
+        workspace.as_deref(),
+    )
+    .await
+}
+
+/// A token of a service of the workspace with this key.
+pub async fn service_token(
+    pool: &PgPool,
+    organisation_id: &str,
+    workspace: &str,
+    permissions: &[&str],
+) -> String {
+    let id: String =
+        sqlx::query_scalar("SELECT id FROM workspaces WHERE organisation_id = $1 AND key = $2")
+            .bind(organisation_id)
+            .bind(workspace)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    new_token(
+        pool,
+        organisation_id,
+        ActorKind::Service,
+        None,
+        permissions,
+        Some(&id),
+    )
+    .await
+}
+
+async fn new_token(
+    pool: &PgPool,
+    organisation_id: &str,
+    kind: ActorKind,
+    person_key: Option<&str>,
+    permissions: &[&str],
+    workspace_id: Option<&str>,
+) -> String {
     let permissions: Vec<String> = permissions.iter().map(|p| (*p).to_owned()).collect();
     let new = NewToken {
         organisation_id,
@@ -297,6 +353,7 @@ pub async fn token(
         kind,
         person_key,
         permissions: &permissions,
+        workspace_id,
     };
     let mut connection = pool.acquire().await.unwrap();
     create_token(&mut connection, new).await.unwrap()

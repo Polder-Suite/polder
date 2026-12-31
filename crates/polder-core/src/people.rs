@@ -1,11 +1,11 @@
 //! The people in an organisation.
 
 use crate::{
-    audit,
+    access, audit,
     auth::Actor,
     error::ApiError,
-    http::{Body, check_key},
-    id,
+    http::{Body, Query, check_key},
+    id, workspaces,
 };
 use axum::{
     Json, Router,
@@ -51,8 +51,26 @@ struct NewPerson {
     email: Option<String>,
 }
 
-async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+#[derive(Deserialize)]
+struct Filter {
+    /// Only those who can be given work in this workspace.
+    workspace: Option<String>,
+}
+
+async fn list(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Value>, ApiError> {
     actor.require("people:read")?;
+    let only = match filter.workspace.as_deref() {
+        Some(key) => {
+            let mut connection = pool.acquire().await?;
+            let workspace = workspaces::find(&mut connection, &actor, key).await?;
+            access::members_of(&mut connection, &actor.organisation_id, &workspace.id).await?
+        }
+        None => None,
+    };
     let people: Vec<ListedPerson> = sqlx::query_as(
         "SELECT p.id, p.key, p.name, p.email, l.expires_at AS link_expires_at,
             CASE WHEN a.person_id IS NOT NULL THEN 'active'
@@ -62,9 +80,11 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
-         WHERE p.organisation_id = $1 ORDER BY p.key",
+         WHERE p.organisation_id = $1 AND ($2::text[] IS NULL OR p.key = ANY ($2))
+         ORDER BY p.key",
     )
     .bind(&actor.organisation_id)
+    .bind(&only)
     .fetch_all(&pool)
     .await?;
     Ok(Json(json!({ "items": people, "next_cursor": null })))

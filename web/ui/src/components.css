@@ -207,10 +207,12 @@ a.pl-key { color: var(--action-ink); }
 .pl-side__workspace { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); color: var(--ink); font: 700 14px/20px var(--font-sans); text-align: left; cursor: pointer; }
 .pl-side__workspace:hover { border-color: var(--border-strong); }
 .pl-side__workspace > span:not(.pl-avatar, .pl-hidden) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.pl-side__workspace > .pl-icon { color: var(--ink-muted); }
-.pl-side__workspace[aria-expanded="true"] > .pl-icon { transform: rotate(180deg); }
+.pl-side__workspace > .pl-icon { flex: none; color: var(--ink-muted); }
+.pl-side__workspace[aria-expanded="true"] > .pl-icon:last-child { transform: rotate(180deg); }
 .pl-menu__panel--workspaces { left: 0; right: 0; width: auto; top: calc(100% - var(--space-2)); gap: 2px; padding: var(--space-1); max-height: min(360px, 60vh); overflow-y: auto; font-weight: 400; }
 .pl-menu__panel--workspaces [role^="menuitem"] { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); font: 500 14px/20px var(--font-sans); text-align: left; cursor: pointer; text-decoration: none; }
+.pl-menu__panel--workspaces [role^="menuitem"] > span { flex: 1; min-width: 0; }
+.pl-menu__panel--workspaces [role^="menuitem"] > .pl-icon { flex: none; }
 .pl-menu__panel--workspaces [role^="menuitem"]:hover { background: var(--neutral-subtle); }
 .pl-menu__panel--workspaces [aria-checked="true"] { background: var(--action-subtle); color: var(--action-ink); font-weight: 700; }
 .pl-side a { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 36px; padding: 0 10px; color: var(--ink); text-decoration: none; font-weight: 500; border-radius: var(--radius-control); }
@@ -255,4 +257,6 @@ a.pl-key { color: var(--action-ink); }
 }
 
 /* The workspace next to a thing. */
-.pl-workspace { display: inline-block; max-width: 100%; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--ink-muted); font: 500 12px/18px var(--font-sans); overflow-wrap: anywhere; vertical-align: baseline; }
+
+.pl-menu__panel--workspaces .pl-menu__fold { color: var(--ink-muted); }
+.pl-menu__panel--workspaces .pl-menu__fold[aria-expanded="true"] .pl-icon { transform: rotate(180deg); }

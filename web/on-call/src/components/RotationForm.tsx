@@ -10,10 +10,9 @@ import {
   suggestKey,
   TextField,
   viewerTimeZone,
-  useWorkspaceValue,
-  WorkspaceField,
+    useWorkspaces,
 } from '@polder/ui';
-import { useNames } from '../common';
+import { useMembers, useNames } from '../common';
 import type { Rotation } from '../model';
 import { toLocal } from '../zone';
 
@@ -37,7 +36,7 @@ export function RotationForm({
   /** Shown when someone else saved in the meantime. */
   onReload?: () => Promise<void>;
 }) {
-  const { people, name: nameOf } = useNames();
+  const { name: nameOf } = useNames();
   const [name, setName] = useState(rotation?.name ?? '');
   const [typedKey, setKey] = useState<string>();
   const [timeZone, setTimeZone] = useState(rotation?.time_zone ?? viewerTimeZone());
@@ -52,7 +51,8 @@ export function RotationForm({
   const key = id ?? typedKey ?? suggestKey(name);
   const clash = !id && taken.includes(key);
   const stale = error instanceof ApiError && error.status === 412;
-  const where = useWorkspaceValue(id ? rotation?.workspace : undefined);
+  const { current } = useWorkspaces();
+  const people = useMembers((rotation as { workspace?: string } | undefined)?.workspace ?? current);
   const zones = [...new Set([timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort();
 
   function move(from: number, to: number) {
@@ -66,7 +66,7 @@ export function RotationForm({
   async function save(event: FormEvent) {
     event.preventDefault();
     setMissing(order.length === 0);
-    if (order.length === 0 || clash || where.missing) return;
+    if (order.length === 0 || clash) return;
     setBusy(true);
     setError(undefined);
     const body: Rotation = {
@@ -76,7 +76,8 @@ export function RotationForm({
       handoff_time: `${handoff}:00`,
       shift_days: Number(days),
       people: order,
-      ...where.body,
+      // A new one is made here. What exists stays where it is.
+      ...(!id && current !== null ? { workspace: current } : {}),
     };
     try {
       await api.put(`/v1/schedules/${encodeURIComponent(key)}`, body, { ifMatch: etag ?? undefined });
@@ -107,7 +108,6 @@ export function RotationForm({
         error !== undefined && <ErrorState error={error} />
       )}
       <TextField label="Name" value={name} onChange={(event) => setName(event.target.value)} required />
-      <WorkspaceField value={where.value} onChange={where.setValue} current={rotation?.workspace} />
       {!id && (
         <TextField
           label="Key"

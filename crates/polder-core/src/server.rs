@@ -233,7 +233,10 @@ pub async fn background(
 pub fn is_command(arguments: &[&str]) -> bool {
     matches!(
         arguments,
-        ["token", _, _, _, _] | ["sign-in", _] | ["sign-in", _, _]
+        ["token", _, _, _, _]
+            | ["token", _, _, _, _, "--workspace", _]
+            | ["sign-in", _]
+            | ["sign-in", _, _]
     )
 }
 
@@ -253,17 +256,15 @@ pub async fn command(
     database::create_if_missing(options).await?;
     database::migrate(pool, (product.migrations)()).await?;
     match arguments {
-        ["token", organisation, kind, name, permissions] => {
-            make_token(
-                product,
-                program,
-                pool,
+        ["token", organisation, kind, name, permissions, rest @ ..] => {
+            let asked = TokenCommand {
                 organisation,
                 kind,
                 name,
                 permissions,
-            )
-            .await
+                workspace: rest.get(1).copied(),
+            };
+            make_token(product, program, pool, asked).await
         }
         ["sign-in", key] => make_sign_in_link(product, pool, address, key, None).await,
         ["sign-in", key, organisation] => {
@@ -290,12 +291,14 @@ fn usage(product: &Product, program: &str) -> String {
     let mut usage = format!(
         "usage:
   {command}                 start the server
-  {command} token <organisation> <kind> <name> <permissions>
+  {command} token <organisation> <kind> <name> <permissions> [--workspace <key>]
       Makes a token, and the organisation if it is new.
       kind          person, agent or service
       name          the key of a person, or a name for the service
       permissions   all, or some of these separated by commas:
-                    {permissions}",
+                    {permissions}
+      --workspace   the one workspace of a token of a service. Without it, the
+                    oldest one that is not archived",
         command = program,
         permissions = product.permissions.join(",")
     );
@@ -317,15 +320,28 @@ fn usage(product: &Product, program: &str) -> String {
     usage
 }
 
+/// The arguments of the command `token`.
+struct TokenCommand<'a> {
+    organisation: &'a str,
+    kind: &'a str,
+    name: &'a str,
+    permissions: &'a str,
+    workspace: Option<&'a str>,
+}
+
 async fn make_token(
     product: &Product,
     program: &str,
     pool: &PgPool,
-    organisation: &str,
-    kind: &str,
-    name: &str,
-    permissions: &str,
+    asked: TokenCommand<'_>,
 ) -> anyhow::Result<String> {
+    let TokenCommand {
+        organisation,
+        kind,
+        name,
+        permissions,
+        workspace,
+    } = asked;
     let kind = match kind {
         "person" => ActorKind::Person,
         "agent" => ActorKind::Agent,
@@ -358,12 +374,34 @@ async fn make_token(
             .map_err(|error| anyhow::anyhow!("{}. {}", error.title, error.fix))?;
         people::ensure_person(&mut transaction, &organisation_id, key).await?;
     }
+    let in_workspace = kind == ActorKind::Service && !product.is_hub();
+    if workspace.is_some() && !in_workspace {
+        bail!("only a token of a service of a product has a workspace");
+    }
+    let workspace_id: Option<String> = if in_workspace {
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM workspaces WHERE organisation_id = $1 AND archived_at IS NULL
+               AND ($2::text IS NULL OR key = $2)
+             ORDER BY created_at, id LIMIT 1",
+        )
+        .bind(&organisation_id)
+        .bind(workspace)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(found) = found else {
+            bail!("there is no open workspace {}", workspace.unwrap_or("here"));
+        };
+        Some(found)
+    } else {
+        None
+    };
     let new = NewToken {
         organisation_id: &organisation_id,
         name,
         kind,
         person_key,
         permissions: &permissions,
+        workspace_id: workspace_id.as_deref(),
     };
     let token = create_token(&mut transaction, new).await?;
     transaction.commit().await?;

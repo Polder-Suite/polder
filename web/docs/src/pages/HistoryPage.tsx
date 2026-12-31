@@ -17,6 +17,8 @@ import {
   useSearch,
   useSession,
   useOpenedWorkspace,
+  ReadOnly,
+  useWorkspaces,
 } from '@polder/ui';
 import {
   actorName,
@@ -97,6 +99,7 @@ function History({ page, etag, reload }: { page: FullPage; etag: string | null; 
     <>
       <Breadcrumb page={page} current="History" />
       <PageHeader title={`History of ${page.title}`} />
+      <ReadOnly workspace={page.workspace} />
       <div className="pl-columns dc-history">
         <RevisionView key={number} page={page} number={number} etag={etag} reload={reload} />
         <section aria-labelledby="revisions" className="pl-stack">
@@ -145,7 +148,9 @@ function RevisionView({ page, number, etag, reload }: {
   const before = useData(beforePath, (signal) => api.get<Revision>(beforePath!, { signal }));
   const [tab, setTab] = useState(number > 1 ? 'Changes' : 'Text');
   const [confirming, setConfirming] = useState(false);
-  const restorable = can('pages:write') && page.archived_at === null && number !== page.revision;
+  const { canChange } = useWorkspaces();
+  const restorable =
+    can('pages:write') && canChange(page.workspace) && page.archived_at === null && number !== page.revision;
 
   return (
     <section aria-labelledby="revision" className="pl-stack">

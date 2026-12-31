@@ -20,7 +20,7 @@ const WAITING = '/v1/suggestions?state=open&limit=100';
 /** The suggestions that wait for someone. */
 export function SuggestionCount() {
   const allowed = useSession().can('pages:read');
-  const path = inWorkspace(WAITING, useWorkspaces().chosen);
+  const path = inWorkspace(WAITING, useWorkspaces().current);
   const found = useSharedData(allowed ? path : null, (signal) => api.get<Page<Suggestion>>(path, { signal }), {
     pollMs: 30_000,
   });
@@ -30,8 +30,8 @@ export function SuggestionCount() {
 
 export function DocsMenu() {
   const allowed = useSession().can('pages:read');
-  const { all, open, many, chosen, name } = useWorkspaces();
-  const pages = useTree(chosen);
+  const { open, many, current, name } = useWorkspaces();
+  const pages = useTree(current);
   const path = usePath();
   const page = /^\/pages\/([^/]+)/.exec(path)?.[1];
 
@@ -43,36 +43,18 @@ export function DocsMenu() {
   }, [path]);
 
   if (!allowed) return null;
-  const items = pages.data?.items;
-  // All workspaces, each with its pages. An archived one only when it still has some.
-  const grouped = many && chosen === null;
-  const groups = grouped
-    ? all.filter((workspace) => !workspace.archived || items?.some((node) => node.workspace === workspace.key))
-    : [];
-  const only = chosen ?? open[0]?.key ?? '';
+  const only = current ?? open[0]?.key ?? '';
 
   // While the pages load, or when they cannot, the menu just does without them.
   return (
     <MenuSection title="Pages">
-      {grouped ? (
-        items &&
-        groups.map((workspace) => (
-          <div key={workspace.key}>
-            <h3 className="dc-tree__workspace">
-              {workspace.name}
-              {workspace.archived && ' (archived)'}
-            </h3>
-            <Tree
-              workspace={workspace.key}
-              label={`Pages in ${workspace.name}`}
-              current={page}
-              items={items.filter((node) => node.workspace === workspace.key)}
-            />
-          </div>
-        ))
-      ) : (
-        <Tree key={only} workspace={only} label={chosen === null ? 'Pages' : `Pages in ${name(chosen)}`} current={page} items={items} />
-      )}
+      <Tree
+        key={only}
+        workspace={only}
+        label={many && current !== null ? `Pages in ${name(current)}` : 'Pages'}
+        current={page}
+        items={pages.data?.items}
+      />
       <Link href="/archived" className="dc-tree__archived" aria-current={path === '/archived' ? 'page' : undefined}>
         Archived pages
       </Link>

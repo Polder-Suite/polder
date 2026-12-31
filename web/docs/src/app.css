@@ -2,7 +2,6 @@
 .dc-wrap { overflow-wrap: anywhere; min-width: 0; }
 .dc-gap { margin-top: var(--space-2); }
 .dc-content { min-width: 0; }
-.dc-tree__workspace { margin: var(--space-2) 0 2px; padding: 0 10px; font: 700 13px/18px var(--font-sans); overflow-wrap: anywhere; }
 .dc-form { max-width: 760px; }
 .dc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .dc-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--space-3); align-items: start; }

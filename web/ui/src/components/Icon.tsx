@@ -21,6 +21,7 @@ const PATHS = {
   menu: 'M3 5h14M3 10h14M3 15h14',
   chevron: 'M6 8l4 4 4-4',
   close: 'M5 5l10 10M15 5L5 15',
+  lock: 'M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 6 0V9',
 };
 
 export type IconName = keyof typeof PATHS;

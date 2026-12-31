@@ -19,8 +19,8 @@ import {
   useSearch,
   useSession,
   useWorkspaces,
-  WorkspaceName,
   inWorkspace,
+  ReadOnly,
 } from '@polder/ui';
 import {
   actorName,
@@ -45,7 +45,7 @@ export function SuggestionsPage() {
   const allowed = useSession().can('pages:read');
   const search = useSearch();
   const page = search.get('page') ?? '';
-  const { chosen } = useWorkspaces();
+  const { current } = useWorkspaces();
   const state = STATES.some((one) => one.value === search.get('state')) ? search.get('state')! : 'open';
 
   function show(next: Record<string, string>) {
@@ -57,14 +57,15 @@ export function SuggestionsPage() {
   const query = new URLSearchParams({ state, limit: '20' });
   const path = page
     ? `/v1/pages/${encodeURIComponent(page)}/suggestions?${query}`
-    : inWorkspace(`/v1/suggestions?${query}`, chosen);
+    : inWorkspace(`/v1/suggestions?${query}`, current);
   const list = usePaged<Suggestion>(allowed ? path : null);
 
   return (
     <>
       <PageHeader title="Suggestions">Changes that someone proposed. A person accepts or rejects them.</PageHeader>
+      <ReadOnly />
       {!allowed ? (
-        <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
+        <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
       ) : (
         <>
           <div className="dc-filters">
@@ -108,6 +109,7 @@ export function SuggestionsPage() {
 
 export function Card({ listed }: { listed: Suggestion }) {
   const { can } = useSession();
+  const { canChange } = useWorkspaces();
   const name = useNames();
   const path = `/v1/suggestions/${encodeURIComponent(listed.id)}`;
   // Read one by one, for whether it still fits the page.
@@ -140,7 +142,6 @@ export function Card({ listed }: { listed: Suggestion }) {
         <h2 id={`t-${suggestion.id}`} className="subheading dc-wrap">
           <Link href={pageHref(suggestion.page)}>{suggestion.page_title}</Link>
         </h2>
-        <WorkspaceName workspace={suggestion.workspace} />
         {suggestion.actor === 'agent' && <StatusTag tone="warning">By an agent</StatusTag>}
         {!open && (
           <StatusTag tone={suggestion.state === 'accepted' ? 'success' : 'neutral'}>
@@ -187,7 +188,7 @@ export function Card({ listed }: { listed: Suggestion }) {
           {suggestion.decision_note && `. “${suggestion.decision_note}”`}
         </p>
       )}
-      {open && can('pages:write') && (
+      {open && can('pages:write') && canChange(suggestion.workspace) && (
         <div className="pl-row">
           <Button busy={busy} disabled={stale} onClick={() => void accept()}>
             Accept<span className="pl-hidden"> the suggestion for {suggestion.page_title}</span>

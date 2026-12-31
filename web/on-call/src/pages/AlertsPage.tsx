@@ -18,13 +18,14 @@ import {
   type Page,
   ComboField,
   useWorkspaces,
-  WorkspaceName,
+  ReadOnly,
+  useProductUrl,
+  inWorkspace,
 } from '@polder/ui';
 import { Announce, useNames, useSchedules } from '../common';
-import { Elsewhere } from '../components/Elsewhere';
 import { ServiceKey } from '../components/ServiceKey';
 import { TestAlertDialog } from '../components/TestAlertDialog';
-import type { Alert, ListedPolicy } from '../model';
+import type { Alert, Entry, ListedPolicy } from '../model';
 
 const POLL_MS = 5000;
 const FILTERS = [
@@ -33,6 +34,7 @@ const FILTERS = [
   { value: 'resolved', label: 'Resolved' },
   { value: 'all', label: 'All' },
 ];
+const PAGED_AT_MOST = 20;
 const RANK = { triggered: 0, acknowledged: 1, resolved: 2 };
 
 function alertsHref(status: string, service: string) {
@@ -46,7 +48,7 @@ export function AlertsPage() {
   const search = useSearch();
   const status = FILTERS.find((filter) => filter.value === search.get('status'))?.value ?? 'open';
   const service = search.get('service') ?? '';
-  const { chosen } = useWorkspaces();
+  const { current, canMake } = useWorkspaces();
   const session = useSession();
   const [testing, setTesting] = useState(false);
   // Changes after a test alert, so that the list and the first steps load again.
@@ -54,8 +56,9 @@ export function AlertsPage() {
   const policies = useData(session.can('policies:read') ? '/v1/escalation-policies' : null, (signal) =>
     api.all<ListedPolicy>('/v1/escalation-policies', { signal }),
   );
-  const services = [...new Set((policies.data ?? []).flatMap((policy) => policy.services))].sort();
-  const test = session.can('events:write') && (
+  const here = (policies.data ?? []).filter((policy) => current === null || policy.workspace === current);
+  const services = [...new Set(here.flatMap((policy) => policy.services))].sort();
+  const test = session.can('events:write') && canMake && (
     <Button variant="secondary" icon="bell" onClick={() => setTesting(true)}>
       Send a test alert
     </Button>
@@ -66,7 +69,7 @@ export function AlertsPage() {
       <PageHeader title="Alerts" actions={test}>
         What needs someone now, and what happened before.
       </PageHeader>
-      <Elsewhere />
+      <ReadOnly />
       <FirstSteps key={sent} onTest={() => setTesting(true)} />
       <Tabs
         label="Status"
@@ -76,7 +79,7 @@ export function AlertsPage() {
       >
         <div className="pl-stack">
           <ServiceFilter key={service} status={status} service={service} services={services} />
-          <AlertList key={`${status} ${service} ${chosen} ${sent}`} status={status} service={service} />
+          <AlertList key={`${status} ${service} ${current} ${sent}`} status={status} service={service} />
         </div>
       </Tabs>
       <TestAlertDialog
@@ -120,7 +123,7 @@ function ServiceFilter({ status, service, services }: { status: string; service:
 function AlertList({ status, service }: { status: string; service: string }) {
   const session = useSession();
   const { name } = useNames();
-  const { chosen } = useWorkspaces();
+  const { current, canChange } = useWorkspaces();
   // How many pages are shown. Each refresh loads them all again.
   const wanted = useRef(1);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -131,7 +134,7 @@ function AlertList({ status, service }: { status: string; service: string }) {
   const seen = useRef<Set<string>>(undefined);
 
   const list = useData(
-    `alerts ${status} ${service} ${chosen}`,
+    `alerts ${status} ${service} ${current}`,
     async (signal) => {
       const items: Alert[] = [];
       let cursor: string | null = null;
@@ -140,7 +143,7 @@ function AlertList({ status, service }: { status: string; service: string }) {
         const query = new URLSearchParams();
         if (status !== 'all') query.set('status', status);
         if (service) query.set('service', service);
-        if (chosen !== null) query.set('workspace', chosen);
+        if (current !== null) query.set('workspace', current);
         if (cursor) query.set('cursor', cursor);
         const page: Page<Alert> = await api.get<Page<Alert>>(`/v1/alerts${query.size ? `?${query}` : ''}`, { signal });
         items.push(...page.items);
@@ -150,6 +153,10 @@ function AlertList({ status, service }: { status: string; service: string }) {
       return { items, more: cursor !== null };
     },
     { pollMs: POLL_MS },
+  );
+
+  const paged = usePaged(
+    (list.data?.items ?? []).filter((alert) => alert.status === 'triggered' && !canChange(alert.workspace)),
   );
 
   useEffect(() => {
@@ -211,7 +218,7 @@ function AlertList({ status, service }: { status: string; service: string }) {
                         title={alert.title}
                         service={
                           <>
-                            <ServiceKey service={alert.service} /> <WorkspaceName workspace={alert.workspace} />
+                            <ServiceKey service={alert.service} />
                           </>
                         }
                         time={formatDateTime(alert.triggered_at)}
@@ -219,7 +226,9 @@ function AlertList({ status, service }: { status: string; service: string }) {
                         resolved={alert.status === 'resolved'}
                         acknowledgedBy={alert.acknowledged_by ? name(alert.acknowledged_by) : undefined}
                         onAcknowledge={
-                          session.can('alerts:write') && alert.status === 'triggered'
+                          session.can('alerts:write') &&
+                          alert.status === 'triggered' &&
+                          (canChange(alert.workspace) || paged.has(alert.id))
                             ? () => void acknowledge(alert)
                             : undefined
                         }
@@ -243,6 +252,28 @@ function AlertList({ status, service }: { status: string; service: string }) {
   );
 }
 
+/**
+ * Which of these alerts you were paged for. Only asked for those that you could not
+ * handle otherwise, and the timeline is what tells.
+ */
+function usePaged(alerts: Alert[]): Set<string> {
+  const own = useSession().person.key;
+  const ids = alerts.slice(0, PAGED_AT_MOST).map((alert) => alert.id);
+  const found = useData(
+    ids.length ? `paged ${ids.join(' ')}` : null,
+    async (signal) => {
+      const timelines = await Promise.all(
+        ids.map((id) => api.get<Page<Entry>>(`/v1/alerts/${encodeURIComponent(id)}/timeline`, { signal })),
+      );
+      return ids.filter((_, index) =>
+        timelines[index]!.items.some((entry) => entry.kind === 'page_queued' && entry.person === own),
+      );
+    },
+    { pollMs: 30_000 },
+  );
+  return new Set(found.data);
+}
+
 function Nothing({ status, service }: { status: string; service: string }) {
   const where = service ? ` for ${service}` : '';
   if (status === 'open') {
@@ -256,17 +287,19 @@ function Nothing({ status, service }: { status: string; service: string }) {
 function FirstSteps({ onTest }: { onTest: () => void }) {
   const session = useSession();
   const schedules = useSchedules();
+  const { current, canMake, carry } = useWorkspaces();
+  const hub = useProductUrl('hub');
   const state = useData(session.can('policies:read') ? 'first-steps' : null, async (signal) => {
     const [policies, alerts, people] = await Promise.all([
       api.all<ListedPolicy>('/v1/escalation-policies', { signal }),
-      api.get<Page<Alert>>('/v1/alerts?limit=1', { signal }),
+      api.get<Page<Alert>>(inWorkspace('/v1/alerts?limit=1', current), { signal }),
       session.can('people:read') ? api.all('/v1/people', { signal }) : [],
     ]);
     return { policies: policies.length, alerts: alerts.items.length, people: people.length };
   });
   const found = state.data;
   const waiting = session.can('schedules:read') && schedules.loading;
-  if (!found || waiting || (found.policies > 0 && found.alerts > 0)) return null;
+  if (!canMake || !found || waiting || (found.policies > 0 && found.alerts > 0)) return null;
   const setUp = found.policies === 0;
 
   return (
@@ -280,10 +313,12 @@ function FirstSteps({ onTest }: { onTest: () => void }) {
       <ol>
         {setUp && found.people < 2 && (
           <li>
-            <span>Add the people who take turns.</span>
-            <LinkButton variant="secondary" href="/people">
-              Add people
-            </LinkButton>
+            <span>Invite the people who take turns. They show up here after their first sign-in.</span>
+            {hub && session.can('accounts:write') && (
+              <LinkButton variant="secondary" href={carry(`${hub}/people`)}>
+                Invite people in Polder Hub
+              </LinkButton>
+            )}
           </li>
         )}
         {setUp && !schedules.data?.length && (

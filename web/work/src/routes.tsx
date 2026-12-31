@@ -1,4 +1,4 @@
-import { PeoplePage, type NavItem, type Route } from '@polder/ui';
+import { type NavItem, type Route } from '@polder/ui';
 import { ProjectFrame } from './Frame';
 import { BacklogPage } from './pages/BacklogPage';
 import { BoardPage } from './pages/BoardPage';
@@ -11,7 +11,6 @@ export const nav: NavItem[] = [];
 
 export const settings: NavItem[] = [
   { label: 'Project settings', icon: 'board', href: '/settings', permission: 'projects:read' },
-  { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 
 export const routes: Route[] = [
@@ -20,5 +19,4 @@ export const routes: Route[] = [
   { path: '/cycles', render: () => <ProjectFrame>{(project) => <CyclesPage project={project} />}</ProjectFrame> },
   { path: '/settings', render: () => <ProjectFrame bar={false}>{(project) => <SettingsPage project={project} />}</ProjectFrame> },
   { path: '/items/:key', leave: '/', render: ({ key }) => <ItemPage itemKey={key!} /> },
-  { path: '/people', render: () => <PeoplePage /> },
 ];

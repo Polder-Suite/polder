@@ -8,6 +8,7 @@ import { Time } from './components/Time';
 import { useSession } from './session';
 import { NewTokenDialog } from './NewTokenDialog';
 import { useData } from './useData';
+import { useWorkspaces } from './workspaces';
 
 /** In the shell of every product. */
 export const TOKENS_PATH = '/api-tokens';
@@ -26,15 +27,18 @@ export interface Token {
   created_at: string;
   expires_at: string | null;
   last_used_at: string | null;
+  /** The key of the only workspace of a token of a service. Null in Hub. */
+  workspace?: string | null;
 }
 
-function actsAs(token: Token): string {
-  if (token.kind === 'service') return 'Service';
+function actsAs(token: Token, workspaceName: (key: string) => string): string {
+  if (token.kind === 'service') return token.workspace ? `Service in ${workspaceName(token.workspace)}` : 'Service';
   return token.kind === 'agent' ? `Agent for ${token.person_name}` : (token.person_name ?? '');
 }
 
 export function TokensPage() {
   const { can } = useSession();
+  const { name } = useWorkspaces();
   const tokens = useData('/v1/tokens', (signal) => api.all<Token>('/v1/tokens', { signal }));
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<Token | null>(null);
@@ -83,7 +87,7 @@ export function TokensPage() {
                   {items.map((token) => (
                     <tr key={token.id}>
                       <th scope="row">{token.name}</th>
-                      <td>{actsAs(token)}</td>
+                      <td>{actsAs(token, name)}</td>
                       <td>
                         <Permissions names={token.permissions} />
                       </td>
@@ -163,6 +167,7 @@ function RevokeDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
+  const { name } = useWorkspaces();
 
   async function revoke() {
     setBusy(true);
@@ -182,7 +187,7 @@ function RevokeDialog({
       <div className="pl-stack">
         {error !== undefined && <ErrorState error={error} />}
         <p>
-          This token acts as: {actsAs(token)}. It stops working at once, and whatever uses it loses access. You cannot
+          This token acts as: {actsAs(token, name)}. It stops working at once, and whatever uses it loses access. You cannot
           turn it on again.
         </p>
         <div className="pl-actions">

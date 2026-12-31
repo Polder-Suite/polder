@@ -53,3 +53,45 @@ async fn what_was_there_before_organisations_stays_and_works(pool: PgPool) {
         .await;
     assert_eq!(made.status, StatusCode::OK, "{}", made.body);
 }
+
+/// The database from before this version, with a relation across workspaces.
+#[sqlx::test(migrations = false)]
+async fn relations_across_workspaces_are_removed(pool: PgPool) {
+    let mut core = sqlx::migrate!("../../crates/polder-core/migrations");
+    core.set_ignore_missing(true);
+    core.run_to(6, &pool).await.unwrap();
+    let mut own = (PRODUCT.migrations)();
+    own.set_ignore_missing(true);
+    // In the order in which a product migrates.
+    own.run_to(2002, &pool).await.unwrap();
+    core.run(&pool).await.unwrap();
+    own.run_to(2004, &pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO organisations (id, name) VALUES ('org_x', 'x');
+         INSERT INTO workspaces (id, organisation_id, key, name) VALUES
+             ('wsk_a', 'org_x', 'a', 'A'), ('wsk_b', 'org_x', 'b', 'B');
+         INSERT INTO items (organisation_id, key, by_hand, workspace_id) VALUES
+             ('org_x', 'web', true, 'wsk_a'), ('org_x', 'db', true, 'wsk_a'),
+             ('org_x', 'far', true, 'wsk_b');
+         INSERT INTO relations (organisation_id, item, type, target, known_from, source) VALUES
+             ('org_x', 'web', 'needs', 'db', 'declared', ''),
+             ('org_x', 'web', 'needs', 'far', 'declared', ''),
+             ('org_x', 'far', 'needs', 'db', 'traffic', 'mesh');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let api = Api::new(&PRODUCT, pool).await;
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT item || ' ' || target FROM relations ORDER BY 1")
+            .fetch_all(&api.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, ["web db"]);
+    let items: i64 = sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(items, 3);
+}

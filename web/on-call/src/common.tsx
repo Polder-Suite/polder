@@ -3,12 +3,15 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   api,
   ApiError,
+  Banner,
   formatDateTime,
   newIdempotencyKey,
   StatusTag,
   usePeople,
+  useData,
   useSession,
   useSharedData,
+  type Person,
   type Tone,
 } from '@polder/ui';
 import type { IncidentStatus, Schedule, Severity } from './model';
@@ -18,6 +21,26 @@ export function useNames() {
   const people = usePeople(useSession().can('people:read')).data ?? [];
   const names = new Map(people.map((person) => [person.key, person.name]));
   return { people, name: (key: string) => names.get(key) ?? key };
+}
+
+/** Those who can be put in a rota or policy of a workspace: its members and organisation admins. */
+export function useMembers(workspace: string | null | undefined): Person[] {
+  const path = workspace ? `/v1/people?workspace=${encodeURIComponent(workspace)}` : '/v1/people';
+  const found = useData(useSession().can('people:read') ? path : null, (signal) =>
+    api.all<Person>(path, { signal }),
+  );
+  return found.data ?? [];
+}
+
+/** Says who is in a rota or policy and has left its workspace. */
+export function NotMembers({ keys }: { keys: string[] | undefined }) {
+  const { name } = useNames();
+  if (!keys?.length) return null;
+  return (
+    <Banner tone="warning" title={`Not a member of this workspace anymore: ${keys.map(name).join(', ')}.`}>
+      They are still paged when it is their turn. Take them out, or add them to the workspace again in Polder Hub.
+    </Banner>
+  );
 }
 
 /** Every schedule and who is on call, for the menu and for the pages. */

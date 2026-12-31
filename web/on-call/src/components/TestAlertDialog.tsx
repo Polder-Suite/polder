@@ -10,6 +10,7 @@ import {
   Select,
   TextField,
   ComboField,
+  useWorkspaces,
 } from '@polder/ui';
 
 interface Received {
@@ -44,6 +45,7 @@ function TestAlertForm({ services, onClose, onSent }: { services: string[]; onCl
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [received, setReceived] = useState<Received>();
+  const { current, many, name } = useWorkspaces();
   // Sending the same again after a lost answer must not make a second alert.
   const attempt = useRef({ body: '', key: '' });
 
@@ -54,6 +56,7 @@ function TestAlertForm({ services, onClose, onSent }: { services: string[]; onCl
       service: service.trim(),
       title: title.trim(),
       severity: Number(severity),
+      ...(current !== null ? { workspace: current } : {}),
     };
     const text = JSON.stringify(body);
     if (attempt.current.body !== text) attempt.current = { body: text, key: newIdempotencyKey() };
@@ -92,6 +95,12 @@ function TestAlertForm({ services, onClose, onSent }: { services: string[]; onCl
 
   return (
     <form className="pl-stack" onSubmit={send}>
+      {many && current !== null && (
+        <p>
+          The alert goes to {name(current)}. A monitoring tool sends here with a token of a service that was made in this
+          workspace.
+        </p>
+      )}
       {error !== undefined && <ErrorState error={error} />}
       <p>This makes a real alert. It follows the escalation policy, so tell the people in it first.</p>
       <ComboField

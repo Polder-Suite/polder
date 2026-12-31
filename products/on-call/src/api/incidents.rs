@@ -45,8 +45,8 @@ macro_rules! select_incidents {
 #[derive(sqlx::FromRow)]
 struct Row {
     number: i32,
-    workspace: Option<String>,
-    workspace_id: Option<String>,
+    workspace: String,
+    workspace_id: String,
     alert_workspace_id: Option<String>,
     title: String,
     severity: i16,
@@ -66,8 +66,8 @@ struct Row {
 #[derive(Serialize)]
 pub struct Incident {
     pub key: String,
-    /// The key of its workspace. Empty when there is none.
-    pub workspace: Option<String>,
+    /// The key of its workspace.
+    pub workspace: String,
     pub title: String,
     pub severity: i16,
     pub status: String,
@@ -84,7 +84,7 @@ pub struct Incident {
     #[serde(skip)]
     version: i32,
     #[serde(skip)]
-    workspace_id: Option<String>,
+    workspace_id: String,
 }
 
 impl Incident {
@@ -166,7 +166,8 @@ pub struct Declare {
     #[serde(default)]
     services: Vec<String>,
     from_alert: Option<String>,
-    /// The key of a workspace. Left out is that of the alert.
+    /// The key of a workspace. From an alert it is that of the alert, and naming another
+    /// one is refused. Without an alert, left out is the only one you can change.
     workspace: Option<String>,
 }
 
@@ -206,7 +207,7 @@ pub struct Filter {
     /// `open` for every status but `resolved`, or one status.
     pub status: Option<String>,
     pub service: Option<String>,
-    /// The key of a workspace. Incidents without one are always included.
+    /// The key of a workspace.
     pub workspace: Option<String>,
     /// Only those declared from this alert.
     pub alert: Option<String>,
@@ -259,10 +260,10 @@ pub async fn find(
             AND ($3::text IS NULL OR $3 = ANY(i.services))
             AND ($4::text IS NULL OR i.from_alert = $4 AND EXISTS (SELECT 1 FROM alerts a
                 WHERE a.organisation_id = i.organisation_id AND a.id = i.from_alert
-                  AND ($8::text[] IS NULL OR a.workspace_id IS NULL OR a.workspace_id = ANY($8))))
+                  AND ($8::text[] IS NULL OR a.workspace_id = ANY($8))))
             AND ($5::integer IS NULL OR i.number < $5)
-            AND ($7::text IS NULL OR i.workspace_id = $7 OR i.workspace_id IS NULL)
-            AND ($8::text[] IS NULL OR i.workspace_id IS NULL OR i.workspace_id = ANY($8))
+            AND ($7::text IS NULL OR i.workspace_id = $7)
+            AND ($8::text[] IS NULL OR i.workspace_id = ANY($8))
           ORDER BY i.number DESC LIMIT $6"
     ))
     .bind(&actor.organisation_id)
@@ -342,7 +343,7 @@ async fn read(
     .bind(number)
     .fetch_optional(connection)
     .await?;
-    row.filter(|row| actor.may_read(row.workspace_id.as_deref()))
+    row.filter(|row| actor.may_read(Some(&row.workspace_id)))
         .map(|row| Incident::seen_by(row, actor))
         .ok_or_else(|| unknown(key))
 }
@@ -416,25 +417,21 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     .await?;
     // After the lock, so that the entries sort in the order they were written.
     let now = Utc::now();
-    let mut workspace = match &new.workspace {
+    let asked = match &new.workspace {
         None => None,
-        Some(key) => {
-            let asked = workspaces::find(&mut transaction, actor, key).await?;
-            actor.require_change(Some(&asked.id))?;
-            workspaces::check_open(&asked)?;
-            Some(asked.id)
-        }
+        Some(key) => Some(workspaces::find(&mut transaction, actor, key).await?),
     };
+    let mut of_the_alert = None;
     if let Some(alert_id) = &new.from_alert {
         // Without a lock: the pager must never wait for this.
-        let (service, of_alert): (String, Option<String>) = sqlx::query_as(
+        let (service, of_alert): (String, String) = sqlx::query_as(
             "SELECT service, workspace_id FROM alerts WHERE organisation_id = $1 AND id = $2",
         )
         .bind(&actor.organisation_id)
         .bind(alert_id)
         .fetch_optional(&mut *transaction)
         .await?
-        .filter(|(_, of_alert): &(String, Option<String>)| actor.may_read(of_alert.as_deref()))
+        .filter(|(_, of_alert): &(String, String)| actor.may_read(Some(of_alert)))
         .ok_or_else(|| {
             ApiError::not_found(
                 format!("There is no alert {alert_id}"),
@@ -442,8 +439,15 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
             )
         })?;
         add_service(&mut services, service);
-        workspace = workspace.or(of_alert);
-        let existing: Option<(i32, Option<String>)> = sqlx::query_as(
+        if asked.as_ref().is_some_and(|asked| asked.id != of_alert) {
+            return Err(ApiError::conflict(
+                "other_workspace",
+                "An incident is in the workspace of its alert",
+                "Leave out workspace",
+            ));
+        }
+        of_the_alert = Some(of_alert);
+        let existing: Option<(i32, String)> = sqlx::query_as(
             "SELECT number, workspace_id FROM incidents
              WHERE organisation_id = $1 AND from_alert = $2 AND status <> 'resolved'",
         )
@@ -453,7 +457,7 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
         .await?;
         if let Some((existing, at)) = existing {
             // One that cannot be seen is not named.
-            if !actor.may_read(at.as_deref()) {
+            if !actor.may_read(Some(&at)) {
                 return Err(ApiError::conflict(
                     "incident_exists",
                     "An incident is already open for this alert",
@@ -468,7 +472,15 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
             ));
         }
     }
-    actor.require_change(workspace.as_deref())?;
+    let workspace = match of_the_alert {
+        // Also an archived one: nothing may keep an incident from being handled.
+        Some(of_alert) => of_alert,
+        None => {
+            let key = asked.as_ref().map(|asked| asked.key.as_str());
+            workspaces::for_new(&mut transaction, actor, key).await?.id
+        }
+    };
+    actor.require_change(Some(&workspace))?;
     sqlx::query(
         "INSERT INTO incidents
             (organisation_id, number, title, severity, status, services, from_alert, declared_at,
@@ -1151,7 +1163,7 @@ async fn lock(
         .await?;
     // Read after the lock, so that it includes what we waited for.
     let incident = read(connection, actor, key).await?;
-    actor.require_change(incident.workspace_id.as_deref())?;
+    actor.require_change(Some(&incident.workspace_id))?;
     Ok((number, incident))
 }
 

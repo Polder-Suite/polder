@@ -20,7 +20,9 @@ import {
   useSession,
   type Page,
   useOpenedWorkspace,
+  MoveWorkspace,
   useWorkspaces,
+  ReadOnly,
 } from '@polder/ui';
 import { MoveDialog } from '../components/MoveDialog';
 import { pathTo } from '../components/Tree';
@@ -68,7 +70,7 @@ export function PageView({ id }: { id: string }) {
   }
   const found = page.data.data;
   return (
-    <DocsFrame page={found.id}>
+    <DocsFrame page={found.id} workspace={found.workspace}>
       {page.error !== undefined && <ErrorState error={page.error} onRetry={() => void page.refetch()} />}
       <Found page={found} etag={page.data.etag} reload={page.refetch} />
     </DocsFrame>
@@ -124,7 +126,8 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
   const [busy, setBusy] = useState(false);
   const scrolled = useRef<string>(undefined);
   const archived = page.archived_at !== null;
-  const canWrite = can('pages:write');
+  const { canChange } = useWorkspaces();
+  const canWrite = can('pages:write') && canChange(page.workspace);
   const draft = readDraft(draftKey(person.key, page.id));
   const open = useData(`${pagePath(page.id)}/suggestions`, (signal) =>
     api.get<Page<Suggestion>>(`${pagePath(page.id)}/suggestions?state=open&limit=200`, { signal }), { pollMs: 30_000 });
@@ -165,6 +168,7 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
   return (
     <article className="pl-stack">
       <Breadcrumb page={page} />
+      <ReadOnly workspace={page.workspace} />
       {archived && (
         <Banner
           tone="warning"
@@ -227,6 +231,15 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
             <Button variant="quiet" onClick={() => setDialog('move')}>
               Move
             </Button>
+            <MoveWorkspace
+              what={page.title}
+              workspace={page.workspace}
+              along="Pages under this one move along, with their history and suggestions. It goes to the top of the tree."
+              onMove={async (workspace) => {
+                await api.patch(pagePath(page.id), { workspace }, { ifMatch: etag ?? undefined });
+                await reload();
+              }}
+            />
             <Button variant="quiet" onClick={() => setDialog('archive')}>
               Archive
             </Button>

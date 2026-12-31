@@ -7,6 +7,8 @@ export interface Session {
   organisation: { name: string };
   person: { key: string; name: string };
   permissions: string[];
+  /** The role in the organisation. Null for a service, and before a product heard of roles. */
+  role?: 'admin' | 'member' | null;
   /** The products of this installation, with this one. */
   products: InstalledProduct[];
 }

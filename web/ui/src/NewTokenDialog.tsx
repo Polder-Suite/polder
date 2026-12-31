@@ -8,6 +8,8 @@ import { ShownOnce } from './components/ShownOnce';
 import { ErrorState } from './components/states';
 import { useSession } from './session';
 import { useSubmit } from './shell/Gate';
+import { useData } from './useData';
+import { useWorkspaces } from './workspaces';
 import { formatDateTime } from './time';
 import type { Token } from './TokensPage';
 
@@ -34,6 +36,15 @@ export function NewTokenDialog({ onClose, onChanged }: { onClose: () => void; on
   const [chosen, setChosen] = useState<string[]>([]);
   const [expiry, setExpiry] = useState('90');
   const [made, setMade] = useState<{ secret: string; token: Token }>();
+  const { current, name: workspaceName } = useWorkspaces();
+  // A product says where a token of a service can be made. Such a token is of that one
+  // workspace. Hub says nothing, and its tokens are of the organisation.
+  const found = useData('where a token can be made', (signal) =>
+    api.get<{ service_workspaces?: string[] }>('/v1/tokens', { signal }),
+  ).data;
+  const inWorkspaces = found?.service_workspaces;
+  const workspace = inWorkspaces && current !== null && inWorkspaces.includes(current) ? current : null;
+  const mayMakeService = found !== undefined && (inWorkspaces === undefined ? can(MANAGE) : workspace !== null);
   // Agents and services are never allowed to manage accounts.
   const possible = own.filter((permission) => kind === 'person' || permission !== MANAGE);
   const permissions = possible.filter(
@@ -51,6 +62,7 @@ export function NewTokenDialog({ onClose, onChanged }: { onClose: () => void; on
           kind,
           permissions,
           expires_in_days: expiry === 'never' ? 'never' : Number(expiry),
+          ...(kind === 'service' && workspace !== null ? { workspace } : {}),
         }),
       );
     } finally {
@@ -92,14 +104,16 @@ export function NewTokenDialog({ onClose, onChanged }: { onClose: () => void; on
         <Select
           label="Who uses it?"
           hint={
-            kind === 'service'
-              ? 'Belongs to the organisation, and keeps working when you leave.'
-              : 'Can never do more than you, and stops when your sign-in is removed.'
+            kind !== 'service'
+              ? 'Never has more than you: it sees and changes only what you can, and stops when you are blocked.'
+              : workspace === null
+                ? 'Sees and can change everything in the organisation. It keeps working when you leave.'
+                : `Sees and can change only what is in ${workspaceName(workspace)}, the workspace you are in. It keeps working when you leave.`
           }
           value={kind}
           onChange={(event) => setKind(event.target.value as Token['kind'])}
           options={Object.entries(KINDS)
-            .filter(([value]) => value !== 'service' || can(MANAGE))
+            .filter(([value]) => value !== 'service' || mayMakeService)
             .map(([value, label]) => ({ value, label }))}
         />
         <Select
@@ -120,7 +134,7 @@ export function NewTokenDialog({ onClose, onChanged }: { onClose: () => void; on
               <Checkbox
                 key={permission}
                 label={permission}
-                hint={permission === MANAGE ? 'Can invite and remove people. Be careful.' : undefined}
+                hint={permission === MANAGE ? 'Can invite and block people. Be careful.' : undefined}
                 checked={chosen.includes(permission)}
                 onChange={(event) =>
                   setChosen(

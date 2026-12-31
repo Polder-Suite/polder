@@ -1,6 +1,11 @@
 use axum::{Json, extract::State};
 use chrono::{DateTime, Datelike, Utc};
-use polder_core::{auth::Actor, error::ApiError, http::Query, workspaces};
+use polder_core::{
+    auth::{Actor, ActorKind},
+    error::ApiError,
+    http::Query,
+    workspaces,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
@@ -14,7 +19,7 @@ use crate::{
 pub struct Question {
     pub service: String,
     pub at: Option<DateTime<Utc>>,
-    /// The key of a workspace. The answer is refused when another one handles the service.
+    /// The key of a workspace. Left out is where an alert for the service would go.
     pub workspace: Option<String>,
 }
 
@@ -49,44 +54,34 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
     let at = question.at.unwrap_or_else(Utc::now);
     schedules::check_year(at.year())?;
     let mut connection = pool.acquire().await?;
-    let asked = question.workspace.as_deref();
-    let filter = workspaces::filter(&mut connection, actor, asked).await?;
-    let handling =
-        policies::for_service(&mut connection, &actor.organisation_id, &question.service)
-            .await?
-            // One that cannot be seen is answered like none. The default does not stand
-            // in for it, because that would name the wrong people.
-            .filter(|handling| actor.may_read(Some(&handling.workspace_id)))
-            .ok_or_else(|| {
-                ApiError::conflict(
-                    "no_policy",
-                    if actor.readable().is_none() {
-                        format!("Nobody would be paged for {}", question.service)
-                    } else {
-                        format!("No policy that you can see handles {}", question.service)
-                    },
-                    "Add the service to a policy, or make one policy the default, \
-                     with PUT /v1/escalation-policies/{id}",
-                )
-            })?;
-    // Never an answer that reads as if nobody is paged.
-    if filter.is_some_and(|workspace| workspace != handling.workspace_id) {
-        return Err(ApiError::conflict(
-            "other_workspace",
-            format!(
-                "{} is handled in the workspace {}",
-                question.service, handling.workspace
-            ),
-            "Leave out workspace, or send that one",
-        ));
-    }
+    let workspace_id = match question.workspace.as_deref() {
+        Some(key) => workspaces::find(&mut connection, actor, key).await?.id,
+        // A token of a service has one, also when it is archived.
+        None => match actor.readable() {
+            Some([own]) if actor.kind == ActorKind::Service => own.clone(),
+            _ => workspaces::for_new(&mut connection, actor, None).await?.id,
+        },
+    };
+    let handling = policies::route(
+        &mut connection,
+        &actor.organisation_id,
+        &question.service,
+        &workspace_id,
+    )
+    .await?
+    .ok_or_else(|| {
+        ApiError::conflict(
+            "no_policy",
+            format!("Nobody would be paged for {}", question.service),
+            "Add the service to a policy, or make one policy the default, \
+             with PUT /v1/escalation-policies/{id}",
+        )
+    })?;
     let steps = handling.steps.0;
     let ids = schedule_ids(&steps);
-    let hidden = schedules::hidden(&mut connection, actor, &ids).await?;
     let schedules = schedules::load(&mut connection, &actor.organisation_id, &ids, at).await?;
     let steps = steps
         .into_iter()
-        .filter(|step| !step.target.is_one_of(&hidden))
         .map(|step| {
             let (person, until) = match &step.target {
                 Target::Person(key) => (Some(key.clone()), None),

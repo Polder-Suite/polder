@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { navigate, PeoplePage, type NavItem, type Route } from '@polder/ui';
+import { navigate, type NavItem, type Route } from '@polder/ui';
 import { itemHref } from './data';
 import { ChangesPage } from './pages/ChangesPage';
 import { ItemPage } from './pages/ItemPage';
@@ -21,7 +21,6 @@ export const nav: NavItem[] = [
 
 export const settings: NavItem[] = [
   { label: 'Teams', icon: 'apps', href: '/teams', permission: 'teams:read' },
-  { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 
 /** An address from before, or a shorter one. What is after the question mark stays. */
@@ -44,5 +43,4 @@ export const routes: Route[] = [
   { path: '/services/:key', render: ({ key }) => <Redirect to={itemHref(key!)} /> },
   { path: '/teams', render: () => <TeamsPage /> },
   { path: '/changes', render: () => <ChangesPage /> },
-  { path: '/people', render: () => <PeoplePage /> },
 ];

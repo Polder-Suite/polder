@@ -19,6 +19,8 @@ import {
   Time,
   useSession,
   useOpenedWorkspace,
+  ReadOnly,
+  useWorkspaces,
 } from '@polder/ui';
 import { PageFields, type Field } from '../components/PageFields';
 import { siblingsOf } from '../components/Placement';
@@ -41,8 +43,6 @@ import { DiffView } from '../parts';
 import { Breadcrumb, NotFound } from './PageView';
 
 const POLL_MS = 15_000;
-/** Past the end, so that a moved page is last until someone chooses. */
-const LAST = '1000000';
 
 export function EditPage({ id }: { id: string }) {
   const { can, person } = useSession();
@@ -51,6 +51,7 @@ export function EditPage({ id }: { id: string }) {
   const tree = useTree(null);
   useOpenedWorkspace(id, page.data?.data.workspace);
   const key = draftKey(person.key, id);
+  const { canChange } = useWorkspaces();
   // What this browser had when the page was opened. `null` once that is settled.
   const [found, setFound] = useState(() => readDraft(key) ?? null);
   const [start, setStart] = useState<Stored>();
@@ -71,11 +72,12 @@ export function EditPage({ id }: { id: string }) {
       <PageHeader title={`Edit ${current.title}`} />
     </>
   );
-  if (!can('pages:write')) {
+  if (!can('pages:write') || !canChange(current.workspace)) {
     return (
       <>
         {header}
-        <EmptyState title="You cannot change pages" action={<LinkButton href={pageHref(id)}>Back to the page</LinkButton>} />
+        <EmptyState title="You cannot change this page" action={<LinkButton href={pageHref(id)}>Back to the page</LinkButton>} />
+        <ReadOnly workspace={current.workspace} />
       </>
     );
   }
@@ -137,7 +139,6 @@ const WORDS: Record<Field, string> = {
   services: 'services',
   parent: 'place in the tree',
   position: 'position',
-  workspace: 'workspace',
 };
 
 const valuesOf = (page: FullPage): Record<Field, string> => ({
@@ -147,7 +148,6 @@ const valuesOf = (page: FullPage): Record<Field, string> => ({
   services: page.services.join(', '),
   parent: page.parent ?? '',
   position: String(page.position),
-  workspace: page.workspace,
 });
 
 function Editor({ page, etag, reload, tree, storeKey, start }: {
@@ -160,7 +160,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
 }) {
   const current = valuesOf(page);
   const draft = useDraft(current, start?.typed);
-  const pages = tree.filter((node) => node.workspace === draft.value('workspace'));
+  const pages = tree.filter((node) => node.workspace === page.workspace);
   const [note, setNote] = useState(start?.note ?? '');
   const [aside, setAside] = useState(start?.aside);
   const [busy, setBusy] = useState<'save' | 'suggest'>();
@@ -203,7 +203,6 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
       const end = siblingsOf(pages, draft.value('parent'), page.id).length;
       changes.position = Math.min(Number(draft.value('position')), end);
     }
-    if (changed.has('workspace')) changes.workspace = draft.value('workspace');
     if (note.trim()) changes.note = note.trim();
     try {
       await api.patch(pagePath(page.id), changes, { ifMatch: etag ?? undefined });
@@ -302,14 +301,6 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
         draft={draft}
         tree={pages}
         page={page.id}
-        workspace={page.workspace}
-        onWorkspace={(key) => {
-          // Back where it is, or at the top of the other one.
-          const back = key === page.workspace;
-          draft.set('workspace', key);
-          draft.set('parent', back ? current.parent : '');
-          draft.set('position', back ? current.position : LAST);
-        }}
         base={href}
         note={note}
         onNote={setNote}

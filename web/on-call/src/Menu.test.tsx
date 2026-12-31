@@ -9,7 +9,7 @@ import { alert, list, people, session } from './testing';
 
 const NOT_TAKEN = 'GET /v1/alerts?status=triggered&limit=200';
 const ACTIVE = 'GET /v1/incidents?status=open&limit=6';
-const schedule = { id: 'payments', name: 'Payments', now: { person: 'noor', until: '2027-01-11T09:00:00Z' } };
+const schedule = { id: 'payments', workspace: 'general', name: 'Payments', now: { person: 'noor', until: '2027-01-11T09:00:00Z' } };
 const incident = { key: 'INC-3', title: 'Checkout is down', severity: 1, status: 'fixing', services: [] };
 
 function show(others: Record<string, Reply> = {}, permissions = session.permissions) {

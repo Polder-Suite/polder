@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
@@ -22,7 +22,7 @@ const PAYMENTS = workspace('payments', 'Payments');
 const list = (...items: unknown[]): Reply => ({ body: { items, next_cursor: null } });
 
 function Page() {
-  return <h1>Showing {useWorkspaces().chosen ?? 'everything'}</h1>;
+  return <h1>In {useWorkspaces().current ?? 'none'}</h1>;
 }
 
 function show(routes: Record<string, Reply | ((call: Call) => Reply)> = {}, address = '/') {
@@ -35,7 +35,7 @@ function show(routes: Record<string, Reply | ((call: Call) => Reply)> = {}, addr
   render(<PolderApp product="oncall" productName="On-call" nav={[]} routes={[{ path: '/', render: () => <Page /> }]} />);
   return calls;
 }
-const page = (chosen: string) => screen.findByRole('heading', { name: `Showing ${chosen}` });
+const page = (current: string) => screen.findByRole('heading', { name: `In ${current}` });
 const switcher = () => screen.queryByRole('button', { name: /switch workspace/ });
 const catalogLink = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: /switch product/ }));
@@ -43,11 +43,23 @@ const catalogLink = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('Workspaces', () => {
-  it('shows nothing about them when only one is not archived', async () => {
+  it('marks a private one with a lock that a screen reader hears', async () => {
+    const user = userEvent.setup();
+    show({ 'GET /v1/workspaces': list(GENERAL, { ...PAYMENTS, private: true }) });
+    await page('general');
+    await user.click(switcher()!);
+    screen.getByRole('menuitemradio', { name: /Payments.*Private/ });
+    expect(screen.queryByRole('menuitemradio', { name: /General.*Private/ })).toBeNull();
+    await user.click(screen.getByRole('menuitemradio', { name: /Payments/ }));
+    expect(switcher()!.textContent).toContain('Payments');
+    within(switcher()!).getByRole('img', { name: 'Private' });
+  });
+
+  it('shows nothing about them when there is only one', async () => {
     const user = userEvent.setup();
     localStorage.setItem('polder.workspace.Acme', 'general');
-    show({ 'GET /v1/workspaces': list(GENERAL, workspace('old', 'Old', true)) });
-    await page('everything');
+    show({ 'GET /v1/workspaces': list(GENERAL) });
+    await page('general');
     expect(switcher()).toBeNull();
     screen.getByText('Acme');
     expect(await catalogLink(user)).toBe(CATALOG);
@@ -56,16 +68,20 @@ describe('Workspaces', () => {
   it('switches, remembers the choice and takes it to other products', async () => {
     const user = userEvent.setup();
     show({ 'GET /v1/workspaces': list(GENERAL, workspace('old', 'Old', true), PAYMENTS) });
-    await page('everything');
-    expect(switcher()!.textContent).toContain('All workspaces');
+    await page('general');
+    expect(switcher()!.textContent).toContain('General');
     expect(switcher()!.textContent).toContain('Acme');
     await user.click(switcher()!);
     const menu = within(screen.getByRole('menu', { name: 'Workspaces' }));
     expect(menu.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
       'General',
       'Payments',
-      'All workspaces',
     ]);
+    // Archived ones are behind a fold.
+    const fold = menu.getByRole('menuitem', { name: 'Archived' });
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    await user.click(fold);
+    menu.getByRole('menuitemradio', { name: 'Old' });
     expect(menu.getByRole('menuitem', { name: 'Manage workspaces' }).getAttribute('href')).toBe(`${HUB}/workspaces`);
     await user.click(menu.getByRole('menuitemradio', { name: 'Payments' }));
     await page('payments');
@@ -77,10 +93,10 @@ describe('Workspaces', () => {
   it('works with the keyboard', async () => {
     const user = userEvent.setup();
     show();
-    await page('everything');
+    await page('general');
     switcher()!.focus();
     await user.keyboard('{ArrowDown}');
-    expect(document.activeElement?.textContent).toBe('All workspaces');
+    expect(document.activeElement?.textContent).toBe('General');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(switcher());
@@ -91,7 +107,7 @@ describe('Workspaces', () => {
   it('offers no way to Hub to someone who does not manage it', async () => {
     const user = userEvent.setup();
     show({ 'GET /v1/session': { body: { ...SESSION, permissions: [] } } });
-    await page('everything');
+    await page('general');
     await user.click(switcher()!);
     expect(screen.queryByRole('menuitem', { name: 'Manage workspaces' })).toBeNull();
   });
@@ -103,19 +119,41 @@ describe('Workspaces', () => {
     expect(localStorage.getItem('polder.workspace.Acme')).toBe('payments');
   });
 
-  it('takes all workspaces from the address over what was remembered', async () => {
-    localStorage.setItem('polder.workspace.Acme', 'payments');
-    show({}, '/?polder_workspace=');
-    await page('everything');
+  const WEB = { ...workspace('web', 'Web'), can_change: true };
+  const readOnly = (one: object) => ({ ...one, can_change: false });
+
+  it('starts in the first that can be changed, or else the first that can be seen', async () => {
+    show({ 'GET /v1/workspaces': list(readOnly(GENERAL), PAYMENTS) });
+    await page('payments');
+    cleanup();
+    localStorage.clear();
+    show({ 'GET /v1/workspaces': list(readOnly(GENERAL), readOnly(PAYMENTS)) });
+    await page('general');
   });
 
-  it.each([
-    ['unknown', 'nothing'],
-    ['archived', 'old'],
-  ])('falls back to all workspaces for an %s one', async (_, key) => {
-    show({ 'GET /v1/workspaces': list(GENERAL, PAYMENTS, workspace('old', 'Old', true)) }, `/?polder_workspace=${key}`);
-    await page('everything');
+  it('prefers what came along over what was remembered', async () => {
+    localStorage.setItem('polder.workspace.Acme', 'payments');
+    show({ 'GET /v1/workspaces': list(GENERAL, PAYMENTS, WEB) }, '/?polder_workspace=web');
+    await page('web');
+  });
+
+  it('quietly takes the fallback for an unknown one', async () => {
+    show({}, '/?polder_workspace=nothing');
+    await page('general');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps an archived one that can be seen, and says so in the switcher', async () => {
+    show({ 'GET /v1/workspaces': list(GENERAL, workspace('old', 'Old', true)) }, '/?polder_workspace=old');
+    await page('old');
+    expect(switcher()!.textContent).toContain('archived');
+  });
+
+  it('says when there is none that the person can see', async () => {
+    show({ 'GET /v1/workspaces': list() });
+    await page('none');
+    screen.getByText('You cannot see any workspace.');
+    screen.getByText('An admin of your organisation can add you to one.');
   });
 
   it('copies them from Hub in the background, and shows what changed', async () => {
@@ -132,7 +170,7 @@ describe('Workspaces', () => {
 
   it('works on when copying from Hub fails', async () => {
     const calls = show({ 'POST /v1/hub/refresh': { status: 502, body: { title: 'Hub is not there' } } });
-    await page('everything');
+    await page('general');
     await waitFor(() => expect(calls.some((call) => call.path === '/v1/hub/refresh')).toBe(true));
     expect(switcher()).not.toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
@@ -146,7 +184,7 @@ describe('Workspaces', () => {
     show({
       'GET /v1/workspaces': () => (down ? { status: 503, body: { title: 'Not ready' } } : list(GENERAL, PAYMENTS)),
     });
-    await page('everything');
+    await page('none');
     screen.getByText('The workspaces could not be loaded.');
     down = false;
     await user.click(screen.getByRole('button', { name: 'Try again' }));

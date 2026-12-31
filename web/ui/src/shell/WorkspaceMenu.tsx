@@ -1,4 +1,4 @@
-/** The top of the left menu when there is more than one workspace: which one is shown. */
+/** The top of the left menu when there is something to switch to: which workspace you are in. */
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Avatar } from '../components/display';
 import { Icon } from '../components/Icon';
@@ -7,11 +7,11 @@ import { useSession } from '../session';
 import { useWorkspaces } from '../workspaces';
 import { useDismiss } from './useDismiss';
 
-const ALL_WORKSPACES = 'All workspaces';
-
-export function WorkspaceMenu({ onChoose }: { onChoose: (key: string | null) => void }) {
+export function WorkspaceMenu({ onChoose }: { onChoose: (key: string) => void }) {
   const { organisation, can } = useSession();
-  const { open: workspaces, chosen, name } = useWorkspaces();
+  const { all: every, open: workspaces, current, name } = useWorkspaces();
+  const archived = every.filter((one) => one.archived);
+  const [showArchived, setShowArchived] = useState(false);
   const hub = useProductUrl('hub');
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -19,13 +19,17 @@ export function WorkspaceMenu({ onChoose }: { onChoose: (key: string | null) => 
   const button = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, close, menu, button);
-  const current = chosen === null ? ALL_WORKSPACES : name(chosen);
+  const shown = current === null ? organisation.name : name(current);
 
   const items = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
   useEffect(() => {
     if (!open) return;
     (items().find((item) => item.getAttribute('aria-checked') === 'true') ?? items()[0])?.focus();
   }, [open]);
+  // Folded again the next time, unless you are in one of them.
+  useEffect(() => {
+    if (!open) setShowArchived(archived.some((one) => one.key === current));
+  }, [open, current, archived.length]);
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
@@ -44,23 +48,27 @@ export function WorkspaceMenu({ onChoose }: { onChoose: (key: string | null) => 
     event.preventDefault();
   }
 
-  function choose(key: string | null) {
+  function choose(key: string) {
     button.current?.focus();
     close();
-    if (key !== chosen) onChoose(key);
+    if (key !== current) onChoose(key);
   }
 
-  const choice = (key: string | null, label: string) => (
+  const lock = (key: string | null) =>
+    every.find((one) => one.key === key)?.private && <Icon name="lock" size={14} label="Private" />;
+
+  const choice = (key: string, label: string) => (
     <button
-      key={key ?? ''}
+      key={key}
       type="button"
       role="menuitemradio"
-      aria-checked={key === chosen}
+      aria-checked={key === current}
       tabIndex={-1}
       onClick={() => choose(key)}
     >
       <span>{label}</span>
-      {key === chosen && <Icon name="check" size={18} />}
+      {lock(key)}
+      {key === current && <Icon name="check" size={18} />}
     </button>
   );
 
@@ -80,18 +88,37 @@ export function WorkspaceMenu({ onChoose }: { onChoose: (key: string | null) => 
           setOpen(true);
         }}
       >
-        <Avatar name={chosen === null ? organisation.name : current} kind="thing" size={32} decorative />
+        <Avatar name={shown} kind="thing" size={32} decorative />
         <span>
-          {current}
-          <small>{organisation.name}</small>
+          {shown}
+          <small>
+            {organisation.name}
+            {archived.some((one) => one.key === current) && ', archived'}
+          </small>
         </span>
+        {lock(current)}
         <span className="pl-hidden">, switch workspace</span>
         <Icon name="chevron" size={16} />
       </button>
       {open && (
         <div id={id} role="menu" aria-label="Workspaces" className="pl-menu__panel pl-menu__panel--workspaces" onKeyDown={onKeyDown}>
           {workspaces.map((one) => choice(one.key, one.name))}
-          {choice(null, ALL_WORKSPACES)}
+          {archived.length > 0 && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="pl-menu__fold"
+                aria-expanded={showArchived}
+                tabIndex={-1}
+                onClick={() => setShowArchived(!showArchived)}
+              >
+                <span>Archived</span>
+                <Icon name="chevron" size={16} />
+              </button>
+              {showArchived && archived.map((one) => choice(one.key, one.name))}
+            </>
+          )}
           {hub && can('accounts:write') && (
             <>
               <div role="separator" className="pl-menu__line" />

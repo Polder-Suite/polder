@@ -315,6 +315,7 @@ pub async fn start_session(
         kind: ActorKind::Person,
         person_key: Some(key),
         permissions: &permissions,
+        workspace_id: None,
     };
     let (token_id, secret) = auth::create_session(connection, new, SESSION_DAYS).await?;
     let mut actor = Actor {

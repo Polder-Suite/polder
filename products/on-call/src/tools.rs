@@ -80,7 +80,7 @@ impl ToolServer for Tools {
                         "service": { "type": "string", "description": "For example checkout-api" },
                         "workspace": {
                             "type": "string",
-                            "description": "The key of a workspace. Usually left out.",
+                            "description": "The key of a workspace. Left out is the only one you can change.",
                         },
                         "at": {
                             "type": "string",
@@ -102,7 +102,7 @@ impl ToolServer for Tools {
                         "service": { "type": "string" },
                         "workspace": {
                             "type": "string",
-                            "description": "The key of a workspace. What has none is always shown.",
+                            "description": "The key of a workspace.",
                         },
                         "cursor": { "type": "string", "description": "next_cursor of the last answer" },
                         "incident_cursor": {
@@ -151,7 +151,7 @@ impl ToolServer for Tools {
                         "from_alert": { "type": "string", "description": "For example alr_01K7" },
                         "workspace": {
                             "type": "string",
-                            "description": "The key of a workspace. Left out is that of the alert.",
+                            "description": "The key of a workspace. Leave it out with from_alert.",
                         },
                     },
                     "required": ["title", "severity"],

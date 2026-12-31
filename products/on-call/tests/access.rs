@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
 use polder_core::auth::ActorKind;
 use polder_on_call::{PRODUCT, worker::tick};
-use polder_testing::{Answer, Api, token};
+use polder_testing::{Answer, Api, service_token, token};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -23,6 +23,8 @@ struct World {
     open: String,
     /// The id of an override of the hidden schedule.
     cover: String,
+    /// A monitoring tool of `secret`.
+    monitor: String,
 }
 
 async fn ok(api: &Api, token: &str, method: &str, path: &str, body: Value) -> Value {
@@ -41,10 +43,10 @@ fn step(after: i32, target: (&str, &str)) -> Value {
     json!({ "after_minutes": after, target.0: target.1, "notify": ["push"] })
 }
 
-async fn alert(api: &Api, service: &str) -> String {
+async fn alert(api: &Api, token: &str, service: &str) -> String {
     let body = json!({ "action": "trigger", "service": service, "dedup_key": "errors",
         "severity": 1, "title": format!("{service} is down") });
-    let made = ok(api, &api.service, "POST", "/v1/events", body).await;
+    let made = ok(api, token, "POST", "/v1/events", body).await;
     made["alert_id"].as_str().unwrap().to_owned()
 }
 
@@ -67,7 +69,7 @@ async fn world(pool: PgPool) -> World {
         (
             "default",
             json!({ "name": "Default", "workspace": "general", "default": true, "steps":
-                [step(0, ("person", "noor")), step(5, ("schedule", "vault-rota"))] }),
+                [step(0, ("person", "noor"))] }),
         ),
         (
             "vault",
@@ -83,8 +85,10 @@ async fn world(pool: PgPool) -> World {
         let path = format!("/v1/escalation-policies/{id}");
         ok(&api, &api.noor, "PUT", &path, body).await;
     }
-    let hidden = alert(&api, "vault").await;
-    let open = alert(&api, "shop").await;
+    let monitor = service_token(&api.pool, "org_1", "secret", PRODUCT.permissions).await;
+    let shop = service_token(&api.pool, "org_1", "open", PRODUCT.permissions).await;
+    let hidden = alert(&api, &monitor, "vault").await;
+    let open = alert(&api, &shop, "shop").await;
     let body = json!({ "title": "vault is down", "severity": 2, "from_alert": hidden,
         "services": ["vault"] });
     ok(&api, &api.noor, "POST", "/v1/incidents", body).await;
@@ -103,6 +107,7 @@ async fn world(pool: PgPool) -> World {
         hidden,
         open,
         cover,
+        monitor,
     }
 }
 
@@ -156,11 +161,10 @@ async fn an_outsider_finds_nothing_of_a_private_workspace(pool: PgPool) {
             let found = ok(&api, who, "GET", path, Value::Null).await;
             assert_nothing_hidden(&found, &hidden);
         }
-        // Who is on call for it is not told, and not guessed from the default policy.
+        // Who is on call for it is not told. The answer is about their own workspace.
         let path = "/v1/on-call?service=vault";
         let answer = api.send(who, "GET", path, &[], Value::Null).await;
         assert!(!answer.text.contains("mia"), "{}", answer.text);
-        assert!(!answer.text.contains("noor"), "{}", answer.text);
 
         for path in [
             "/v1/alerts?workspace={}",
@@ -290,21 +294,6 @@ async fn an_outsider_finds_nothing_of_a_private_workspace(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn saving_a_policy_keeps_the_steps_that_are_hidden(pool: PgPool) {
-    let World { api, .. } = world(pool).await;
-    let path = "/v1/escalation-policies/default";
-    let seen = ok(&api, &api.eva, "GET", path, Value::Null).await;
-    assert_eq!(seen["steps"].as_array().unwrap().len(), 1, "{seen}");
-    let body = json!({ "name": "Renamed", "default": true,
-        "steps": [step(0, ("person", "eva"))] });
-    ok(&api, &api.eva, "PUT", path, body).await;
-    let kept = ok(&api, &api.noor, "GET", path, Value::Null).await;
-    assert_eq!(kept["steps"].as_array().unwrap().len(), 2, "{kept}");
-    assert_eq!(kept["steps"][0]["person"], "eva");
-    assert_eq!(kept["steps"][1]["schedule"], "vault-rota");
-}
-
-#[sqlx::test(migrations = false)]
 async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPool) {
     let World {
         api,
@@ -340,7 +329,11 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
 #[sqlx::test(migrations = false)]
 async fn paging_and_members_do_not_depend_on_who_asks(pool: PgPool) {
     let World {
-        api, mia, hidden, ..
+        api,
+        mia,
+        hidden,
+        monitor,
+        ..
     } = world(pool).await;
     tick(&api.pool, Utc::now() + TimeDelta::minutes(1))
         .await
@@ -351,12 +344,12 @@ async fn paging_and_members_do_not_depend_on_who_asks(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(paged, ["mia"]);
-    for who in [&mia, &api.noor, &api.service] {
+    for (who, count) in [(&mia, 2), (&api.noor, 2), (&monitor, 1)] {
         let path = format!("/v1/alerts/{hidden}");
         ok(&api, who, "GET", &path, Value::Null).await;
         ok(&api, who, "GET", "/v1/incidents/INC-1", Value::Null).await;
         let found = ok(&api, who, "GET", "/v1/alerts", Value::Null).await;
-        assert_eq!(found["items"].as_array().unwrap().len(), 2);
+        assert_eq!(found["items"].as_array().unwrap().len(), count);
     }
     let path = format!("/v1/alerts/{hidden}/acknowledge");
     ok(&api, &mia, "POST", &path, json!({})).await;
@@ -365,15 +358,37 @@ async fn paging_and_members_do_not_depend_on_who_asks(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn whoever_is_paged_can_handle_that_alert_and_sees_nothing_else(pool: PgPool) {
     let World {
-        api, agent, hidden, ..
+        api,
+        agent,
+        hidden,
+        monitor,
+        ..
     } = world(pool).await;
+    // Eva is put in the policy while a member, and leaves the workspace afterwards.
+    sqlx::query(
+        "INSERT INTO workspace_members (organisation_id, workspace_id, subject, role)
+         SELECT organisation_id, id, 'sub_eva', 'member' FROM workspaces WHERE key = 'secret'",
+    )
+    .execute(&api.pool)
+    .await
+    .unwrap();
     let body = json!({ "name": "Vault", "services": ["vault"],
         "steps": [step(0, ("person", "mia")), step(5, ("person", "eva"))] });
     let path = "/v1/escalation-policies/vault";
     ok(&api, &api.noor, "PUT", path, body).await;
+    sqlx::query(
+        "DELETE FROM workspace_members WHERE subject = 'sub_eva' AND role = 'member'
+        AND workspace_id IN (SELECT id FROM workspaces WHERE key = 'secret')",
+    )
+    .execute(&api.pool)
+    .await
+    .unwrap();
+    // It still pages them, and says that they are not a member anymore.
+    let found = ok(&api, &api.noor, "GET", path, Value::Null).await;
+    assert_eq!(found["not_members"], json!(["eva"]), "{found}");
     let body = json!({ "action": "trigger", "service": "vault", "dedup_key": "again",
         "severity": 1, "title": "Locked out" });
-    let made = ok(&api, &api.service, "POST", "/v1/events", body).await;
+    let made = ok(&api, &monitor, "POST", "/v1/events", body).await;
     let mine = made["alert_id"].as_str().unwrap();
     let path = format!("/v1/alerts/{mine}");
 
@@ -394,6 +409,11 @@ async fn whoever_is_paged_can_handle_that_alert_and_sees_nothing_else(pool: PgPo
         assert!(found.to_string().contains(mine), "{found}");
         assert!(!found.to_string().contains(&hidden), "{found}");
         assert!(!found.to_string().contains("secret"), "{found}");
+        // The screens always ask for one workspace. What you are paged for is in there.
+        let path_in = "/v1/alerts?workspace=general";
+        let found = ok(&api, who, "GET", path_in, Value::Null).await;
+        assert!(found.to_string().contains(mine), "{found}");
+        assert!(!found.to_string().contains(&hidden), "{found}");
         for path in [
             path.replace(mine, &hidden),
             "/v1/incidents/INC-1".to_owned(),
@@ -406,4 +426,95 @@ async fn whoever_is_paged_can_handle_that_alert_and_sees_nothing_else(pool: PgPo
     let taken = ok(&api, &api.eva, "POST", &path, json!({})).await;
     assert_eq!(taken["acknowledged_by"], "eva");
     assert_eq!(taken["workspace"], Value::Null, "{taken}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_members_are_put_in_a_rota_or_a_policy(pool: PgPool) {
+    let World { api, .. } = world(pool).await;
+    let names = async |path: &str| {
+        let found = ok(&api, &api.noor, "GET", path, Value::Null).await;
+        let items = found["items"].as_array().unwrap().clone();
+        items
+            .iter()
+            .map(|person| person["key"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("/v1/people?workspace=secret").await, ["mia", "noor"]);
+    assert_eq!(
+        names("/v1/people?workspace=general").await,
+        ["eva", "mia", "noor"]
+    );
+
+    let mut rotation = rota("secret");
+    rotation["people"] = json!(["mia", "eva"]);
+    let step_of_eva = json!({ "name": "x", "workspace": "secret",
+        "steps": [step(0, ("person", "eva"))] });
+    let cover = json!({ "person": "eva", "from": "2027-01-06T12:00:00Z",
+        "until": "2027-01-06T20:00:00Z" });
+    for (method, path, body) in [
+        ("PUT", "/v1/schedules/vault-rota", rotation),
+        ("PUT", "/v1/escalation-policies/other", step_of_eva),
+        ("POST", "/v1/schedules/vault-rota/overrides", cover),
+    ] {
+        let answer = api.send(&api.noor, method, path, &[], body).await;
+        assert_code(&answer, StatusCode::BAD_REQUEST, "not_in_workspace");
+        assert!(answer.text.contains("eva"), "{}", answer.text);
+    }
+    // An admin of the organisation can be, without being a member.
+    let mut rotation = rota("general");
+    rotation["people"] = json!(["noor"]);
+    ok(&api, &api.noor, "PUT", "/v1/schedules/new-rota", rotation).await;
+
+    // Who leaves stays in it, is shown, and the rest can still be saved.
+    sqlx::query("DELETE FROM workspace_members WHERE subject = 'sub_mia'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let path = "/v1/schedules/vault-rota";
+    let found = ok(&api, &api.noor, "GET", path, Value::Null).await;
+    assert_eq!(found["not_members"], json!(["mia"]), "{found}");
+    let mut rotation = rota("secret");
+    rotation["name"] = json!("Renamed");
+    ok(&api, &api.noor, "PUT", path, rotation).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_token_of_a_service_reaches_only_its_workspace(pool: PgPool) {
+    let World {
+        api, open, monitor, ..
+    } = world(pool).await;
+    for (path, expected) in [
+        ("/v1/alerts", 1),
+        ("/v1/schedules", 1),
+        ("/v1/escalation-policies", 1),
+        ("/v1/incidents", 1),
+        ("/v1/workspaces", 1),
+    ] {
+        let found = ok(&api, &monitor, "GET", path, Value::Null).await;
+        assert_eq!(found["items"].as_array().unwrap().len(), expected, "{path}");
+    }
+    let path = "/v1/alerts/{}";
+    api.same_as_unknown(&monitor, "GET", path, &open, "alr_nothere", Value::Null)
+        .await;
+    for action in ["acknowledge", "resolve"] {
+        let path = format!("/v1/alerts/{{}}/{action}");
+        api.same_as_unknown(&monitor, "POST", &path, &open, "alr_nothere", json!({}))
+            .await;
+    }
+    let path = "/v1/on-call?service=shop&workspace={}";
+    api.same_as_unknown(&monitor, "GET", path, "open", "nowhere", Value::Null)
+        .await;
+    // Without a workspace it is asked in its own, where no policy handles the shop.
+    let path = "/v1/on-call?service=shop";
+    let answer = api.send(&monitor, "GET", path, &[], Value::Null).await;
+    assert_code(&answer, StatusCode::CONFLICT, "no_policy");
+    let answer = ok(
+        &api,
+        &monitor,
+        "GET",
+        "/v1/on-call?service=vault",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(answer["workspace"], "secret", "{answer}");
 }

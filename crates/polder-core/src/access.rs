@@ -3,6 +3,9 @@
 //! It is loaded once per request, with the [`Actor`]. Everything that names a workspace
 //! asks the actor, and queries filter on [`Actor::readable`], so that pages, cursors and
 //! totals are right. What is in no workspace is for everybody in the organisation.
+//!
+//! A token of a service is of one workspace, and everything else is unknown to it. Hub
+//! is the exception, where a service sees the whole organisation.
 
 use sqlx::PgConnection;
 
@@ -14,7 +17,7 @@ use crate::{
 /// The default is nothing, so that forgetting to load it shows nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Access {
-    /// Organisation admins, services, and everybody before the first roles came in.
+    /// Organisation admins, and everybody before the first roles came in.
     Everything,
     /// The ids of the workspaces.
     Only {
@@ -109,10 +112,22 @@ pub(crate) async fn load(
     is_hub: bool,
     actor: &mut Actor,
 ) -> Result<(), sqlx::Error> {
-    // A service sees the whole organisation. Only an admin can make its token.
     if actor.kind == ActorKind::Service {
-        actor.access = Access::Everything;
         actor.role = None;
+        actor.access = if is_hub {
+            Access::Everything
+        } else {
+            let workspace: Option<String> =
+                sqlx::query_scalar("SELECT workspace_id FROM tokens WHERE id = $1")
+                    .bind(&actor.token_id)
+                    .fetch_one(connection)
+                    .await?;
+            let only: Vec<String> = workspace.into_iter().collect();
+            Access::Only {
+                read: only.clone(),
+                change: only,
+            }
+        };
         return Ok(());
     }
     let query = if is_hub {
@@ -181,4 +196,58 @@ pub(crate) async fn load(
     }
     actor.access = Access::Only { read, change };
     Ok(())
+}
+
+/// The keys of the people who can be given work in a workspace: its members and the
+/// admins of the organisation. Nothing when everyone can, before the first roles came
+/// in. Someone whom Hub does not know cannot sign in and is not one of them. Only in a
+/// product.
+pub async fn members_of(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    workspace_id: &str,
+) -> Result<Option<Vec<String>>, sqlx::Error> {
+    let has_roles: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM hub_organisations
+         WHERE organisation_id = $1 AND has_roles)",
+    )
+    .bind(organisation_id)
+    .fetch_one(&mut *connection)
+    .await?;
+    if !has_roles {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        "SELECT p.key FROM people p JOIN linked_people l ON l.person_id = p.id
+         WHERE p.organisation_id = $1
+           AND (EXISTS (SELECT 1 FROM organisation_admins o
+                    WHERE o.organisation_id = $1 AND o.subject = l.subject)
+             OR EXISTS (SELECT 1 FROM workspace_members m
+                    WHERE m.workspace_id = $2 AND m.subject = l.subject))
+         ORDER BY p.key",
+    )
+    .bind(organisation_id)
+    .bind(workspace_id)
+    .fetch_all(connection)
+    .await
+    .map(Some)
+}
+
+/// The ids of the workspaces that this person is an admin of. Only in a product.
+pub(crate) async fn administers(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    person_key: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT m.workspace_id FROM workspace_members m
+         JOIN linked_people l ON l.subject = m.subject
+         JOIN people p ON p.id = l.person_id
+         WHERE m.organisation_id = $1 AND p.organisation_id = $1 AND p.key = $2
+           AND m.role = 'admin'",
+    )
+    .bind(organisation_id)
+    .bind(person_key)
+    .fetch_all(connection)
+    .await
 }

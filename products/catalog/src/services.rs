@@ -98,13 +98,10 @@ pub async fn get(
     let declared: Vec<String> = sqlx::query_scalar(
         "SELECT target FROM relations
          WHERE organisation_id = $1 AND item = $2 AND type = 'needs' AND known_from = 'declared'
-           AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
-                AND i.key = relations.target AND i.workspace_id = ANY($3)))
          ORDER BY target",
     )
     .bind(organisation)
     .bind(&key)
-    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     // Read after the version: a save in between then makes `If-Match` fail.

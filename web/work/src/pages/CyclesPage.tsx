@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, Button, Dialog, EmptyState, ErrorState, Loaded, PageHeader, StatusTag, useSession } from '@polder/ui';
+import { api, Button, Dialog, EmptyState, ErrorState, Loaded, PageHeader, StatusTag, useSession, ReadOnly, useWorkspaces } from '@polder/ui';
 import { CompleteCycle } from '../components/CompleteCycle';
 import { CycleForm } from '../components/CycleForm';
 import { etagOf, formatDay, projectPath, useCycles, type Cycle, type Project } from '../data';
@@ -11,7 +11,8 @@ const STATES = {
 } as const;
 
 export function CyclesPage({ project }: { project: Project }) {
-  const canWrite = useSession().can('projects:write');
+  const { canChange, canMake } = useWorkspaces();
+  const canWrite = useSession().can('projects:write') && canChange(project.workspace);
   const cycles = useCycles(project.key);
   // `null` is closed and `'new'` makes one.
   const [editing, setEditing] = useState<string | null>(null);
@@ -22,7 +23,8 @@ export function CyclesPage({ project }: { project: Project }) {
   const active = all.find((cycle) => cycle.state === 'active');
   const edited = all.find((cycle) => cycle.id === editing);
   const ending = all.find((cycle) => cycle.id === completing);
-  const add = canWrite && (
+  // Nothing new in an archived workspace.
+  const add = canWrite && canMake && (
     <Button icon="plus" variant="secondary" onClick={() => setEditing('new')}>
       New cycle
     </Button>
@@ -47,6 +49,7 @@ export function CyclesPage({ project }: { project: Project }) {
       <PageHeader title="Cycles" actions={add}>
         A cycle is a planned stretch of work. One can be active at a time.
       </PageHeader>
+      <ReadOnly workspace={project.workspace} />
       {error !== undefined && <ErrorState error={error} />}
       <Loaded data={cycles}>
         {(items) =>

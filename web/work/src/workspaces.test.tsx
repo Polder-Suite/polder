@@ -37,28 +37,20 @@ describe('Projects in workspaces', () => {
     await waitFor(() => expect(chosen()).toBe('web'));
   });
 
-  it('keeps all workspaces when a project is opened', async () => {
-    window.history.replaceState(null, '', '/?project=SITE');
-    mockWork({ 'GET /v1/workspaces': workspaces, 'GET /v1/projects?limit=200': list(PAY, SITE) });
-    show();
-    await screen.findByRole('heading', { name: 'Site' });
-    expect(chosen()).toBeNull();
-  });
-
-  it('asks for a workspace for a new project under all workspaces', async () => {
+  it('makes a new project in the workspace you are in', async () => {
+    localStorage.setItem('polder.workspace.Acme', 'web');
     const user = userEvent.setup();
     const calls = mockWork({
       'GET /v1/workspaces': workspaces,
-      'GET /v1/projects?limit=200': list(),
+      'GET /v1/projects?limit=200': list(PAY),
       'PUT /v1/projects/WEB': { body: {} },
     });
     show();
+    await screen.findByRole('heading', { name: 'This workspace has no projects yet' }).catch(() => {});
     await user.click(await screen.findByRole('button', { name: 'Make a project' }));
     const dialog = within(screen.getByRole('dialog'));
     await user.type(dialog.getByLabelText('Name'), 'Web');
-    await user.click(dialog.getByRole('button', { name: 'Make project' }));
-    expect(writes(calls)).toEqual([]);
-    await choose(user, dialog.getByRole('combobox', { name: /^Workspace/ }), 'web');
+    expect(dialog.queryByRole('combobox')).toBeNull();
     await user.click(dialog.getByRole('button', { name: 'Make project' }));
     await waitFor(() => expect(writes(calls)[0]?.body).toEqual({ name: 'Web', workspace: 'web' }));
   });
@@ -75,9 +67,11 @@ describe('Projects in workspaces', () => {
         <SettingsPage project={PAY} />
       </WithWorkspaces>,
     );
-    await choose(user, await screen.findByRole('combobox', { name: /^Workspace/ }), 'web');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText('Saved.');
+    await user.click(await screen.findByRole('button', { name: 'Move to another workspace' }));
+    screen.getByText('Its items and cycles move along.');
+    await choose(user, screen.getByRole('combobox', { name: /To which workspace/ }), 'web');
+    await user.click(screen.getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(chosen()).toBe('web'));
     expect(writes(calls)[0]!.body).toEqual({ name: PAY.name, workspace: 'web', statuses: PAY.statuses });
   });
 });

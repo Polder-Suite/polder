@@ -6,7 +6,7 @@
 
 use axum::http::StatusCode;
 use polder_core::auth::ActorKind;
-use polder_testing::{Answer, Api, token};
+use polder_testing::{Answer, Api, service_token, token};
 use polder_work::PRODUCT;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -281,7 +281,7 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
 #[sqlx::test(migrations = false)]
 async fn members_admins_and_services_see_a_private_workspace(pool: PgPool) {
     let World { api, mia, .. } = world(pool).await;
-    for who in [&mia, &api.noor, &api.service] {
+    for who in [&mia, &api.noor] {
         let items = ok(&api, who, "GET", "/v1/items", Value::Null).await;
         assert_eq!(keys(&items), ["OPN-1", "PAY-1", "SEC-1"]);
         ok(&api, who, "GET", "/v1/items/SEC-1/history", Value::Null).await;
@@ -317,4 +317,21 @@ async fn an_answer_is_not_given_again_to_someone_who_lost_sight_of_it(pool: PgPo
         .send(&mia, "GET", "/v1/items/SEC-1", &[], Value::Null)
         .await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.text);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_token_of_a_service_reaches_only_its_workspace(pool: PgPool) {
+    let World { api, .. } = world(pool).await;
+    let service = service_token(&api.pool, "org_1", "secret", PRODUCT.permissions).await;
+    let items = ok(&api, &service, "GET", "/v1/items", Value::Null).await;
+    assert_eq!(keys(&items), ["SEC-1"]);
+    for path in ["/v1/items/{}-1", "/v1/projects/{}/board"] {
+        for other in ["PAY", "OPN"] {
+            api.same_as_unknown(&service, "GET", path, other, "NOPE", Value::Null)
+                .await;
+        }
+    }
+    let body = json!({ "title": "x" });
+    api.same_as_unknown(&service, "PATCH", "/v1/items/{}-1", "PAY", "NOPE", body)
+        .await;
 }

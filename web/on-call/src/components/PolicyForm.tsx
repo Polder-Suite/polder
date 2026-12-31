@@ -11,10 +11,8 @@ import {
   suggestKey,
   TextField,
   useWorkspaces,
-  useWorkspaceValue,
-  WorkspaceField,
-} from '@polder/ui';
-import { useNames } from '../common';
+  } from '@polder/ui';
+import { useMembers, useNames } from '../common';
 import { METHODS, type ListedPolicy, type Method, type Policy, type Schedule, type Step } from '../model';
 
 const LONGEST_WAIT = 7 * 24 * 60;
@@ -77,11 +75,16 @@ export function PolicyForm({
   onCancel: () => void;
   onReload?: () => Promise<void>;
 }) {
-  const { people } = useNames();
   const [name, setName] = useState(policy?.name ?? '');
   const [typedKey, setKey] = useState<string>();
   const [services, setServices] = useState(policy?.services.join(', ') ?? '');
-  const [isDefault, setDefault] = useState(policy?.default ?? others.length === 0);
+  const { current } = useWorkspaces();
+  // Where the policy is, and where a new one is made.
+  const workspace = policy?.workspace ?? current;
+  const people = useMembers(workspace);
+  const { name: nameOf } = useNames();
+  const here = (one: { workspace?: string }) => workspace === null || one.workspace === workspace;
+  const [isDefault, setDefault] = useState(policy?.default ?? !others.some(here));
   const [steps, setSteps] = useState(() => policy?.steps.map((step, row) => draft(row, step)) ?? [draft(0)]);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -91,9 +94,8 @@ export function PolicyForm({
   const found = problems(steps);
   const badService = serviceKeys(services).find((service) => !KEY.test(service));
   const stale = error instanceof ApiError && error.status === 412;
-  const currentDefault = others.find((other) => other.default && other.id !== key);
-  const where = useWorkspaceValue(id ? policy?.workspace : undefined);
-  const { many, name: workspaceName } = useWorkspaces();
+  const currentDefault = others.find((other) => other.default && other.id !== key && here(other));
+  const offered = schedules.filter(here);
 
   function change(row: number, values: Partial<Draft>) {
     setSteps(steps.map((step) => (step.row === row ? { ...step, ...values } : step)));
@@ -108,12 +110,12 @@ export function PolicyForm({
     event.preventDefault();
     setTried(true);
     const wrong = found.some((step) => step.after || step.target || step.notify);
-    if (!name.trim() || !KEY.test(key) || clash || badService || wrong || where.missing) return;
+    if (!name.trim() || !KEY.test(key) || clash || badService || wrong) return;
     setBusy(true);
     setError(undefined);
     const body: Policy = {
       name: name.trim(),
-      ...where.body,
+      ...(!id && current !== null ? { workspace: current } : {}),
       services: serviceKeys(services),
       default: isDefault,
       steps: steps.map((step) => {
@@ -156,12 +158,6 @@ export function PolicyForm({
         value={name}
         error={tried && !name.trim() ? 'Give the policy a name.' : undefined}
         onChange={(event) => setName(event.target.value)}
-      />
-      <WorkspaceField
-        value={where.value}
-        onChange={where.setValue}
-        current={policy?.workspace}
-        error={tried && where.missing ? 'Choose a workspace.' : undefined}
       />
       {!id && (
         <TextField
@@ -217,10 +213,9 @@ export function PolicyForm({
           >
             <option value="">Choose a person or schedule</option>
             <optgroup label="Schedules">
-              {schedules.map((schedule) => (
+              {offered.map((schedule) => (
                 <option key={schedule.id} value={`schedule:${schedule.id}`}>
                   Schedule: {schedule.name}
-                  {many ? ` (${workspaceName(schedule.workspace)})` : ''}
                 </option>
               ))}
             </optgroup>
@@ -230,6 +225,10 @@ export function PolicyForm({
                   {person.name}
                 </option>
               ))}
+              {/* Who is in the step already stays in the list, so that it is not silently lost. */}
+              {step.target.startsWith('person:') && !people.some((person) => `person:${person.key}` === step.target) && (
+                <option value={step.target}>{nameOf(step.target.slice('person:'.length))}</option>
+              )}
             </optgroup>
           </Select>
           <div className="pl-row" role="group" aria-label={`How step ${index + 1} notifies`}>

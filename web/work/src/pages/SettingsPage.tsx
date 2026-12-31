@@ -12,7 +12,8 @@ import {
   useData,
   useSession,
   useWorkspaces,
-  WorkspaceField,
+  MoveWorkspace,
+  ReadOnly,
 } from '@polder/ui';
 import type { Board } from '../board';
 import { useProjects, useShownProjects } from '../Frame';
@@ -29,27 +30,26 @@ interface Row {
 
 interface Form {
   name: string;
-  workspace: string;
   statuses: Row[];
 }
 
 const formOf = (project: Project): Form => ({
   name: project.name,
-  workspace: project.workspace,
   statuses: project.statuses.map((status) => ({ ...status, row: status.id })),
 });
 
 export function SettingsPage({ project: first }: { project: Project }) {
-  const canWrite = useSession().can('projects:write');
+  const allowed = useSession().can('projects:write');
   const canCount = useSession().can('items:read');
   const projects = useProjects();
   const here = useShownProjects(projects.data);
-  const { many, name: workspaceName } = useWorkspaces();
+  const { canChange } = useWorkspaces();
   const [saved, setSaved] = useState<Project>();
   // The newest we know of.
   const project = [first, projects.data?.find((one) => one.key === first.key), saved]
     .filter((one): one is Project => one !== undefined)
     .reduce((newest, one) => (one.version > newest.version ? one : newest));
+  const canWrite = allowed && canChange(project.workspace);
   const countPath = `${projectPath(project.key)}/board?limit=1`;
   const counts = useData(canCount ? countPath : null, (signal) => api.get<Board>(countPath, { signal }), {
     pollMs: 30_000,
@@ -86,12 +86,8 @@ export function SettingsPage({ project: first }: { project: Project }) {
     setError(undefined);
     const body = {
       name: form.name.trim(),
-      // Left out keeps it where it is.
-      ...(form.workspace === draft.base.workspace ? {} : { workspace: form.workspace }),
       statuses: form.statuses.map(({ id, name, group }) => ({ id, name: name.trim(), group })),
     };
-    // Keeps showing this project when it moves to another workspace.
-    if (body.workspace) navigate(`/settings?project=${encodeURIComponent(project.key)}`, { replace: true });
     try {
       const answer = await api.put<Project>(projectPath(project.key), body, { ifMatch: etagOf(draft.base.version) });
       setSaved(answer);
@@ -106,6 +102,14 @@ export function SettingsPage({ project: first }: { project: Project }) {
     setBusy(false);
   }
 
+  async function move(workspace: string) {
+    // Keeps showing this project when it has moved.
+    navigate(`/settings?project=${encodeURIComponent(project.key)}`, { replace: true });
+    const { name, statuses } = project;
+    setSaved(await api.put<Project>(projectPath(project.key), { name, statuses, workspace }, { ifMatch: etagOf(project.version) }));
+    await projects.refetch();
+  }
+
   function discard() {
     setDraft(undefined);
     setError(undefined);
@@ -113,10 +117,23 @@ export function SettingsPage({ project: first }: { project: Project }) {
 
   return (
     <>
-      <PageHeader title="Project settings">
+      <PageHeader
+        title="Project settings"
+        actions={
+          allowed && (
+            <MoveWorkspace
+              what={project.name}
+              workspace={project.workspace}
+              along="Its items and cycles move along."
+              onMove={move}
+            />
+          )
+        }
+      >
         The key <span className="pl-key">{project.key}</span> cannot be changed.
-        {!canWrite && ' You can look, but not change these.'}
+        {!allowed && ' You can look, but not change these.'}
       </PageHeader>
+      <ReadOnly workspace={project.workspace} />
       <div className="wk-choose">
         <Select
           label="Project"
@@ -133,8 +150,7 @@ export function SettingsPage({ project: first }: { project: Project }) {
         {outdated ? (
           <Banner tone="warning" title="Someone else changed these settings.">
             <p>
-              Now saved: {project.name}
-              {many && ` in ${workspaceName(project.workspace)}`}, with {project.statuses.map((status) => status.name).join(', ')}. Your changes are
+              Now saved: {project.name}, with {project.statuses.map((status) => status.name).join(', ')}. Your changes are
               still below.
             </p>
             <div className="pl-row">
@@ -170,13 +186,6 @@ export function SettingsPage({ project: first }: { project: Project }) {
           readOnly={!canWrite}
           maxLength={100}
           required
-        />
-        <WorkspaceField
-          value={form.workspace}
-          onChange={(workspace) => change({ ...form, workspace })}
-          current={project.workspace}
-          hint="Its items and cycles move along."
-          disabled={!canWrite}
         />
         <fieldset className="wk-statuses">
           <legend>Statuses, in the order of the board</legend>

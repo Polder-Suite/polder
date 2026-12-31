@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { PeoplePage, type NavItem, type Route } from '@polder/ui';
+import { type NavItem, type Route } from '@polder/ui';
 import { DeliveryNotice } from './common';
 import { AlertCount } from './Menu';
 import { AlertPage } from './pages/AlertPage';
@@ -19,7 +19,6 @@ export const nav: NavItem[] = [
 
 export const settings: NavItem[] = [
   { label: 'Escalation', icon: 'list', href: '/policies', permission: 'policies:read' },
-  { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 
 /** Every page of On-call says that nothing is sent to a phone yet. */
@@ -41,5 +40,4 @@ export const routes: Route[] = [
   { path: '/schedules/:id', leave: '/schedules', render: ({ id }) => withNotice(<SchedulePage id={id!} />) },
   { path: '/policies', render: () => withNotice(<PoliciesPage />) },
   { path: '/policies/:id', leave: '/policies', render: ({ id }) => withNotice(<PolicyPage id={id!} />) },
-  { path: '/people', render: () => withNotice(<PeoplePage />) },
 ];

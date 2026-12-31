@@ -1,19 +1,21 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { PeoplePage } from './PeoplePage';
-import { mockApi, TEST_SESSION, WithSession } from './testing';
+import { mockApi, TEST_SESSION, WithSession } from '@polder/ui/testing';
+import { PeopleList } from './pages/PeopleList';
 
 const noor = { id: 'per_1', key: 'noor', name: 'Noor Bakker', email: null };
 const list = (...items: unknown[]) => ({ body: { items, next_cursor: null } });
 const show = (session = TEST_SESSION) =>
   render(
     <WithSession session={session}>
-      <PeoplePage />
+      <PeopleList columns={[]} manage={() => null} dialog={() => null}>
+        Everyone in your organisation.
+      </PeopleList>
     </WithSession>,
   );
 
-describe('People page', () => {
+describe('List of people', () => {
   it('adds a person, and does not replace someone with the same key', async () => {
     const user = userEvent.setup();
     let people = [noor];

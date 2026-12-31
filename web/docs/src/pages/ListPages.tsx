@@ -14,6 +14,7 @@ import {
   useSession,
   inWorkspace,
   useWorkspaces,
+  ReadOnly,
 } from '@polder/ui';
 import { pagePath, usePaged, type Summary } from '../data';
 import { LoadMore, Services } from '../parts';
@@ -25,8 +26,8 @@ export function RunbooksPage() {
   const [text, setText] = useState(service);
   useEffect(() => setText(service), [service]);
   const query = new URLSearchParams({ kind: 'runbook', ...(service ? { service } : {}) });
-  const { chosen } = useWorkspaces();
-  const list = usePaged<Summary>(allowed ? inWorkspace(`/v1/pages?${query}`, chosen) : null);
+  const { current } = useWorkspaces();
+  const list = usePaged<Summary>(allowed ? inWorkspace(`/v1/pages?${query}`, current) : null);
 
   function filter(event: FormEvent) {
     event.preventDefault();
@@ -37,7 +38,7 @@ export function RunbooksPage() {
     <>
       <PageHeader title="Runbooks">Pages for when something breaks.</PageHeader>
       {!allowed ? (
-        <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
+        <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
       ) : (
         <>
           <form className="dc-filters" onSubmit={filter}>
@@ -82,8 +83,8 @@ export function RunbooksPage() {
 
 export function ArchivedPage() {
   const { can } = useSession();
-  const { chosen } = useWorkspaces();
-  const list = usePaged<Summary>(can('pages:read') ? inWorkspace('/v1/pages?archived=true', chosen) : null);
+  const { current, canChange } = useWorkspaces();
+  const list = usePaged<Summary>(can('pages:read') ? inWorkspace('/v1/pages?archived=true', current) : null);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [done, setDone] = useState<string>();
@@ -105,6 +106,7 @@ export function ArchivedPage() {
   return (
     <>
       <PageHeader title="Archived pages">Nothing here is lost.</PageHeader>
+      <ReadOnly />
       <p role="status" className="pl-muted">
         {done && `“${done}” is back in the tree.`}
       </p>
@@ -117,7 +119,8 @@ export function ArchivedPage() {
             <PageList
               pages={pages}
               extra={(page) =>
-                can('pages:write') && (
+                can('pages:write') &&
+                canChange(page.workspace) && (
                   <Button variant="secondary" busy={busy === page.id} onClick={() => void bringBack(page)}>
                     Bring back<span className="pl-hidden"> {page.title}</span>
                   </Button>

@@ -8,7 +8,7 @@
 use axum::http::StatusCode;
 use polder_catalog::PRODUCT;
 use polder_core::auth::ActorKind;
-use polder_testing::{Answer, Api, token};
+use polder_testing::{Answer, Api, service_token, token};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -25,8 +25,7 @@ async fn ok(api: &Api, token: &str, method: &str, path: &str, body: Value) -> Va
     answer.body
 }
 
-/// The services `web` in `general`, `opn` in `open` and `vault` in `secret`. `web` and
-/// `vault` need each other, and `vault` needs `opn`.
+/// The services `web` in `general`, `opn` in `open` and `vault` in `secret`.
 async fn world(pool: PgPool) -> World {
     let api = Api::new(&PRODUCT, pool).await;
     let mia = api.roles(&PRODUCT).await;
@@ -45,22 +44,12 @@ async fn world(pool: PgPool) -> World {
         let body = json!({ "title": "Release" });
         ok(&api, &api.noor, "POST", &path, body).await;
     }
-    for (key, needs) in [("web", vec!["vault"]), ("vault", vec!["opn", "web"])] {
-        let path = format!("/v1/services/{key}/dependencies");
-        let body = json!({ "depends_on": needs });
-        ok(&api, &api.noor, "PUT", &path, body).await;
-    }
     World { api, mia, agent }
 }
 
 fn assert_code(answer: &Answer, status: StatusCode, code: &str) {
     assert_eq!(answer.status, status, "{}", answer.text);
     assert_eq!(answer.body["code"], code, "{}", answer.text);
-}
-
-async fn needs(api: &Api, token: &str, key: &str) -> Value {
-    let path = format!("/v1/services/{key}");
-    ok(api, token, "GET", &path, Value::Null).await["depends_on"].clone()
 }
 
 #[sqlx::test(migrations = false)]
@@ -173,18 +162,42 @@ async fn an_outsider_finds_nothing_of_a_private_workspace(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn saving_keeps_what_points_to_something_hidden(pool: PgPool) {
+async fn nothing_connects_two_workspaces(pool: PgPool) {
     let World { api, .. } = world(pool).await;
-    assert_eq!(needs(&api, &api.eva, "web").await, json!([]));
-    let path = "/v1/services/web/dependencies";
-    let body = json!({ "depends_on": ["opn"] });
-    ok(&api, &api.eva, "PUT", path, body).await;
-    assert_eq!(needs(&api, &api.eva, "web").await, json!(["opn"]));
-    assert_eq!(needs(&api, &api.noor, "web").await, json!(["opn", "vault"]));
-
-    let path = "/v1/items/web/relations";
-    ok(&api, &api.eva, "PUT", path, json!({ "relations": [] })).await;
-    assert_eq!(needs(&api, &api.noor, "web").await, json!(["vault"]));
+    // Refused like an item that does not exist, also for who sees both.
+    for who in [&api.noor, &api.service] {
+        for other in ["opn", "vault"] {
+            let path = "/v1/services/web/dependencies";
+            let body = json!({ "depends_on": ["{}"] });
+            api.same_as_unknown(who, "PUT", path, other, "ghost", body)
+                .await;
+            let path = "/v1/items/web/relations";
+            let body = json!({ "relations": [{ "type": "needs", "item": "{}" }] });
+            api.same_as_unknown(who, "PUT", path, other, "ghost", body)
+                .await;
+        }
+    }
+    // A sync reports such a target with the unknown ones, and keeps the rest.
+    for (path, list, unknown) in [
+        ("/v1/sources/scan/items", "items", "unknown_items"),
+        ("/v1/sources/mesh/services", "services", "unknown_services"),
+    ] {
+        let relations = match list {
+            "items" => json!({ "key": "web", "relations": [
+                { "type": "needs", "item": "vault" }, { "type": "needs", "item": "nowhere" } ] }),
+            _ => json!({ "key": "web", "depends_on": ["vault", "nowhere"] }),
+        };
+        let body = json!({ list: [relations] });
+        let synced = ok(&api, &api.service, "PUT", path, body).await;
+        assert_eq!(synced[unknown], json!(["nowhere", "vault"]), "{synced}");
+    }
+    let web = ok(&api, &api.noor, "GET", "/v1/items/web", Value::Null).await;
+    assert_eq!(web["relations"], json!([]), "{web}");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM relations")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -218,17 +231,45 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
 }
 
 #[sqlx::test(migrations = false)]
-async fn members_admins_and_services_see_a_private_workspace(pool: PgPool) {
+async fn members_and_admins_see_a_private_workspace(pool: PgPool) {
     let World { api, mia, .. } = world(pool).await;
-    for who in [&mia, &api.noor, &api.service] {
+    for who in [&mia, &api.noor] {
         ok(&api, who, "GET", "/v1/items/vault", Value::Null).await;
-        assert_eq!(needs(&api, who, "web").await, json!(["vault"]));
         let changes = ok(&api, who, "GET", "/v1/changes", Value::Null).await;
         assert_eq!(changes["items"].as_array().unwrap().len(), 3);
     }
-    // A sync of a service token never depends on membership.
-    let body = json!({ "services": [{ "key": "vault", "name": "Vault" }] });
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_token_of_a_service_reaches_only_its_workspace(pool: PgPool) {
+    let World { api, .. } = world(pool).await;
+    let service = service_token(&api.pool, "org_1", "secret", PRODUCT.permissions).await;
+    for path in ["/v1/items", "/v1/services", "/v1/changes"] {
+        let found = ok(&api, &service, "GET", path, Value::Null).await;
+        assert_eq!(
+            found["items"].as_array().unwrap().len(),
+            1,
+            "{path}: {found}"
+        );
+    }
+    for other in ["web", "opn"] {
+        let path = "/v1/items/{}";
+        api.same_as_unknown(&service, "GET", path, other, "ghost", Value::Null)
+            .await;
+        let body = json!({ "title": "x" });
+        let path = "/v1/items/{}/changes";
+        api.same_as_unknown(&service, "POST", path, other, "ghost", body)
+            .await;
+    }
+    // A sync never depends on membership, and needs no workspace. A key that another
+    // workspace has is taken.
     let path = "/v1/sources/scan/services";
-    let synced = ok(&api, &api.service, "PUT", path, body).await;
-    assert_eq!(synced["synced"], 1, "{synced}");
+    let body = json!({ "services": [{ "key": "vault", "name": "Vault" }, { "key": "safe" }] });
+    let synced = ok(&api, &service, "PUT", path, body).await;
+    assert_eq!(synced["synced"], 2, "{synced}");
+    let made = ok(&api, &api.noor, "GET", "/v1/items/safe", Value::Null).await;
+    assert_eq!(made["workspace"], "secret", "{made}");
+    let body = json!({ "services": [{ "key": "web" }] });
+    let answer = api.send(&service, "PUT", path, &[], body).await;
+    assert_code(&answer, StatusCode::CONFLICT, "key_taken");
 }

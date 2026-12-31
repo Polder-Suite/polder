@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { PeoplePage, type NavItem, type Route } from '@polder/ui';
+import { type NavItem, type Route } from '@polder/ui';
 import { DocsFrame } from './Frame';
 import { SuggestionCount } from './Menu';
 import { EditPage } from './pages/EditPage';
@@ -22,7 +22,6 @@ export const nav: NavItem[] = [
 
 export const settings: NavItem[] = [
   { label: 'Agent settings', icon: 'page', href: '/settings', permission: 'spaces:read' },
-  { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 
 const framed = (page: ReactNode) => <DocsFrame>{page}</DocsFrame>;
@@ -38,5 +37,4 @@ export const routes: Route[] = [
   { path: '/suggestions', render: () => framed(<SuggestionsPage />) },
   { path: '/runbooks', render: () => framed(<RunbooksPage />) },
   { path: '/settings', render: () => <SettingsPage /> },
-  { path: '/people', render: () => <PeoplePage /> },
 ];

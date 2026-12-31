@@ -20,7 +20,8 @@ import {
   type Page,
   useOpenedWorkspace,
   useWorkspaces,
-  WorkspaceName,
+  ReadOnly,
+  MoveWorkspace,
 } from '@polder/ui';
 import {
   itemHref,
@@ -58,7 +59,7 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
   const changes = useData(changesPath, (signal) => api.get<Page<Change>>(changesPath, { signal }));
   const [dialog, setDialog] = useState<'edit' | 'relations' | 'change' | 'delete' | null>(null);
   const close = () => setDialog(null);
-  const { carry } = useWorkspaces();
+  const { carry, canChange } = useWorkspaces();
   useOpenedWorkspace(itemKey, item.data?.data.workspace);
 
   if (item.data === undefined) {
@@ -83,6 +84,8 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
 
   const found = item.data.data;
   const retired = found.lifecycle === 'retired';
+  const mine = canChange(found.workspace);
+  const canWrite = can('services:write') && mine;
   const seenBy = found.sources.filter((source) => !source.missing).map((source) => source.source);
   return (
     <>
@@ -97,12 +100,24 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
                   See alerts in On-call
                 </LinkButton>
               )}
-              {can('services:write') && (
+              {canWrite && (
                 <Button variant="secondary" onClick={() => setDialog('edit')}>
                   Edit
                 </Button>
               )}
-              {can('services:write') && retired && seenBy.length === 0 && (
+              {canWrite && (
+                <MoveWorkspace
+                  what={found.name}
+                  workspace={found.workspace}
+                  along={movesAlong(found)}
+                  onMove={async (to) => {
+                    await api.put(itemPath(found.key), moveBody(found, to), { ifMatch: item.data!.etag ?? undefined });
+                    await item.refetch();
+                    void impact.refetch();
+                  }}
+                />
+              )}
+              {canWrite && retired && seenBy.length === 0 && (
                 <Button variant="danger" onClick={() => setDialog('delete')}>
                   Delete
                 </Button>
@@ -113,6 +128,7 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
           {found.description ?? 'No description'}
         </PageHeader>
       </div>
+      <ReadOnly workspace={found.workspace} />
       {found.missing && (
         <Banner tone="warning" title="Missing.">
           Every source that knew this item stopped seeing it. Check whether it still exists.
@@ -133,7 +149,7 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
                   <h2 id="relations" className="heading">
                     Relations
                   </h2>
-                  {can('services:write') && (
+                  {canWrite && (
                     <Button variant="secondary" icon="link" onClick={() => setDialog('relations')}>
                       Edit relations
                     </Button>
@@ -153,14 +169,12 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
                       <ImpactList
                         title="Affected if it breaks"
                         items={up}
-                        own={found.workspace}
                         none="Nothing is known to be affected."
                         teamName={teamName}
                       />
                       <ImpactList
                         title="What it depends on"
                         items={down}
-                        own={found.workspace}
                         none="It is not known to depend on anything."
                         teamName={teamName}
                       />
@@ -173,7 +187,7 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
                   <h2 id="changes" className="heading">
                     Latest changes
                   </h2>
-                  {can('changes:write') && (
+                  {can('changes:write') && mine && (
                     <Button variant="secondary" icon="plus" onClick={() => setDialog('change')}>
                       Record a change
                     </Button>
@@ -273,6 +287,20 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
   );
 }
 
+/** What the dialog says about moving: relations stay within one workspace. */
+function movesAlong(item: ItemDetail) {
+  const related = [...new Set([...item.relations, ...item.incoming].map((relation) => relation.item))];
+  return related.length === 0
+    ? 'Its changes move along.'
+    : `Its changes move along. Its relations are removed, with: ${related.join(', ')}.`;
+}
+
+/** A `PUT` replaces what was set by hand, so all of that goes along. */
+function moveBody(item: ItemDetail, workspace: string) {
+  const set = Object.fromEntries(Object.entries(item.set_by_hand).filter(([, value]) => value !== null));
+  return { ...set, workspace };
+}
+
 /** How a relation is known, such as `Declared, seen in traffic by mesh`. */
 function howKnown(relations: Related[]) {
   const texts = relations.map((relation) =>
@@ -317,14 +345,11 @@ function Relations({ item }: { item: ItemDetail }) {
 function ImpactList({
   title,
   items,
-  own,
   none,
   teamName,
 }: {
   title: string;
   items: Affected[];
-  /** The workspace of the item on screen. Only other ones are named. */
-  own: string;
   none: string;
   teamName: (key: string) => string;
 }) {
@@ -341,8 +366,7 @@ function ImpactList({
                 <Link className="code cat-wrap" href={itemHref(item.key)}>
                   {item.key}
                 </Link>{' '}
-                <span className="pl-muted">{KINDS[item.kind]}</span>{' '}
-                {item.workspace !== own && <WorkspaceName workspace={item.workspace} always />}
+                <span className="pl-muted">{KINDS[item.kind]}</span>
               </span>
               <span>{item.depth === 1 ? 'Direct' : `${item.depth} steps away`}</span>
               <span>{KNOWN_FROM[item.known_from]}</span>
@@ -355,18 +379,6 @@ function ImpactList({
   );
 }
 
-/** Only there when there is more than one workspace. */
-function WorkspaceRow({ workspace }: { workspace: string }) {
-  const { many, name } = useWorkspaces();
-  if (!many) return null;
-  return (
-    <>
-      <dt className="pl-muted">Workspace</dt>
-      <dd className="cat-wrap">{name(workspace)}</dd>
-    </>
-  );
-}
-
 function Details({ item }: { item: ItemDetail }) {
   const properties = Object.entries(item.properties).sort(([a], [b]) => a.localeCompare(b));
   return (
@@ -375,7 +387,6 @@ function Details({ item }: { item: ItemDetail }) {
         Details
       </h2>
       <dl className="cat-properties">
-        <WorkspaceRow workspace={item.workspace} />
         <dt className="pl-muted">Kind</dt>
         <dd>{KINDS[item.kind]}</dd>
         <dt className="pl-muted">Lifecycle</dt>

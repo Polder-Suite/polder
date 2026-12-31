@@ -14,11 +14,10 @@ import {
   type Page,
   inWorkspace,
   useWorkspaces,
-  WorkspaceName,
+  ReadOnly,
 } from '@polder/ui';
 import { IncidentStatusTag, SeverityTag, useNames, when } from '../common';
 import { DeclareDialog } from '../components/DeclareDialog';
-import { Elsewhere } from '../components/Elsewhere';
 import type { Incident } from '../model';
 
 const FILTERS = [
@@ -30,25 +29,26 @@ export function IncidentsPage() {
   const status = useSearch().get('status') === 'resolved' ? 'resolved' : 'open';
   const session = useSession();
   const [declaring, setDeclaring] = useState(false);
-  const { chosen } = useWorkspaces();
+  const { current, canMake } = useWorkspaces();
+  const canDeclare = session.can('incidents:write') && canMake;
   return (
     <>
       <PageHeader
         title="Incidents"
         actions={
-          session.can('incidents:write') && <Button onClick={() => setDeclaring(true)}>Declare incident</Button>
+          canDeclare && <Button onClick={() => setDeclaring(true)}>Declare incident</Button>
         }
       >
         Serious problems that people are working on together, and earlier ones.
       </PageHeader>
-      <Elsewhere />
+      <ReadOnly />
       <Tabs
         label="Status"
         items={FILTERS.map((filter) => filter.label)}
         value={FILTERS.find((filter) => filter.value === status)!.label}
         onChange={(label) => navigate(FILTERS.find((filter) => filter.label === label)!.href)}
       >
-        <IncidentList key={`${status} ${chosen}`} status={status} />
+        <IncidentList key={`${status} ${current}`} status={status} />
       </Tabs>
       <DeclareDialog open={declaring} onClose={() => setDeclaring(false)} />
     </>
@@ -57,19 +57,19 @@ export function IncidentsPage() {
 
 function IncidentList({ status }: { status: string }) {
   const { name } = useNames();
-  const { chosen } = useWorkspaces();
+  const { current, canMake } = useWorkspaces();
   // How many pages are shown. Each refresh loads them all again.
   const wanted = useRef(1);
   const [loadingMore, setLoadingMore] = useState(false);
   const list = useData(
-    `incidents ${status} ${chosen}`,
+    `incidents ${status} ${current}`,
     async (signal) => {
       const items: Incident[] = [];
       let cursor: string | null = null;
       let pages = 0;
       do {
         const query: string = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
-        const path = `${inWorkspace(`/v1/incidents?status=${status}`, chosen)}${query}`;
+        const path = `${inWorkspace(`/v1/incidents?status=${status}`, current)}${query}`;
         const page: Page<Incident> = await api.get<Page<Incident>>(path, { signal });
         items.push(...page.items);
         cursor = page.next_cursor;
@@ -92,7 +92,7 @@ function IncidentList({ status }: { status: string }) {
       {({ items, more: hasMore }) =>
         items.length === 0 ? (
           <EmptyState title={status === 'open' ? 'No open incidents' : 'No resolved incidents'}>
-            {status === 'open' && 'Declare one here, or from an alert.'}
+            {status === 'open' && canMake && 'Declare one here, or from an alert.'}
           </EmptyState>
         ) : (
           <>
@@ -114,7 +114,6 @@ function IncidentList({ status }: { status: string }) {
                         .filter(Boolean)
                         .join(' · ')}
                     </span>{' '}
-                    <WorkspaceName workspace={incident.workspace} />
                   </div>
                   <IncidentStatusTag status={incident.status} />
                 </li>

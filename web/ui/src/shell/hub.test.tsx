@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browser } from '../hub';
-import { mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
+import { choose, mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
 import { mayStart } from './autoSignIn';
 import { PolderApp } from './PolderApp';
 
@@ -121,34 +121,71 @@ describe('emergency sign-in link', () => {
   });
 });
 
-describe('the sign-in settings', () => {
-  const settings = (everyone_permissions: string[] | null) => ({ body: { hub: HUB, everyone_permissions } });
+describe('the old People and sign-in pages', () => {
+  const list = (...items: unknown[]) => ({ body: { items, next_cursor: null } });
+  const theirs = (subject: string, key: string, more: object = {}) => ({
+    subject,
+    key,
+    name: key === 'eva' ? 'Eva Smit' : 'Tom Vos',
+    blocked: false,
+    person_key: null,
+    same_key: false,
+    ...more,
+  });
+  const here = (key: string, name: string, linked = false) => ({ id: `per_${key}`, key, name, linked });
+  const PEOPLE = { 'GET /v1/session': { body: ADMIN } };
 
-  it('lets everybody in with chosen permissions', async () => {
+  it('links to Hub, and connects someone to a person who was here', async () => {
     const user = userEvent.setup();
-    const calls = show('/sign-in-settings', {
-      'GET /v1/session': { body: ADMIN },
-      'GET /v1/hub': settings(null),
-      'PUT /v1/hub/everyone': { status: 204 },
+    let connected = false;
+    const calls = show('/people', {
+      ...PEOPLE,
+      'GET /v1/hub/people': () => list(theirs('sub_1', 'eva', { same_key: true, ...(connected && { person_key: 'eva' }) })),
+      'GET /v1/people': () => list(here('eva', 'Eva S.', connected), here('tom', 'Tom Vos')),
+      'PUT /v1/hub/people/sub_1': () => {
+        connected = true;
+        return { body: { key: 'eva' } };
+      },
     });
-    await user.click(await screen.findByLabelText('Everybody in your organisation gets in'));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText('Saved.');
-    expect(last(calls, 'PUT')!.body).toEqual({ permissions: ['people:read'] });
+    const link = await screen.findByRole('link', { name: 'Open People in Polder Hub' });
+    expect(link.getAttribute('href')).toContain(`${HUB.address}/people`);
+    await screen.findByRole('heading', { name: 'Someone who was here already' });
+    await choose(user, screen.getByLabelText('Who in Polder Hub?'), 'sub_1');
+    // The same key is filled in, and can be changed.
+    expect(screen.getByLabelText('Is which person here?').textContent).toContain('Eva S.');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await screen.findByText('Eva Smit is connected.');
+    expect(last(calls, 'PUT')!.body).toEqual({ same_as: 'eva' });
+    expect(screen.queryByRole('heading', { name: 'Someone who was here already' })).toBeNull();
   });
 
-  it('says when it cannot save', async () => {
-    const user = userEvent.setup();
+  it('shows nothing to connect when there is nobody', async () => {
     const calls = show('/sign-in-settings', {
-      'GET /v1/session': { body: ADMIN },
-      'GET /v1/hub': settings(['people:read']),
-      'PUT /v1/hub/everyone': { status: 500, body: { code: 'broken', title: 'Not saved', fix: 'Try again' } },
+      ...PEOPLE,
+      'GET /v1/hub/people': list(theirs('sub_1', 'eva', { person_key: 'eva' })),
+      'GET /v1/people': list(here('tom', 'Tom Vos')),
     });
-    await user.click(await screen.findByLabelText('Everybody in your organisation gets in'));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Not saved');
-    expect(screen.queryByText('Saved.')).toBeNull();
-    expect(last(calls, 'PUT')!.body).toEqual({ permissions: null });
+    await screen.findByText(/People are managed in Polder Hub/);
+    await waitFor(() => expect(calls.some((call) => call.path === '/v1/hub/people')).toBe(true));
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+  });
+
+  it('says why someone cannot be connected', async () => {
+    const user = userEvent.setup();
+    show('/people', {
+      ...PEOPLE,
+      'GET /v1/hub/people': list(theirs('sub_1', 'eva')),
+      'GET /v1/people': list(here('tom', 'Tom Vos')),
+      'PUT /v1/hub/people/sub_1': {
+        status: 409,
+        body: { code: 'already_linked', title: 'Eva Smit is connected already', fix: 'Look up who that is' },
+      },
+    });
+    await screen.findByRole('button', { name: 'Connect' });
+    await choose(user, screen.getByLabelText('Who in Polder Hub?'), 'sub_1');
+    await choose(user, screen.getByLabelText('Is which person here?'), 'tom');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Eva Smit is connected already');
   });
 });
 

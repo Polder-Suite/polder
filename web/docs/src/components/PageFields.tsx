@@ -1,23 +1,20 @@
 /** The fields of a page, for writing a new one and for changing one. */
-import { Select, TextField, WorkspaceField } from '@polder/ui';
+import { Select, TextField } from '@polder/ui';
 import type { TreeNode } from '../data';
 import { MarkdownEditor } from './MarkdownEditor';
 import { Placement } from './Placement';
 
-export type Field = 'title' | 'body' | 'kind' | 'services' | 'parent' | 'position' | 'workspace';
+export type Field = 'title' | 'body' | 'kind' | 'services' | 'parent' | 'position';
 
 interface Fields {
   value: (field: Field) => string;
   set: (field: Field, value: string) => void;
 }
 
-export function PageFields({ draft, tree, page, workspace, onWorkspace, base, note, onNote, autoFocus }: {
+export function PageFields({ draft, tree, page, base, note, onNote, autoFocus }: {
   draft: Fields;
-  /** The pages of the workspace that is chosen in the form. */
+  /** The pages of the workspace of the page. */
   tree: TreeNode[];
-  /** Where the page is now. Not there yet for a new page. */
-  workspace?: string;
-  onWorkspace: (key: string) => void;
   /** Not there yet for a new page. */
   page?: string;
   base: string;
@@ -34,12 +31,6 @@ export function PageFields({ draft, tree, page, workspace, onWorkspace, base, no
         maxLength={200}
         required
         autoFocus={autoFocus}
-      />
-      <WorkspaceField
-        value={draft.value('workspace')}
-        onChange={onWorkspace}
-        current={workspace}
-        hint={page ? 'Everything under this page moves along.' : undefined}
       />
       <MarkdownEditor value={draft.value('body')} onChange={(value) => draft.set('body', value)} base={base} />
       <div className="dc-pair">

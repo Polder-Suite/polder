@@ -3,10 +3,15 @@
 
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use chrono::Utc;
-use polder_core::{auth::Actor, error::ApiError, http::Body, id};
+use polder_core::{
+    auth::{Actor, ActorKind},
+    error::ApiError,
+    http::Body,
+    id, workspaces,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgPool, types::Json as Jsonb};
+use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
 use super::{alerts, policies};
 
@@ -32,6 +37,10 @@ pub struct Event {
     details: Value,
     #[serde(default)]
     links: Vec<String>,
+    /// The key of the workspace of the alert. A token of a service has its own, and
+    /// does not need it.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    workspace: Value,
 }
 
 fn default_severity() -> i64 {
@@ -71,22 +80,23 @@ pub async fn receive(
     let event_id = id::new("evt");
     let mut transaction = pool.begin().await?;
     let mut warning = None;
-    // Two events with the same key wait for each other here.
+    let workspace = workspace_of_event(&mut transaction, &actor, &event.workspace).await?;
+    // Two events with the same key in one workspace wait for each other here.
     let open = match &event.dedup_key {
         None => None,
         Some(key) => {
-            let lock = json!([actor.organisation_id, event.service, key]).to_string();
+            let lock = json!([actor.organisation_id, workspace, event.service, key]).to_string();
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(lock)
                 .execute(&mut *transaction)
                 .await?;
             sqlx::query_scalar::<_, String>(
-                "SELECT id FROM alerts
-                 WHERE organisation_id = $1 AND service = $2 AND dedup_key = $3
-                   AND status <> 'resolved'
+                "SELECT id FROM alerts WHERE organisation_id = $1 AND workspace_id = $2
+                   AND service = $3 AND dedup_key = $4 AND status <> 'resolved'
                  FOR UPDATE",
             )
             .bind(&actor.organisation_id)
+            .bind(&workspace)
             .bind(&event.service)
             .bind(key)
             .fetch_optional(&mut *transaction)
@@ -121,18 +131,18 @@ pub async fn receive(
         }
         (Action::Resolve, None) => ("ignored", None),
         (Action::Trigger, None) => {
-            let policy =
-                policies::for_service(&mut transaction, &actor.organisation_id, &event.service)
-                    .await?;
+            let policy = policies::route(
+                &mut transaction,
+                &actor.organisation_id,
+                &event.service,
+                &workspace,
+            )
+            .await?;
             if policy.is_none() {
                 tracing::error!(service = event.service, "An alert has no escalation policy");
                 warning = Some("Nobody is paged: there is no policy for this service or default");
             }
-            // The workspace of the policy, also when it is archived: an alert is never lost.
-            let (workspace, steps) = match policy {
-                Some(policy) => (Some(policy.workspace_id), policy.steps.0),
-                None => (None, Vec::new()),
-            };
+            let steps = policy.map_or_else(Vec::new, |policy| policy.steps.0);
             let alert_id = id::new("alr");
             sqlx::query(
                 "INSERT INTO alerts
@@ -181,6 +191,43 @@ pub async fn receive(
         warning,
     };
     Ok((StatusCode::ACCEPTED, Json(received)))
+}
+
+/// The id of the workspace of an event. For a token of a service it is that of the
+/// token, also when it is archived, so that no alert is lost. Others say which one,
+/// unless they can change only one.
+async fn workspace_of_event(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    sent: &Value,
+) -> Result<String, ApiError> {
+    let key = match sent {
+        Value::Null => None,
+        // What is not a key is unknown, like any key that is not there.
+        sent => Some(
+            sent.as_str()
+                .map_or_else(|| sent.to_string(), |key| clean(key, 200)),
+        ),
+    };
+    let key = key.filter(|key| !key.is_empty());
+    let found = match &key {
+        Some(key) => Some(workspaces::find(connection, actor, key).await?),
+        None => None,
+    };
+    if actor.kind == ActorKind::Service {
+        // Only its own can be found, so what was sent is that one.
+        return match actor.readable().and_then(<[String]>::first) {
+            Some(own) => Ok(own.clone()),
+            None => Err(ApiError::internal("a service token without a workspace")),
+        };
+    }
+    match found {
+        Some(workspace) => {
+            actor.require_change(Some(&workspace.id))?;
+            Ok(workspace.id)
+        }
+        None => Ok(workspaces::for_new(connection, actor, None).await?.id),
+    }
 }
 
 fn repair(mut event: Event) -> Event {

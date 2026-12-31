@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { PolderApp } from './shell/PolderApp';
-import { choose, mockApi, TEST_SESSION, WithSession, type Reply } from './testing';
+import { choose, mockApi, TEST_SESSION, WithSession, WithWorkspaces, type Reply } from './testing';
 import { TokensPage, type Token } from './TokensPage';
 
 const MANAGER = { ...TEST_SESSION, permissions: ['people:read', 'people:write', 'accounts:write'] };
@@ -64,6 +64,7 @@ describe('API tokens page', () => {
     await screen.findByText('There are no tokens yet');
     await user.click(screen.getByRole('button', { name: 'Make token' }));
     expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+    screen.getByText(/Never has more than you/);
     // Not without the permission to manage accounts.
     expect(screen.queryByRole('option', { name: /A service/ })).toBeNull();
     await user.type(screen.getByLabelText('Name'), 'Report{Enter}');
@@ -93,6 +94,7 @@ describe('API tokens page', () => {
     await user.click(screen.getByLabelText('accounts:write'));
     await choose(user, screen.getByLabelText('Who uses it?'), 'A service, such as a CI pipeline');
     expect(screen.queryByLabelText('accounts:write')).toBeNull();
+    screen.getByText(/Sees and can change everything in the organisation./);
     await user.click(screen.getByLabelText('people:read'));
     screen.getByText('Choose at least one permission.');
     expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'Make token' }).at(-1)!.disabled).toBe(true);
@@ -108,6 +110,30 @@ describe('API tokens page', () => {
     });
   });
 
+  it('makes a token of a service for the workspace you are in, where you may', async () => {
+    const user = userEvent.setup();
+    const ci = token('ci', { kind: 'service', person: null, person_name: null, workspace: 'web' });
+    const calls = mockApi({
+      'GET /v1/workspaces': { body: { items: [{ key: 'web', name: 'Web shop', archived: false }], next_cursor: null } },
+      'GET /v1/tokens': { body: { items: [ci], next_cursor: null, service_workspaces: ['web'] } },
+      'PUT /v1/tokens': made('deploy'),
+    });
+    render(
+      <WithWorkspaces session={TEST_SESSION}>
+        <TokensPage />
+      </WithWorkspaces>,
+    );
+    await screen.findByRole('row', { name: /ci Service in Web shop/ });
+    await user.click(screen.getByRole('button', { name: 'Make token' }));
+    await user.type(screen.getByLabelText('Name'), 'deploy');
+    await screen.findByText(/Never has more than you/);
+    await choose(user, screen.getByLabelText('Who uses it?'), 'A service, such as a CI pipeline');
+    screen.getByText(/Sees and can change only what is in Web shop, the workspace you are in./);
+    await user.click(screen.getAllByRole('button', { name: 'Make token' }).at(-1)!);
+    await screen.findByLabelText('Token');
+    expect(calls.find((call) => call.method === 'PUT')!.body).toMatchObject({ kind: 'service', workspace: 'web' });
+  });
+
   it('keeps the form when making fails, and loads the list again', async () => {
     const user = userEvent.setup();
     const calls = show(() => [], {
@@ -117,7 +143,8 @@ describe('API tokens page', () => {
     await user.type(screen.getByLabelText('Name'), 'Report{Enter}');
     expect((await screen.findByRole('alert')).textContent).toContain('Name taken');
     expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Report');
-    await waitFor(() => expect(calls.filter((call) => call.method === 'GET')).toHaveLength(2));
+    // Once for the page, once for the dialog, and again after the refusal.
+    await waitFor(() => expect(calls.filter((call) => call.method === 'GET')).toHaveLength(3));
   });
 
   it('revokes after a confirmation, and explains a refusal', async () => {

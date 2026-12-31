@@ -7,7 +7,7 @@
 use axum::http::StatusCode;
 use polder_core::auth::ActorKind;
 use polder_docs::PRODUCT;
-use polder_testing::{Answer, Api, token};
+use polder_testing::{Answer, Api, service_token, token};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -308,7 +308,7 @@ async fn members_admins_and_services_see_a_private_workspace(pool: PgPool) {
         suggestion,
         ..
     } = world(pool).await;
-    for who in [&mia, &api.noor, &api.service] {
+    for who in [&mia, &api.noor] {
         let read = format!("/v1/pages/{secret}");
         ok(&api, who, "GET", &read, Value::Null).await;
         let path = format!("/v1/suggestions/{suggestion}");
@@ -357,4 +357,38 @@ async fn what_was_written_in_private_stays_there_when_a_page_moves(pool: PgPool)
     .await;
     let list = ok(&api, &api.eva, "GET", "/v1/suggestions", Value::Null).await;
     assert_eq!(list["items"], json!([]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_token_of_a_service_reaches_only_its_workspace(pool: PgPool) {
+    let World {
+        api,
+        general,
+        secret,
+        ..
+    } = world(pool).await;
+    let service = service_token(&api.pool, "org_1", "secret", PRODUCT.permissions).await;
+    let found = ok(&api, &service, "GET", "/v1/search?q=zebra", Value::Null).await;
+    assert_eq!(found["items"].as_array().unwrap().len(), 1, "{found}");
+    let path = "/v1/pages/{}";
+    api.same_as_unknown(&service, "GET", path, &general, "pag_nothere", Value::Null)
+        .await;
+    ok(
+        &api,
+        &service,
+        "GET",
+        &format!("/v1/pages/{secret}"),
+        Value::Null,
+    )
+    .await;
+    // Something new needs no workspace: it is that of the token.
+    let made = ok(
+        &api,
+        &service,
+        "POST",
+        "/v1/pages",
+        json!({ "title": "New" }),
+    )
+    .await;
+    assert_eq!(made["workspace"], "secret", "{made}");
 }

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, Button, ComboField, ErrorState, LoadingState, useData, useSession, WorkspaceName } from '@polder/ui';
+import { api, Button, ComboField, ErrorState, LoadingState, useData, useSession, useWorkspaces } from '@polder/ui';
 import { useNames, when } from '../common';
 import type { OnCallAnswer } from '../model';
 import { waitText } from './PolicyChain';
@@ -8,8 +8,11 @@ export function WhoWouldBePaged({ services, initial = '' }: { services: string[]
   const { name } = useNames();
   const [typed, setTyped] = useState(initial);
   const [asked, setAsked] = useState(initial);
-  const answer = useData(asked ? `on-call ${asked}` : null, (signal) =>
-    api.get<OnCallAnswer>(`/v1/on-call?${new URLSearchParams({ service: asked })}`, { signal }),
+  // It only looks in the workspace that you are in.
+  const { current } = useWorkspaces();
+  const query = new URLSearchParams({ service: asked, ...(current !== null ? { workspace: current } : {}) });
+  const answer = useData(asked ? `on-call ${query}` : null, (signal) =>
+    api.get<OnCallAnswer>(`/v1/on-call?${query}`, { signal }),
   );
   if (!useSession().can('schedules:read')) return null;
 
@@ -43,7 +46,7 @@ export function WhoWouldBePaged({ services, initial = '' }: { services: string[]
           <>
             <p>
               For <span className="pl-key">{answer.data.service}</span>, with the policy{' '}
-              <span className="pl-key">{answer.data.policy}</span> <WorkspaceName workspace={answer.data.workspace} always />:
+              <span className="pl-key">{answer.data.policy}</span>:
             </p>
             <ol className="oc-list">
               {answer.data.steps.map((step, index) => (
