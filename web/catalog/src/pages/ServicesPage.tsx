@@ -158,16 +158,9 @@ export function ServicesPage() {
   );
 }
 
-function syncExample(workspace: string) {
-  // `just` passes its arguments through a shell, so a name with a space needs two sets of quotes.
-  const name = /^[\w.-]+$/.test(workspace)
-    ? workspace
-    : /^[\w .-]+$/.test(workspace)
-      ? `"'${workspace}'"`
-      : '<workspace name>';
-  return `# Prints a token. Run it where the server runs.
-just run catalog token ${name} service ci sources:write
-
+function syncExample() {
+  return `# Needs a token for a service with sources:write. Make one on the API tokens page,
+# in the menu under your initials.
 curl -X PUT ${window.location.origin}${withBase('/v1/sources/aws/services')} \\
   -H "Authorization: Bearer <token>" \\
   -H "Content-Type: application/json" \\
@@ -175,9 +168,9 @@ curl -X PUT ${window.location.origin}${withBase('/v1/sources/aws/services')} \\
 }
 
 function FirstSteps({ add }: { add: React.ReactNode }) {
-  const { workspace, can } = useSession();
+  const { can } = useSession();
   const [copied, setCopied] = useState(false);
-  const example = syncExample(workspace.name);
+  const example = syncExample();
   return (
     <section className="pl-panel pl-stack" aria-labelledby="first-steps">
       <div>
