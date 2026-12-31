@@ -1,6 +1,6 @@
 /** The shapes of the Docs API and the loading that more than one page needs. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { api, ApiError, newIdempotencyKey, useData, usePeople, useSession, type Page } from '@polder/ui';
+import { api, ApiError, newIdempotencyKey, useData, usePeople, useSession, useSharedData, type Page } from '@polder/ui';
 
 export type Kind = 'page' | 'runbook';
 export type ActorKind = 'person' | 'agent' | 'service';
@@ -129,27 +129,48 @@ export const capital = (text: string) => text.charAt(0).toUpperCase() + text.sli
 
 export function useSpaces() {
   const allowed = useSession().can('spaces:read');
-  return useData(allowed ? '/v1/spaces' : null, (signal) => api.all<Space>('/v1/spaces?limit=200', { signal }), {
-    pollMs: 60_000,
-  });
+  return useSharedData(
+    allowed ? '/v1/spaces' : null,
+    (signal) => api.all<Space>('/v1/spaces?limit=200', { signal }),
+    { pollMs: 60_000 },
+  );
 }
 
 export function useTree(space: string | undefined) {
   const { can } = useSession();
   const path = space && can('spaces:read') && can('pages:read') ? `${spacePath(space)}/tree` : null;
-  const tree = useData(path, (signal) => api.get<{ items: TreeNode[] }>(path!, { signal }), { pollMs: 30_000 });
-  useEffect(() => {
-    const listener = () => void tree.refetch();
-    window.addEventListener(CHANGED, listener);
-    return () => window.removeEventListener(CHANGED, listener);
-  }, [tree.refetch]);
-  return tree;
+  return useSharedData(path, (signal) => api.get<{ items: TreeNode[] }>(path!, { signal }), { pollMs: 30_000 });
 }
 
-const CHANGED = 'docs:changed';
+/** The space that was chosen last, in the storage of the browser. */
+export const STORED_SPACE = 'polder-docs.space';
 
-/** Tells the trees on screen that a page moved, was renamed, came or went. */
-export const announceChange = () => window.dispatchEvent(new Event(CHANGED));
+/** The space of the page on screen, which the menu opens. */
+let shownSpace: string | undefined;
+const watchers = new Set<() => void>();
+
+function show(space: string | undefined) {
+  shownSpace = space;
+  watchers.forEach((watcher) => watcher());
+}
+
+function watch(watcher: () => void) {
+  watchers.add(watcher);
+  return () => {
+    watchers.delete(watcher);
+  };
+}
+
+export function useShowSpace(space: string | undefined) {
+  useEffect(() => {
+    if (!space) return;
+    store.set(STORED_SPACE, space);
+    show(space);
+    return () => show(undefined);
+  }, [space]);
+}
+
+export const useShownSpace = () => useSyncExternalStore(watch, () => shownSpace);
 
 /** One page with the ETag that a change to it needs. */
 export function usePage(id: string, pollMs = 30_000) {

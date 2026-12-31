@@ -24,7 +24,6 @@ import { MoveDialog } from '../components/MoveDialog';
 import { pathTo } from '../components/Tree';
 import {
   actorName,
-  announceChange,
   hasCode,
   homeHref,
   isConflict,
@@ -68,7 +67,7 @@ export function PageView({ id }: { id: string }) {
   }
   const found = page.data.data;
   return (
-    <SpaceFrame asked={found.space} tree={{ current: found.id }}>
+    <SpaceFrame asked={found.space} page={found.id}>
       {page.error !== undefined && <ErrorState error={page.error} onRetry={() => void page.refetch()} />}
       <Found page={found} etag={page.data.etag} reload={page.refetch} />
     </SpaceFrame>
@@ -156,7 +155,6 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
     setError(undefined);
     try {
       await api.post(`${pagePath(page.id)}/unarchive`, undefined, { ifMatch: etag ?? undefined });
-      announceChange();
     } catch (caught) {
       setError(caught);
     }
@@ -306,7 +304,6 @@ function ArchiveDialog({ open, page, etag, reload, onClose }: {
         idempotencyKey: attempt.key(etag),
       });
       attempt.done();
-      announceChange();
       onClose();
     } catch (caught) {
       attempt.failed(caught);

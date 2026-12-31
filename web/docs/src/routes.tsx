@@ -1,5 +1,6 @@
 import { PeoplePage, type NavItem, type Route } from '@polder/ui';
 import { SpaceFrame } from './Frame';
+import { SuggestionCount } from './Menu';
 import { EditPage } from './pages/EditPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
@@ -10,17 +11,20 @@ import { SearchPage } from './pages/SearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SuggestionsPage } from './pages/SuggestionsPage';
 
+/** The spaces and their pages are in `DocsMenu`. */
 export const nav: NavItem[] = [
-  { label: 'Pages', icon: 'page', href: '/', also: ['/pages', '/new', '/archived'] },
-  { label: 'Search', icon: 'search', href: '/search' },
-  { label: 'Suggestions', icon: 'check', href: '/suggestions' },
-  { label: 'Runbooks', icon: 'list', href: '/runbooks' },
-  { label: 'Space settings', icon: 'settings', href: '/settings' },
-  { label: 'People', icon: 'people', href: '/people' },
+  { label: 'Search', icon: 'search', href: '/search', permission: 'pages:read' },
+  { label: 'Suggestions', icon: 'check', href: '/suggestions', permission: 'pages:read', extra: SuggestionCount },
+  { label: 'Runbooks', icon: 'list', href: '/runbooks', permission: 'pages:read' },
+];
+
+export const settings: NavItem[] = [
+  { label: 'Space settings', icon: 'page', href: '/settings', permission: 'spaces:read' },
+  { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 
 export const routes: Route[] = [
-  { path: '/', render: () => <SpaceFrame required tree={{}}>{(space) => <HomePage space={space} />}</SpaceFrame> },
+  { path: '/', render: () => <SpaceFrame required>{(space) => <HomePage space={space} />}</SpaceFrame> },
   { path: '/new', render: () => <SpaceFrame required>{(space) => <NewPage space={space} />}</SpaceFrame> },
   { path: '/pages/:id', render: ({ id }) => <PageView id={id!} /> },
   { path: '/pages/:id/edit', render: ({ id }) => <EditPage id={id!} /> },
@@ -28,7 +32,7 @@ export const routes: Route[] = [
   {
     path: '/archived',
     render: () => (
-      <SpaceFrame required tree={{}}>
+      <SpaceFrame required>
         {(space) => <ArchivedPage space={space} />}
       </SpaceFrame>
     ),
@@ -46,13 +50,6 @@ export const routes: Route[] = [
       </SpaceFrame>
     ),
   },
-  { path: '/settings', render: () => <SpaceFrame required>{(space) => <SettingsPage space={space} />}</SpaceFrame> },
-  {
-    path: '/people',
-    render: () => (
-      <SpaceFrame>
-        <PeoplePage />
-      </SpaceFrame>
-    ),
-  },
+  { path: '/settings', render: () => <SpaceFrame required bar={false}>{(space) => <SettingsPage space={space} />}</SpaceFrame> },
+  { path: '/people', render: () => <PeoplePage /> },
 ];

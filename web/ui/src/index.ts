@@ -1,6 +1,8 @@
 export { api, ApiError, newIdempotencyKey, onUnauthorized, type Page, type RequestOptions } from './api';
 export { appPath, basePath, withBase } from './base';
 export { useData, type Data } from './useData';
+export { useSharedData } from './shared';
+export { MenuSection, MenuCount, useFolded } from './shell/Menu';
 export * from './time';
 export { Link, navigate, usePath, useSearch, matchPath, type Route, type Params, type LinkProps } from './router';
 export { useSession, type Session, type SessionValue } from './session';

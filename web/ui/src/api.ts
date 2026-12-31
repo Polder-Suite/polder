@@ -37,6 +37,14 @@ export function onUnauthorized(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+const writers = new Set<() => void>();
+
+/** Runs after the server made a change that this app asked for. */
+export function onWrite(listener: () => void): () => void {
+  writers.add(listener);
+  return () => writers.delete(listener);
+}
+
 /** Works without HTTPS, unlike `crypto.randomUUID`. */
 export function newIdempotencyKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -92,6 +100,9 @@ async function send<T>(
       Number(response.headers.get('Retry-After')) || undefined,
     );
   }
+  // Signing in and out changes nothing that a page shows.
+  if (method !== 'GET' && !path.startsWith('/v1/session')) writers.forEach((listener) => listener());
+
   if (data === null) {
     throw new ApiError(response.status, 'unexpected_response', 'The server sent an answer that cannot be read', 'Reload the page');
   }

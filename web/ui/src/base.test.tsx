@@ -73,8 +73,8 @@ describe.each(['', '/on-call'])('an app served under "%s"', (base) => {
     signedIn();
     show();
     await screen.findByRole('heading', { name: 'Alerts' });
+    expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe(`${base}/api-tokens`);
     await user.click(screen.getByRole('button', { name: 'Your account, Noor Bakker' }));
-    expect(screen.getByRole('link', { name: 'API tokens' }).getAttribute('href')).toBe(`${base}/api-tokens`);
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     await screen.findByRole('heading', { name: 'Sign in to Polder On-call' });
     expect(window.location.pathname).toBe(`${base}/`);

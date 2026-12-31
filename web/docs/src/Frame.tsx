@@ -1,5 +1,5 @@
-/** The bar above every page: which space, search, and the button to make a page. */
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+/** Which space a page shows, with search and the button to make a page above it. */
+import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   Button,
   Dialog,
@@ -8,17 +8,14 @@ import {
   Loaded,
   navigate,
   PageHeader,
-  Select,
   TextField,
   usePath,
   useSearch,
   useSession,
 } from '@polder/ui';
 import { SpaceForm } from './components/SpaceForm';
-import { Tree } from './components/Tree';
-import { store, useSpaces, useTree, type Space } from './data';
-
-const STORED = 'polder-docs.space';
+import { store, STORED_SPACE, useShowSpace, useSpaces, type Space } from './data';
+import { useSpaceMade } from './Menu';
 
 function SearchField({ space }: { space: string | undefined }) {
   const [text, setText] = useState('');
@@ -36,56 +33,22 @@ function SearchField({ space }: { space: string | undefined }) {
   );
 }
 
-function Bar({ spaces, current, parent, onMade }: {
-  spaces: Space[];
+function Bar({ current, parent }: {
   current: Space;
   /** A new page goes under this one. */
   parent?: string;
-  onMade: (key: string) => void;
 }) {
   const { can } = useSession();
   const path = usePath();
-  const [making, setMaking] = useState(false);
-
-  function choose(key: string) {
-    store.set(STORED, key);
-    // A page belongs to its space, so from there you go to the overview.
-    const keeps = ['/settings', '/archived', '/suggestions', '/search', '/runbooks'].includes(path);
-    navigate(`${keeps ? path : '/'}?space=${encodeURIComponent(key)}`);
-  }
-
   const query = new URLSearchParams({ space: current.key, ...(parent ? { parent } : {}) });
   return (
     <div className="dc-bar">
-      <div className="dc-bar__space">
-        <Select
-          label="Space"
-          value={current.key}
-          onChange={(event) => choose(event.target.value)}
-          options={spaces.map((space) => ({ value: space.key, label: space.name }))}
-        />
-      </div>
-      {can('spaces:write') && (
-        <Button variant="quiet" onClick={() => setMaking(true)}>
-          New space
-        </Button>
-      )}
       {path !== '/search' && can('pages:read') && <SearchField space={current.key} />}
       {can('pages:write') && path !== '/new' && (
         <LinkButton icon="plus" href={`/new?${query}`} className="dc-bar__create">
           New page
         </LinkButton>
       )}
-      <Dialog open={making} title="New space" onClose={() => setMaking(false)}>
-        <SpaceForm
-          spaces={spaces}
-          onCancel={() => setMaking(false)}
-          onSaved={(key) => {
-            setMaking(false);
-            onMade(key);
-          }}
-        />
-      </Dialog>
     </div>
   );
 }
@@ -95,8 +58,10 @@ interface FrameProps {
   asked?: string;
   /** The page cannot be shown without a space. */
   required?: boolean;
-  /** Shows the tree next to the content, with this page marked. */
-  tree?: { current?: string };
+  /** Leave out where no page is made. */
+  bar?: boolean;
+  /** The page of Docs on screen. A new one goes under it. */
+  page?: string;
   children: ReactNode | ((space: Space, spaces: Space[]) => ReactNode);
 }
 
@@ -104,28 +69,15 @@ interface FrameProps {
  * Loads the spaces and picks one: the one of the page, the one in the address,
  * the last one used, or the first.
  */
-export function SpaceFrame({ asked, required = false, tree, children }: FrameProps) {
+export function SpaceFrame({ asked, required = false, bar = true, page, children }: FrameProps) {
   const { can } = useSession();
   const spaces = useSpaces();
   const inAddress = useSearch().get('space');
   const list = spaces.data;
-  const wanted = asked ?? inAddress ?? store.get(STORED);
+  const wanted = asked ?? inAddress ?? store.get(STORED_SPACE);
   const current = list?.find((space) => space.key === wanted) ?? list?.[0];
-  const pages = useTree(tree ? current?.key : undefined);
-  // The trees of the app change together with the pages.
-  const path = usePath();
-  useEffect(() => void pages.refetch(), [path]);
-
-  useEffect(() => {
-    if (current) store.set(STORED, current.key);
-  }, [current?.key]);
-
-  async function made(key: string) {
-    store.set(STORED, key);
-    await spaces.refetch();
-    // A new space is empty, so writing its first page comes next.
-    navigate(`${can('pages:write') ? '/new' : '/'}?space=${encodeURIComponent(key)}`);
-  }
+  const made = useSpaceMade();
+  useShowSpace(current?.key);
 
   const content = (space: Space | undefined) =>
     typeof children === 'function' ? (space ? children(space, list!) : null) : children;
@@ -137,30 +89,13 @@ export function SpaceFrame({ asked, required = false, tree, children }: FramePro
     return <>{content(undefined)}</>;
   }
 
-  const bar = current && (
-    <Bar spaces={list!} current={current} parent={tree?.current} onMade={(key) => void made(key)} />
-  );
-  const body = (
-    <div className="dc-content pl-stack" key={required ? current?.key : undefined}>
-      {content(current)}
-    </div>
-  );
   const framed = (
     <>
-      {bar}
+      {bar && current && <Bar current={current} parent={page} />}
       {/* The same elements before and after the spaces arrive, so that the page is not made again. */}
-      {tree ? (
-        <div className="dc-split">
-          <div className="dc-split__tree">
-            {current && (
-              <Tree key={current.key} space={current.key} name={current.name} current={tree.current} tree={pages} />
-            )}
-          </div>
-          {body}
-        </div>
-      ) : (
-        body
-      )}
+      <div className="dc-content pl-stack" key={required ? current?.key : undefined}>
+        {content(current)}
+      </div>
     </>
   );
   if (!required) return framed;

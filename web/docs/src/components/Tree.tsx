@@ -1,6 +1,6 @@
 /** The pages of a space. Arrow keys move through it, right and left open and close. */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Button, Icon, Link, Loaded, useData } from '@polder/ui';
+import { Icon, Link, type Data } from '@polder/ui';
 import { pageHref, store, type TreeNode } from '../data';
 
 /** The pages from the top down to this one, or nothing. */
@@ -35,12 +35,11 @@ interface Props {
   space: string;
   name: string;
   current?: string;
-  tree: ReturnType<typeof useData<{ items: TreeNode[] }>>;
+  tree: Data<{ items: TreeNode[] }>;
 }
 
 export function Tree({ space, name, current, tree }: Props) {
   const [closed, setClosed] = useState(() => readClosed(space));
-  const [shown, setShown] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const items = tree.data?.items;
 
@@ -110,7 +109,6 @@ export function Tree({ space, name, current, tree }: Props) {
                   data-page={node.id}
                   data-branch={has}
                   aria-current={node.id === current ? 'page' : undefined}
-                  onClick={() => setShown(false)}
                 >
                   {node.title}
                 </Link>
@@ -123,27 +121,15 @@ export function Tree({ space, name, current, tree }: Props) {
     );
   }
 
+  // While the pages load, or when they cannot, the menu just does without them.
   return (
     <nav className="dc-tree" aria-label={`Pages in ${name}`}>
-      <Button
-        variant="secondary"
-        icon="list"
-        className="dc-tree__show"
-        aria-expanded={shown}
-        onClick={() => setShown(!shown)}
-      >
-        Pages in {name}
-      </Button>
-      <div className={shown ? 'dc-tree__body dc-tree__body--open' : 'dc-tree__body'} ref={list} onKeyDown={onKeyDown}>
-        <Loaded data={tree}>
-          {(found) =>
-            found.items.length === 0 ? <p className="pl-muted">No pages yet.</p> : branch(found.items)
-          }
-        </Loaded>
-        <p className="dc-tree__foot">
-          <Link href={`/archived?space=${encodeURIComponent(space)}`}>Archived pages</Link>
-        </p>
+      <div ref={list} onKeyDown={onKeyDown}>
+        {items && (items.length === 0 ? <p className="dc-tree__none">No pages yet.</p> : branch(items))}
       </div>
+      <Link href={`/archived?space=${encodeURIComponent(space)}`} className="dc-tree__archived">
+        Archived pages
+      </Link>
     </nav>
   );
 }

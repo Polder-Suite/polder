@@ -13,7 +13,7 @@ import {
   useSearch,
   useSession,
 } from '@polder/ui';
-import { announceChange, pagePath, usePaged, type Space, type Summary } from '../data';
+import { pagePath, usePaged, type Space, type Summary } from '../data';
 import { LoadMore, Services } from '../parts';
 import { PageList } from './HomePage';
 
@@ -93,7 +93,6 @@ export function ArchivedPage({ space }: { space: Space }) {
     try {
       await api.post(`${pagePath(page.id)}/unarchive`);
       setDone(page.title);
-      announceChange();
     } catch (caught) {
       setError(caught);
     }

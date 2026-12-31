@@ -5,6 +5,7 @@ import {
   Banner,
   Button,
   ErrorState,
+  navigate,
   PageHeader,
   Select,
   TextField,
@@ -13,7 +14,7 @@ import {
 } from '@polder/ui';
 import type { Board } from '../board';
 import { useProjects } from '../Frame';
-import { announceChange, etagOf, GROUP_WORDS, isConflict, projectPath, type Group, type Project } from '../data';
+import { etagOf, GROUP_WORDS, isConflict, projectPath, type Group, type Project } from '../data';
 
 interface Row {
   /** Only statuses that are saved have an id. */
@@ -86,8 +87,6 @@ export function SettingsPage({ project: first }: { project: Project }) {
       setSaved(answer);
       setDraft(undefined);
       setDone(true);
-      // The bar above the page shows the name too.
-      announceChange();
       void counts.refetch();
     } catch (caught) {
       setError(caught);
@@ -108,6 +107,14 @@ export function SettingsPage({ project: first }: { project: Project }) {
         The key <span className="pl-key">{project.key}</span> cannot be changed.
         {!canWrite && ' You can look, but not change these.'}
       </PageHeader>
+      <div className="wk-choose">
+        <Select
+          label="Project"
+          value={project.key}
+          onChange={(event) => navigate(`/settings?project=${encodeURIComponent(event.target.value)}`)}
+          options={(projects.data ?? [project]).map((one) => ({ value: one.key, label: `${one.name} (${one.key})` }))}
+        />
+      </div>
       <form className="pl-stack wk-settings" onSubmit={save}>
         {done && <Banner tone="success">Saved.</Banner>}
         {outdated ? (

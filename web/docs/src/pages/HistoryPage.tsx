@@ -19,7 +19,6 @@ import {
 } from '@polder/ui';
 import {
   actorName,
-  announceChange,
   capital,
   isConflict,
   pageHref,
@@ -238,7 +237,6 @@ function RestoreDialog({ page, number, etag, reload, onClose }: {
         idempotencyKey: attempt.key(etag),
       });
       attempt.done();
-      announceChange();
       navigate(`${pageHref(page.id)}/history`);
       await reload();
       onClose();

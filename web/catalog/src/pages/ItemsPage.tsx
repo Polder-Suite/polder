@@ -195,7 +195,7 @@ export function ItemsPage() {
 
 function syncExample() {
   return `# Needs a token for a service with sources:write. Make one on the API tokens page,
-# in the menu under your initials.
+# under Settings in the menu.
 curl -X PUT ${window.location.origin}${withBase('/v1/sources/aws/items')} \\
   -H "Authorization: Bearer <token>" \\
   -H "Content-Type: application/json" \\

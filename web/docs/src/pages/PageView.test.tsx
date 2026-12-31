@@ -2,12 +2,14 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { WithSession } from '@polder/ui/testing';
+import { DocsMenu } from '../Menu';
 import { found, list, mockDocs, page, SESSION, suggestion, writes } from '../testing';
 import { PageView } from './PageView';
 
 const show = (permissions = SESSION.permissions) =>
   render(
     <WithSession session={{ ...SESSION, permissions }}>
+      <DocsMenu />
       <PageView id="pag_1" />
     </WithSession>,
   );
@@ -33,6 +35,7 @@ describe('Page', () => {
 
   it('shows how many suggestions wait and marks the page in the tree', async () => {
     mockDocs({ 'GET /v1/pages/pag_1/suggestions?state=open&limit=200': list(suggestion(), suggestion({ id: 'sug_2' })) });
+    window.history.replaceState(null, '', '/pages/pag_1');
     show();
     await screen.findByText('2 suggestions are waiting.');
     const inTree = await screen.findByRole('link', { name: 'Card payments failing', current: 'page' });

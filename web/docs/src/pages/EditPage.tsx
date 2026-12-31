@@ -28,6 +28,7 @@ import {
   store,
   useAttempt,
   usePage,
+  useShowSpace,
   useTree,
   type FullPage,
   type TreeNode,
@@ -44,6 +45,7 @@ export function EditPage({ id }: { id: string }) {
   const { can, person } = useSession();
   const page = usePage(id, POLL_MS);
   const tree = useTree(page.data?.data.space);
+  useShowSpace(page.data?.data.space);
   const key = draftKey(person.key, id);
   // What this browser had when the page was opened. `null` once that is settled.
   const [found, setFound] = useState(() => readDraft(key) ?? null);

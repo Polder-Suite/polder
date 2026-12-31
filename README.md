@@ -184,7 +184,7 @@ They have the same form as `PUBLIC_URL`, and a program ignores its own. In a pro
 
 ### Try the API
 
-Make a token on the API tokens page, in the menu under your initials. You see it once, and can revoke it there.
+Make a token on the API tokens page, under Settings in the menu. You see it once, and can revoke it there.
 
 You can also make one on the command line:
 

@@ -175,7 +175,7 @@ function TeamForm({
       />
       {peopleError !== undefined && <ErrorState error={peopleError} />}
       {options.length === 0 ? (
-        <p className="pl-muted">There are no people yet. Add them on the People page.</p>
+        <p className="pl-muted">There are no people yet. Add them on the People page, under Settings.</p>
       ) : (
         <Picker
           legend="Members"

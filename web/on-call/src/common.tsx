@@ -1,13 +1,33 @@
 /** Small things that several screens share. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ApiError, formatDateTime, newIdempotencyKey, StatusTag, usePeople, type Tone } from '@polder/ui';
-import type { IncidentStatus, Severity } from './model';
+import {
+  api,
+  ApiError,
+  formatDateTime,
+  newIdempotencyKey,
+  StatusTag,
+  usePeople,
+  useSession,
+  useSharedData,
+  type Tone,
+} from '@polder/ui';
+import type { IncidentStatus, Schedule, Severity } from './model';
 
 /** Names for person keys. A key without a known person is shown as it is. */
 export function useNames() {
-  const people = usePeople().data ?? [];
+  const people = usePeople(useSession().can('people:read')).data ?? [];
   const names = new Map(people.map((person) => [person.key, person.name]));
   return { people, name: (key: string) => names.get(key) ?? key };
+}
+
+/** Every schedule and who is on call, for the menu and for the pages. */
+export function useSchedules() {
+  const allowed = useSession().can('schedules:read');
+  return useSharedData(
+    allowed ? '/v1/schedules' : null,
+    (signal) => api.all<Schedule>('/v1/schedules', { signal }),
+    { pollMs: 60_000 },
+  );
 }
 
 export function SeverityTag({ severity }: { severity: Severity }) {

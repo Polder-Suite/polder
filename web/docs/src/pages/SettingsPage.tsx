@@ -1,5 +1,17 @@
 import { useState, type FormEvent } from 'react';
-import { api, Banner, Button, Checkbox, ErrorState, PageHeader, TextArea, TextField, useSession } from '@polder/ui';
+import {
+  api,
+  Banner,
+  Button,
+  Checkbox,
+  ErrorState,
+  navigate,
+  PageHeader,
+  Select,
+  TextArea,
+  TextField,
+  useSession,
+} from '@polder/ui';
 import { isConflict, spacePath, useSpaces, type Space } from '../data';
 import { useDraft } from '../draft';
 
@@ -56,6 +68,14 @@ export function SettingsPage({ space: first }: { space: Space }) {
         The key <span className="pl-key">{space.key}</span> cannot be changed.
         {!canWrite && ' You can look, but not change these.'}
       </PageHeader>
+      <div className="dc-choose">
+        <Select
+          label="Space"
+          value={space.key}
+          onChange={(event) => navigate(`/settings?space=${encodeURIComponent(event.target.value)}`)}
+          options={(spaces.data ?? [space]).map((one) => ({ value: one.key, label: one.name }))}
+        />
+      </div>
       <form className="pl-stack dc-form" onSubmit={save}>
         <div role="status">{done && <Banner tone="success">Saved.</Banner>}</div>
         {isConflict(error) ? (

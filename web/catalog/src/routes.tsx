@@ -7,10 +7,21 @@ import { ItemsPage } from './pages/ItemsPage';
 import { TeamsPage } from './pages/TeamsPage';
 
 export const nav: NavItem[] = [
-  { label: 'Items', icon: 'service', href: '/items', also: ['/', '/services'] },
-  { label: 'Teams', icon: 'apps', href: '/teams' },
-  { label: 'Changes', icon: 'clock', href: '/changes' },
-  { label: 'People', icon: 'people', href: '/people' },
+  {
+    label: 'All items',
+    icon: 'service',
+    href: '/items',
+    also: ['/', '/services'],
+    permission: 'services:read',
+    // With a kind chosen, that entry below is the current one.
+    when: (path, search) => !(path === '/items' && search.has('kind')),
+  },
+  { label: 'Changes', icon: 'clock', href: '/changes', permission: 'services:read' },
+];
+
+export const settings: NavItem[] = [
+  { label: 'Teams', icon: 'apps', href: '/teams', permission: 'teams:read' },
+  { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 
 /** An address from before, or a shorter one. What is after the question mark stays. */

@@ -1,5 +1,5 @@
 import { api } from './api';
-import { useData } from './useData';
+import { useSharedData } from './shared';
 
 export interface Person {
   id: string;
@@ -14,9 +14,9 @@ export interface Person {
   linked: boolean;
 }
 
-/** Everyone in the workspace. */
-export function usePeople() {
-  return useData('/v1/people', (signal) => api.all<Person>('/v1/people', { signal }));
+/** Everyone in the workspace. Without `wanted` nothing is asked. */
+export function usePeople(wanted = true) {
+  return useSharedData(wanted ? '/v1/people' : null, (signal) => api.all<Person>('/v1/people', { signal }));
 }
 
 /** A key suggestion from a name: `Noor Bakker` becomes `noor-bakker`. */

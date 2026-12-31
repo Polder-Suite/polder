@@ -1,5 +1,6 @@
 import { startApp } from '@polder/ui';
 import './app.css';
-import { nav, routes } from './routes';
+import { OnCallMenu } from './Menu';
+import { nav, routes, settings } from './routes';
 
-startApp({ product: 'oncall', productName: 'On-call', nav, routes });
+startApp({ product: 'oncall', productName: 'On-call', nav, menu: OnCallMenu, settings, routes });

@@ -143,7 +143,7 @@ describe('API tokens page', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('is in the menu of the person, in every product, and keeps the focus on the page', async () => {
+  it('is under Settings, in every product, and keeps the focus on the page', async () => {
     const user = userEvent.setup();
     let tokens = [token('script')];
     mockApi({
@@ -158,9 +158,10 @@ describe('API tokens page', () => {
     window.history.replaceState(null, '', '/');
     render(<PolderApp product="catalog" productName="Catalog" nav={[]} routes={[]} />);
     await user.click(await screen.findByRole('button', { name: 'Your account, Noor Bakker' }));
-    await user.click(screen.getByRole('link', { name: 'API tokens' }));
-    await screen.findByRole('heading', { name: 'API tokens' });
     expect(screen.queryByRole('link', { name: 'API tokens' })).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    await screen.findByRole('heading', { name: 'API tokens' });
+    expect(screen.getByRole('link', { name: 'API tokens' }).getAttribute('aria-current')).toBe('page');
     await user.click(await screen.findByRole('button', { name: 'Revoke script' }));
     await user.click(screen.getByRole('button', { name: 'Revoke token' }));
     await screen.findByText('There are no tokens yet');

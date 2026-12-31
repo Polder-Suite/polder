@@ -1,13 +1,13 @@
-/** The bar above every page: which project, and the button to make an item. */
+/** Which project a page shows, and the button to make an item. */
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, Button, Dialog, EmptyState, Loaded, navigate, PageHeader, Select, useData, usePath, useSearch, useSession } from '@polder/ui';
+import { api, Button, Dialog, EmptyState, Loaded, navigate, PageHeader, usePath, useSearch, useSession, useSharedData } from '@polder/ui';
 import { CreateItemDialog } from './components/CreateItemDialog';
 import { ProjectForm } from './components/ProjectForm';
-import { useOnChange, type Project } from './data';
+import type { Project } from './data';
 
 const STORED = 'polder-work.project';
 
-function remembered(): string | null {
+export function remembered(): string | null {
   try {
     return localStorage.getItem(STORED);
   } catch {
@@ -15,7 +15,7 @@ function remembered(): string | null {
   }
 }
 
-function remember(key: string) {
+export function remember(key: string) {
   try {
     localStorage.setItem(STORED, key);
   } catch {
@@ -25,65 +25,23 @@ function remember(key: string) {
 
 export function useProjects() {
   const allowed = useSession().can('projects:read');
-  const projects = useData(
+  return useSharedData(
     allowed ? '/v1/projects' : null,
     (signal) => api.all<Project>('/v1/projects?limit=200', { signal }),
     { pollMs: 30_000 },
   );
-  useOnChange(() => void projects.refetch());
-  return projects;
 }
 
-interface BarProps {
-  projects: Project[];
-  current: Project;
-  onSaved: (key: string) => void;
-}
-
-function Bar({ projects, current, onSaved }: BarProps) {
-  const { can } = useSession();
-  const path = usePath();
-  const [dialog, setDialog] = useState<'item' | 'project' | null>(null);
-
-  function choose(key: string) {
-    remember(key);
-    // An item belongs to its project, so from there you go to the board.
-    navigate(`${path.startsWith('/items/') ? '/' : path}?project=${encodeURIComponent(key)}`);
-  }
-
+function Bar({ projects, current }: { projects: Project[]; current: Project }) {
+  const allowed = useSession().can('items:write');
+  const [open, setOpen] = useState(false);
+  if (!allowed) return null;
   return (
     <div className="wk-bar">
-      <div className="wk-bar__project">
-        <Select
-          label="Project"
-          value={current.key}
-          onChange={(event) => choose(event.target.value)}
-          options={projects.map((project) => ({ value: project.key, label: `${project.name} (${project.key})` }))}
-        />
-      </div>
-      {can('projects:write') && (
-        <Button variant="quiet" onClick={() => setDialog('project')}>
-          New project
-        </Button>
-      )}
-      {can('items:write') && (
-        <Button icon="plus" className="wk-bar__create" onClick={() => setDialog('item')}>
-          Create
-        </Button>
-      )}
-      <Dialog open={dialog === 'project'} title="New project" onClose={() => setDialog(null)}>
-        <ProjectForm
-          projects={projects}
-          onCancel={() => setDialog(null)}
-          onSaved={(key) => {
-            setDialog(null);
-            onSaved(key);
-          }}
-        />
-      </Dialog>
-      {dialog === 'item' && (
-        <CreateItemDialog projects={projects} current={current.key} onClose={() => setDialog(null)} />
-      )}
+      <Button icon="plus" onClick={() => setOpen(true)}>
+        Create
+      </Button>
+      {open && <CreateItemDialog projects={projects} current={current.key} onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -92,10 +50,12 @@ function Bar({ projects, current, onSaved }: BarProps) {
  * Loads the projects and picks one: the one asked for, the one in the address,
  * the last one used, or the first.
  */
-function Projects({ asked, required, children }: {
+function Projects({ asked, required, bar: withBar = true, children }: {
   asked?: string;
   /** The page cannot be shown without a project. */
   required: boolean;
+  /** Leave out where no item is made. */
+  bar?: boolean;
   children: (project: Project | undefined, projects: Project[]) => ReactNode;
 }) {
   const { can } = useSession();
@@ -116,7 +76,7 @@ function Projects({ asked, required, children }: {
     navigate(`${path}?project=${encodeURIComponent(key)}`);
   }
 
-  const bar = current && <Bar projects={list!} current={current} onSaved={(key) => void saved(key)} />;
+  const bar = withBar && current && <Bar projects={list!} current={current} />;
   if (!required) {
     return (
       <>
@@ -173,8 +133,8 @@ function FirstProject({ onSaved }: { onSaved: (key: string) => void }) {
   );
 }
 
-export function ProjectFrame({ children }: { children: (project: Project) => ReactNode }) {
-  return <Projects required>{(project) => children(project!)}</Projects>;
+export function ProjectFrame({ bar, children }: { bar?: boolean; children: (project: Project) => ReactNode }) {
+  return <Projects required bar={bar}>{(project) => children(project!)}</Projects>;
 }
 
 /** For pages that also work without a project. */

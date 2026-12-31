@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { PeoplePage, type NavItem, type Route } from '@polder/ui';
 import { DeliveryNotice } from './common';
+import { AlertCount } from './Menu';
 import { AlertPage } from './pages/AlertPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { IncidentPage } from './pages/IncidentPage';
@@ -11,11 +12,14 @@ import { SchedulePage } from './pages/SchedulePage';
 import { SchedulesPage } from './pages/SchedulesPage';
 
 export const nav: NavItem[] = [
-  { label: 'Alerts', icon: 'alert', href: '/', also: ['/alerts'] },
-  { label: 'Incidents', icon: 'half', href: '/incidents' },
-  { label: 'Schedules', icon: 'timeline', href: '/schedules' },
-  { label: 'Escalation', icon: 'list', href: '/policies' },
-  { label: 'People', icon: 'people', href: '/people' },
+  { label: 'Alerts', icon: 'alert', href: '/', also: ['/alerts'], permission: 'alerts:read', extra: AlertCount },
+  { label: 'Incidents', icon: 'half', href: '/incidents', permission: 'incidents:read' },
+  { label: 'Schedules', icon: 'timeline', href: '/schedules', permission: 'schedules:read' },
+];
+
+export const settings: NavItem[] = [
+  { label: 'Escalation', icon: 'list', href: '/policies', permission: 'policies:read' },
+  { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 
 /** Every page of On-call says that nothing is sent to a phone yet. */

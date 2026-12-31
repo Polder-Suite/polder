@@ -3,12 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { WithSession } from '@polder/ui/testing';
 import { SpaceFrame } from './Frame';
+import { DocsMenu } from './Menu';
 import { list, mockDocs, PAYMENTS, SESSION, writes } from './testing';
 
 const show = () =>
   render(
     <WithSession session={SESSION}>
-      <SpaceFrame required tree={{}}>{(space) => <h1>{space.name}</h1>}</SpaceFrame>
+      <DocsMenu />
+      <SpaceFrame required>{(space) => <h1>{space.name}</h1>}</SpaceFrame>
     </WithSession>,
   );
 

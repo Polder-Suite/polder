@@ -1,5 +1,4 @@
 import {
-  api,
   Avatar,
   Button,
   Dialog,
@@ -8,18 +7,14 @@ import {
   Loaded,
   navigate,
   PageHeader,
-  useData,
   useSearch,
   useSession,
 } from '@polder/ui';
-import { useNames, when } from '../common';
+import { useNames, useSchedules, when } from '../common';
 import { RotationForm } from '../components/RotationForm';
-import type { Schedule } from '../model';
 
 export function SchedulesPage() {
-  const schedules = useData('/v1/schedules', (signal) => api.all<Schedule>('/v1/schedules', { signal }), {
-    pollMs: 60_000,
-  });
+  const schedules = useSchedules();
   const { name } = useNames();
   const canWrite = useSession().can('schedules:write');
   const creating = useSearch().has('new') && canWrite;

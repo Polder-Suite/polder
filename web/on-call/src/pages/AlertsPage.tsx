@@ -2,12 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertRow,
   api,
-  Avatar,
   Button,
   EmptyState,
   ErrorState,
   formatDateTime,
-  Link,
   LinkButton,
   Loaded,
   navigate,
@@ -20,10 +18,10 @@ import {
   type Page,
   ComboField,
 } from '@polder/ui';
-import { Announce, useNames, when } from '../common';
+import { Announce, useNames, useSchedules } from '../common';
 import { ServiceKey } from '../components/ServiceKey';
 import { TestAlertDialog } from '../components/TestAlertDialog';
-import type { Alert, ListedPolicy, Schedule } from '../model';
+import type { Alert, ListedPolicy } from '../model';
 
 const POLL_MS = 5000;
 const FILTERS = [
@@ -65,24 +63,17 @@ export function AlertsPage() {
         What needs someone now, and what happened before.
       </PageHeader>
       <FirstSteps key={sent} onTest={() => setTesting(true)} />
-      <div className="pl-columns">
+      <Tabs
+        label="Status"
+        items={FILTERS.map((filter) => filter.label)}
+        value={FILTERS.find((filter) => filter.value === status)!.label}
+        onChange={(label) => navigate(alertsHref(FILTERS.find((filter) => filter.label === label)!.value, service))}
+      >
         <div className="pl-stack">
-          <Tabs
-            label="Status"
-            items={FILTERS.map((filter) => filter.label)}
-            value={FILTERS.find((filter) => filter.value === status)!.label}
-            onChange={(label) =>
-              navigate(alertsHref(FILTERS.find((filter) => filter.label === label)!.value, service))
-            }
-          >
-            <div className="pl-stack">
-              <ServiceFilter key={service} status={status} service={service} services={services} />
-              <AlertList key={`${status} ${service} ${sent}`} status={status} service={service} />
-            </div>
-          </Tabs>
+          <ServiceFilter key={service} status={status} service={service} services={services} />
+          <AlertList key={`${status} ${service} ${sent}`} status={status} service={service} />
         </div>
-        {session.can('schedules:read') ? <OnCallNow /> : <div />}
-      </div>
+      </Tabs>
       <TestAlertDialog
         open={testing}
         services={services}
@@ -250,57 +241,21 @@ function Nothing({ status, service }: { status: string; service: string }) {
   return <EmptyState title={`There are no ${what}${where}`} />;
 }
 
-function OnCallNow() {
-  const { name } = useNames();
-  const schedules = useData(
-    '/v1/schedules',
-    (signal) => api.all<Schedule>('/v1/schedules', { signal }),
-    { pollMs: 60_000 },
-  );
-  return (
-    <section className="oc-panel" aria-labelledby="on-call-now">
-      <h2 id="on-call-now">On call now</h2>
-      <Loaded data={schedules}>
-        {(items) =>
-          items.length === 0 ? (
-            <p className="pl-muted">There are no schedules yet.</p>
-          ) : (
-            <ul className="oc-list">
-              {items.map((schedule) => (
-                <li key={schedule.id} className="oc-who">
-                  <Avatar name={schedule.now ? name(schedule.now.person) : '?'} size={36} decorative />
-                  <span>
-                    <strong>{schedule.now ? name(schedule.now.person) : 'Nobody'}</strong>
-                    <br />
-                    <Link href={`/schedules/${schedule.id}`}>{schedule.name}</Link>
-                    {schedule.now?.until && (
-                      <span className="pl-muted">, until {when(schedule.now.until)}</span>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )
-        }
-      </Loaded>
-    </section>
-  );
-}
-
 /** What is still missing before an alert reaches someone. */
 function FirstSteps({ onTest }: { onTest: () => void }) {
   const session = useSession();
+  const schedules = useSchedules();
   const state = useData(session.can('policies:read') ? 'first-steps' : null, async (signal) => {
-    const [policies, alerts, people, schedules] = await Promise.all([
+    const [policies, alerts, people] = await Promise.all([
       api.all<ListedPolicy>('/v1/escalation-policies', { signal }),
       api.get<Page<Alert>>('/v1/alerts?limit=1', { signal }),
       session.can('people:read') ? api.all('/v1/people', { signal }) : [],
-      session.can('schedules:read') ? api.all('/v1/schedules', { signal }) : [],
     ]);
-    return { policies: policies.length, alerts: alerts.items.length, people: people.length, schedules: schedules.length };
+    return { policies: policies.length, alerts: alerts.items.length, people: people.length };
   });
   const found = state.data;
-  if (!found || (found.policies > 0 && found.alerts > 0)) return null;
+  const waiting = session.can('schedules:read') && schedules.loading;
+  if (!found || waiting || (found.policies > 0 && found.alerts > 0)) return null;
   const setUp = found.policies === 0;
 
   return (
@@ -320,7 +275,7 @@ function FirstSteps({ onTest }: { onTest: () => void }) {
             </LinkButton>
           </li>
         )}
-        {setUp && found.schedules === 0 && (
+        {setUp && !schedules.data?.length && (
           <li>
             <span>Make a schedule, so that someone is on call.</span>
             {session.can('schedules:write') && (

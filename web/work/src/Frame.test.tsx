@@ -1,13 +1,15 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { WithSession, choose } from '@polder/ui/testing';
+import { WithSession } from '@polder/ui/testing';
 import { ProjectFrame } from './Frame';
+import { WorkMenu } from './Menu';
 import { item, list, mockWork, PAY, SESSION, writes } from './testing';
 
-const show = (permissions = SESSION.permissions) =>
+const show = (permissions = SESSION.permissions, menu = false) =>
   render(
     <WithSession session={{ ...SESSION, permissions }}>
+      {menu && <WorkMenu />}
       <ProjectFrame>{(project) => <h1>{project.name}</h1>}</ProjectFrame>
     </WithSession>,
   );
@@ -39,9 +41,9 @@ describe('Projects', () => {
   it('remembers the chosen project', async () => {
     const user = userEvent.setup();
     mockWork({ 'GET /v1/projects?limit=200': list(PAY, { ...PAY, key: 'WEB', name: 'Web' }) });
-    const view = show();
+    const view = show(SESSION.permissions, true);
     await screen.findByRole('heading', { name: 'Payments' });
-    await choose(user, screen.getByLabelText('Project'), 'WEB');
+    await user.click(screen.getByRole('link', { name: 'Web' }));
     await screen.findByRole('heading', { name: 'Web' });
     view.unmount();
     window.history.replaceState(null, '', '/');

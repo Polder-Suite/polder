@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type MouseEvent } from 'react';
 import { Button } from '../components/Button';
 import { Avatar } from '../components/display';
 import { Icon, type IconName } from '../components/Icon';
 import type { Product } from '../components/ProductIcon';
 import { EmptyState } from '../components/states';
 import { SIGN_IN_SETTINGS_PATH } from '../hub';
-import { Link, matchPath, usePath, type Route } from '../router';
+import { Link, matchPath, usePath, useSearch, type Route } from '../router';
 import { useSession } from '../session';
 import { SignInSettingsPage } from '../SignInSettingsPage';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
+import { MenuSection } from './Menu';
 import { PersonMenu } from './PersonMenu';
 import { ProductMenu } from './ProductMenu';
 
@@ -20,6 +21,10 @@ export interface NavItem {
   also?: string[];
   /** Hides the page for people without it. */
   permission?: string;
+  /** Not the current item when this says no, although the path fits. */
+  when?: (path: string, search: URLSearchParams) => boolean;
+  /** Shown after the label, such as a `MenuCount`. */
+  extra?: ComponentType;
 }
 
 export interface AccountPage extends Route {
@@ -32,37 +37,64 @@ export interface LayoutProps {
   product: Product;
   /** Such as `On-call`. */
   productName: string;
+  /** The main pages. */
   nav: NavItem[];
+  /** What is in the product now, in the menu under the main pages. */
+  menu?: ComponentType;
+  /** The settings pages of the product. Those that every product has come after them. */
+  settings?: NavItem[];
   routes: Route[];
   /** The pages in the menu of the person. */
   account?: AccountPage[];
 }
 
 /** Every product has these. Hub has its own. */
-const PRODUCT_ACCOUNT: AccountPage[] = [
-  { label: 'API tokens', path: TOKENS_PATH, render: () => <TokensPage /> },
+const SHARED: { item: NavItem; route: Route }[] = [
   {
-    label: 'Sign-in settings',
-    path: SIGN_IN_SETTINGS_PATH,
-    permission: 'accounts:write',
-    render: () => <SignInSettingsPage />,
+    item: { label: 'API tokens', icon: 'link', href: TOKENS_PATH },
+    route: { path: TOKENS_PATH, render: () => <TokensPage /> },
+  },
+  {
+    item: { label: 'Sign-in settings', icon: 'check', href: SIGN_IN_SETTINGS_PATH, permission: 'accounts:write' },
+    route: { path: SIGN_IN_SETTINGS_PATH, render: () => <SignInSettingsPage /> },
   },
 ];
 
-function isCurrent(item: NavItem, path: string) {
-  return [item.href, ...(item.also ?? [])].some(
+function isCurrent(item: NavItem, path: string, search: URLSearchParams) {
+  const fits = [item.href, ...(item.also ?? [])].some(
     (start) => path === start || (start !== '/' && path.startsWith(`${start}/`)),
   );
+  return fits && (item.when?.(path, search) ?? true);
 }
 
-export function Layout({ product, productName, nav, routes, account = PRODUCT_ACCOUNT }: LayoutProps) {
+export function Layout({ product, productName, nav, menu: Menu, settings = [], routes, account = [] }: LayoutProps) {
   const path = usePath();
+  const search = useSearch();
   const session = useSession();
   const { workspace, can } = session;
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
   const isShown = (item: { permission?: string }) => !item.permission || can(item.permission);
   const shown = useRef(path);
+  const shared = product === 'hub' ? [] : SHARED;
+  const allSettings = [...settings, ...shared.map(({ item }) => item)];
+  const inSettings = allSettings.some((item) => isCurrent(item, path, search));
+  const firstSettings = allSettings.find(isShown);
+
+  /** A link leads elsewhere, so the menu of a narrow screen has done its work. */
+  function chosen(event: MouseEvent) {
+    if (!menuOpen || !(event.target as Element).closest('a')) return;
+    setMenuOpen(false);
+    main.current?.focus();
+  }
+
+  const link = (item: NavItem) => (
+    <Link key={item.href} href={item.href} aria-current={isCurrent(item, path, search) ? 'page' : undefined}>
+      <Icon name={item.icon} />
+      {item.label}
+      {item.extra && <item.extra />}
+    </Link>
+  );
 
   useEffect(() => {
     setMenuOpen(false);
@@ -72,7 +104,7 @@ export function Layout({ product, productName, nav, routes, account = PRODUCT_AC
   }, [path]);
 
   let page = <EmptyState title="This page does not exist">Check the address, or choose a page in the menu.</EmptyState>;
-  for (const route of [...routes, ...account]) {
+  for (const route of [...routes, ...shared.map((each) => each.route), ...account]) {
     const params = matchPath(route.path, path);
     if (params) {
       // A new path starts a new page, so that no state from the old one stays behind.
@@ -104,26 +136,42 @@ export function Layout({ product, productName, nav, routes, account = PRODUCT_AC
           id="side-nav"
           className={menuOpen ? 'pl-side pl-side--open' : 'pl-side'}
           aria-label={productName}
+          onClick={chosen}
           onKeyDown={(event) => event.key === 'Escape' && setMenuOpen(false)}
         >
-          <div className="pl-side__head">
-            <Avatar name={workspace.name} kind="thing" size={32} decorative />
-            <div>
-              {workspace.name}
-              <small>{productName}</small>
+          <div className="pl-side__inner">
+            <div className="pl-side__head">
+              <Avatar name={workspace.name} kind="thing" size={32} decorative />
+              <div>
+                {workspace.name}
+                <small>{productName}</small>
+              </div>
             </div>
+            <div className="pl-side__scroll">
+              {inSettings ? (
+                <>
+                  <Link href="/" className="pl-side__back">
+                    <Icon name="chevron" />
+                    Back to {productName}
+                  </Link>
+                  <MenuSection title="Settings">{allSettings.filter(isShown).map(link)}</MenuSection>
+                </>
+              ) : (
+                <>
+                  {nav.filter(isShown).map(link)}
+                  {Menu && <Menu />}
+                </>
+              )}
+            </div>
+            {!inSettings && firstSettings && (
+              <div className="pl-side__foot">
+                <Link href={firstSettings.href}>
+                  <Icon name="settings" />
+                  Settings
+                </Link>
+              </div>
+            )}
           </div>
-          {nav.filter(isShown).map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={isCurrent(item, path) ? 'page' : undefined}
-              onClick={() => setMenuOpen(false)}
-            >
-              <Icon name={item.icon} />
-              {item.label}
-            </Link>
-          ))}
         </nav>
         <main className="pl-main" id="main" ref={main} tabIndex={-1}>
           {page}

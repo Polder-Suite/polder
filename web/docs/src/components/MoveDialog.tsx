@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api, Banner, Dialog, ErrorState, Loaded } from '@polder/ui';
-import { announceChange, isConflict, pagePath, useTree, type FullPage } from '../data';
+import { isConflict, pagePath, useTree, type FullPage } from '../data';
 import { useDraft } from '../draft';
 import { Actions } from '../parts';
 import { Placement } from './Placement';
@@ -28,7 +28,6 @@ export function MoveDialog({ page, etag, reload, onClose }: {
         { ifMatch: etag ?? undefined },
       );
       await reload();
-      announceChange();
       return onClose();
     } catch (caught) {
       setError(caught);
