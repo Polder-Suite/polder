@@ -30,6 +30,54 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 The [API design](docs/api-design.md) describes the calls and the choices behind them.
 
+## Run everything in one container
+
+The image `ghcr.io/polder-suite/polder-suite:edge` runs every product under one address: Polder Hub at the root, and the others at `/on-call`, `/catalog`, `/work` and `/docs`. First [make an OAuth app](#github-sign-in) at GitHub with the callback URL `{PUBLIC_URL}/github`, here `http://localhost:4100/github`. Then save this as `compose.yaml`, set the two GitHub values in your environment and run `docker compose up`:
+
+```yaml
+services:
+  polder:
+    image: ghcr.io/polder-suite/polder-suite:edge
+    environment:
+      DATABASE_URL: postgres://polder:polder@postgres:5432/polder
+      PUBLIC_URL: http://localhost:4100
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET}
+    ports:
+      - "127.0.0.1:4100:4100"
+    restart: unless-stopped
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: polder
+      POSTGRES_PASSWORD: polder
+    volumes:
+      - postgres:/var/lib/postgresql/data
+
+volumes:
+  postgres:
+```
+
+The log shows the setup code for the first account. For others than yourself, put it behind https, set `PUBLIC_URL` to that address and use your own database password.
+
+| Setting | Meaning |
+| --- | --- |
+| `DATABASE_URL` | Required. The Postgres server and how to log in. Every product gets its own database there: `polder_hub`, `polder_on_call`, `polder_catalog`, `polder_work` and `polder_docs`. They are created when missing, if the user may do that. |
+| `PUBLIC_URL` | Required. The address in the browser: a scheme and a host, without a path. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Required. |
+| `OPEN_SIGN_UP` | `true` lets anybody make a workspace. |
+| `LISTEN_ADDR` | The image uses `0.0.0.0:4100`. |
+| `HUB_DATABASE_URL`, `ON_CALL_DATABASE_URL`, `CATALOG_DATABASE_URL`, `WORK_DATABASE_URL`, `DOCS_DATABASE_URL` | Use this database for that product instead. |
+
+It needs no `SUITE_SECRET` and no addresses of products. The API of a product is under its path, such as `/on-call/v1/events`. `/health` answers 200 when every product reaches its database. A product whose database does not work does not stop the others. The command line takes the product first:
+
+```
+docker compose exec polder polder on-call token acme person noor all
+docker compose exec polder polder hub sign-in noor
+```
+
+All products share one program and one address in the browser: a mistake in the screens of one could reach the data of the others, and running out of memory stops them all. To keep them apart, run each product on its own.
+
 ## Get started
 
 There is no installer yet, so you run it from the source. You need:
@@ -55,6 +103,8 @@ People log in with GitHub, so first [make an OAuth app](#github-sign-in) and put
 | `just check` | Checks formatting, lints and types |
 | `just test` | Builds the screens and runs all tests |
 | `just run on-call` | Builds the screens of a product and starts it |
+
+`just run suite` starts every product in one program instead, on `SUITE_LISTEN_ADDR` in `.env`, with the same databases. To log in there, the callback URL of the GitHub app is `http://{SUITE_LISTEN_ADDR}/github`.
 
 While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGENTS.md](AGENTS.md) explains the layout of the code and the rules for changes.
 
@@ -116,7 +166,7 @@ Set the optional `PUBLIC_URL` when the address in the browser is not `LISTEN_ADD
 PUBLIC_URL=https://on-call.acme.example
 ```
 
-It is a scheme and a host, with a port if there is one, and no path. Every product has its own address, so set it for each program and not once for both. With https the session cookie is then only sent over https. Without the right address, signing in and other changes in the screens can be refused.
+It is a scheme and a host, with a port if there is one, and no path. Only [the one container](#run-everything-in-one-container) puts products under paths. Every product has its own address, so set it for each program and not once for both. With https the session cookie is then only sent over https. Without the right address, signing in and other changes in the screens can be refused.
 
 ### Links to the other products
 
@@ -170,14 +220,14 @@ POLDER_DEV_POSTGRES=postgres://polder:polder@127.0.0.1:5432
 
 ### Build the images
 
-The `Dockerfile` makes an image of one product, with its screens inside. This builds all of them, and then checks that each one starts:
+The `Dockerfile` makes an image of one product, or of all of them in one program, with the screens inside. This builds all images, and then checks that each one starts:
 
 ```
 docker buildx bake
 .github/check-images.sh
 ```
 
-An image needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Hub also needs [`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`](#github-sign-in). Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
+The image of one product needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Hub also needs [`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`](#github-sign-in). Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
 
 ## Contributing
 

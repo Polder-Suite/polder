@@ -61,6 +61,7 @@ Polder Hub holds the logins for the whole installation. It is our own small Rust
 
 - **One secret joins the suite.** Hub and every product get the same `SUITE_SECRET`. Products have `HUB_URL`, and Hub has the address of each product. There is nothing to approve or connect.
 - **The products are fixed.** Their client ids are `on-call`, `catalog`, `work` and `docs`. The only redirect URI is the configured address with `/signed-in`.
+- **One program can run them all** (`polder-suite`), under one address: Hub at the root and each product under `/{id}`, with its own `/v1`, `/mcp` and `/health` there. The paths in this document then have that in front, such as `/on-call/v1/events`. It makes its own `SUITE_SECRET`, and the calls from a product to Hub stay in the program. The `/health` at the root answers 200 only when every product reaches its database, and lists them in `products`.
 - **Once signed in, products do not wait for Hub.** Alerts, escalations, workers, API tokens and open sessions keep working when Hub is down.
 - **A person is recognized by their subject in Hub,** never by key, name or email.
 - **Permissions stay in each product.** Hub knows only who people are.
@@ -379,7 +380,7 @@ Added while building:
 
 ### The pager stays separate
 
-Paging runs as its own small process, apart from incidents, the status page and postmortems. A bug or a slow query there can never hold up a phone call.
+Paging is meant to run as its own small process, apart from incidents, the status page and postmortems, so that a bug or a slow query there can never hold up a phone call. Today it is part of On-call. The program that runs every product gives up even the separation between products: they share a process, and running out of memory stops them all. A worker that crashes ends the program, so that it gets restarted.
 
 - The pager owns events, alerts, schedules and escalation, with its own tables. It never waits for the incident side.
 - Schedules are optional. A team that already has a pager can use only the incident part.
@@ -629,7 +630,7 @@ How search works:
 
 - **A passage is a heading with the text up to the next heading,** read as CommonMark with tables. A `#` in code, a list or a quote does not start one. The passages are replaced in the same transaction as the page.
 - **All words must occur in one passage,** together with its headings and the title of the page. `"quotes"`, `OR` and `-word` work. Pages with all words in the title come first. A page gives at most 3 passages.
-- **Every answer** has `page`, `title`, `space`, `kind`, `heading`, `anchor`, `excerpt` and `link`. The excerpt is plain text and must be shown as text. The link is a path in the screens of Docs, such as `/pages/pag_01K7#roll-back`. The text before the first heading has no `heading` and no `anchor`.
+- **Every answer** has `page`, `title`, `space`, `kind`, `heading`, `anchor`, `excerpt` and `link`. The excerpt is plain text and must be shown as text. The link is a path in the screens of Docs, such as `/pages/pag_01K7#roll-back`. Every `link` in the API and in MCP is such a path, also where Docs itself is under a path: put the address of Docs in front, such as `https://polder.acme.example/docs/pages/pag_01K7`. The text before the first heading has no `heading` and no `anchor`.
 - **An anchor** is the heading in lowercase without punctuation and with hyphens for spaces. A second one gets `-1`. A page lists its headings with their anchors in `sections`. A link breaks when its heading changes.
 - **The text search configuration is `english`,** for every page. It finds `deploying` with `deploy` and skips words such as `the` and `how`, so a question in a sentence still works. Text in another language is found too, because the page and the question are treated alike, but only without help for its word forms. A question with only skipped words finds nothing. The configuration `simple` would treat all languages the same, but then every form and every small word has to match. A choice per space can come later: it only needs the passages to be made again.
 - **Words joined by a dot, slash, colon, hyphen or underscore are also found apart,** so `deploy` finds `deploy.sh`.

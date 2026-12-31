@@ -17,6 +17,6 @@ check:
 test:
     @cargo run --quiet --locked --package xtask -- test
 
-# Run a product, on-call, catalog, work, docs or hub, or one of its commands
+# Run a product, on-call, catalog, work, docs or hub, or suite for all of them, or a command
 run product="on-call" *arguments="":
     @cargo run --quiet --locked --package xtask -- run {{product}} {{arguments}}

@@ -48,6 +48,10 @@ const PRODUCTS: [Product; 5] = [
     },
 ];
 
+/// The program that runs every product.
+const SUITE: &str = "suite";
+const SUITE_PREFIX: &str = "SUITE_";
+
 /// Set this to use an existing Postgres instead of the one in `compose.yaml`.
 const POSTGRES_VARIABLE: &str = "POLDER_DEV_POSTGRES";
 const COMPOSE_POSTGRES: &str = "postgres://polder:polder@127.0.0.1:54329";
@@ -122,6 +126,12 @@ fn setup() -> Result<()> {
             env = with_variable(&env, &name, &format!("127.0.0.1:{port}"));
         }
     }
+    // Every product in one program, on its own port and with the databases above.
+    let name = format!("{SUITE_PREFIX}LISTEN_ADDR");
+    if variable(&env, &name).is_none() {
+        let port = pick_port(&root, &taken)?;
+        env = with_variable(&env, &name, &format!("127.0.0.1:{port}"));
+    }
     // Hub and the products know each other by it. A random one from Postgres, so that
     // xtask needs no dependency. What is set stays.
     if variable(&env, "SUITE_SECRET").is_none_or(str::is_empty) {
@@ -158,12 +168,16 @@ fn with_fake_github(env: &str) -> String {
 
 /// Starts a product with its own database and port, and shows its output.
 fn run_product(name: &str, arguments: &[String]) -> Result<()> {
+    if name == SUITE {
+        return run_suite(arguments);
+    }
     let product = PRODUCTS
         .iter()
         .find(|product| product.name == name)
         .ok_or_else(|| {
             let names: Vec<&str> = PRODUCTS.iter().map(|product| product.name).collect();
-            format!("there is no product {name:?}, use {}", names.join(" or "))
+            let names = names.join(" or ");
+            format!("there is no product {name:?}, use {names} or {SUITE}")
         })?;
     // Without arguments the server starts, and it serves the screens.
     if arguments.is_empty() {
@@ -195,6 +209,52 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
     for (variable, address) in other_addresses(name, |name| std::env::var(name).ok()) {
         command.env(variable, address);
     }
+    run_server(command, name)
+}
+
+/// Starts every product in one program, with the databases they have on their own.
+fn run_suite(arguments: &[String]) -> Result<()> {
+    if arguments.is_empty() {
+        bun(&["run", "build"])?;
+    }
+    let mut command = Command::new("cargo");
+    command
+        .args([
+            "run",
+            "--quiet",
+            "--locked",
+            "--package",
+            "polder-suite",
+            "--",
+        ])
+        .args(arguments);
+    command.envs(suite_variables(|name| std::env::var(name).ok())?);
+    run_server(command, SUITE)
+}
+
+/// What the program that runs every product gets, from the variables in `.env`.
+fn suite_variables(lookup: impl Fn(&str) -> Option<String>) -> Result<Vec<(String, String)>> {
+    let get = |name: &str| lookup(name).ok_or(format!("{name} is not set, run `just setup` first"));
+    let address = get(&format!("{SUITE_PREFIX}LISTEN_ADDR"))?;
+    let mut variables = vec![
+        ("PUBLIC_URL".to_owned(), format!("http://{address}")),
+        ("LISTEN_ADDR".to_owned(), address),
+    ];
+    // `DATABASE_URL` is also the database of On-call here.
+    for product in &PRODUCTS {
+        let database = get(&format!("{}DATABASE_URL", product.prefix))?;
+        let name = product.name.to_uppercase().replace('-', "_");
+        variables.push((format!("{name}_DATABASE_URL"), database));
+    }
+    for name in ["OPEN_SIGN_UP", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] {
+        if let Some(value) = lookup(&format!("HUB_{name}")) {
+            variables.push((name.to_owned(), value));
+        }
+    }
+    Ok(variables)
+}
+
+fn run_server(mut command: Command, name: &str) -> Result<()> {
     let status = command
         .status()
         .map_err(|error| format!("cannot run cargo: {error}"))?;
@@ -451,6 +511,25 @@ mod tests {
         let env = format!("{env}CATALOG_URL=\n");
         let get = |name: &str| variable(&env, name).map(str::to_owned);
         assert_eq!(other_addresses("on-call", get), []);
+    }
+
+    #[test]
+    fn the_suite_gets_the_databases_and_github_of_the_products() {
+        let mut env = "SUITE_LISTEN_ADDR=127.0.0.1:4200\nHUB_GITHUB_CLIENT_ID=an-id\n".to_owned();
+        for product in &PRODUCTS {
+            let line = format!("{}DATABASE_URL=db-{}\n", product.prefix, product.name);
+            env.push_str(&line);
+        }
+        let found = suite_variables(|name| variable(&env, name).map(str::to_owned)).unwrap();
+        let get = |name: &str| {
+            let found = found.iter().find(|(found, _)| found == name);
+            found.map(|(_, value)| value.as_str())
+        };
+        assert_eq!(get("PUBLIC_URL"), Some("http://127.0.0.1:4200"));
+        assert_eq!(get("ON_CALL_DATABASE_URL"), Some("db-on-call"));
+        assert_eq!(get("HUB_DATABASE_URL"), Some("db-hub"));
+        assert_eq!(get("GITHUB_CLIENT_ID"), Some("an-id"));
+        assert!(suite_variables(|_| None).is_err());
     }
 
     #[test]
