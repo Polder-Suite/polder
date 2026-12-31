@@ -1,5 +1,6 @@
 import { api, Banner, ErrorState, Gate, LinkButton, LoadingState, useData, useLinkSecret, type DoorProps } from '@polder/ui';
 import { GitHubButton, useGitHub } from '../github';
+import { GoogleButton } from '../google';
 
 export const INVITATION_PATH = '/invitation';
 
@@ -47,6 +48,7 @@ export function InvitationScreen({ product, current }: DoorProps) {
       )}
       {github.error !== undefined && <ErrorState error={github.error} />}
       <GitHubButton busy={github.busy} onClick={() => void github.start()} />
+      <GoogleButton />
     </Gate>
   );
 }

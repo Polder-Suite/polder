@@ -13,6 +13,7 @@ import {
   type DoorProps,
 } from '@polder/ui';
 import { GitHubButton, useGitHub } from '../github';
+import { GoogleButton } from '../google';
 import { SIGN_IN_PATH, SIGN_UP_PATH } from '../paths';
 
 /** The body of `GET /v1/setup`. */
@@ -85,6 +86,7 @@ function LogInScreen(props: { product: DoorProps['product']; name: string; notic
       {github.error !== undefined && <ErrorState error={github.error} />}
       <Wait error={github.error} />
       <GitHubButton busy={github.busy} onClick={() => void github.start()} />
+      <GoogleButton />
     </Gate>
   );
 }
@@ -126,6 +128,7 @@ function SetupScreen(props: { product: DoorProps['product']; name: string; onAlr
           required
         />
         <GitHubButton type="submit" busy={github.busy} />
+        <GoogleButton />
       </form>
     </Gate>
   );

@@ -13,6 +13,7 @@ import {
   withBase,
 } from '@polder/ui';
 import { GITHUB_PATH, GitHubButton, started, useGitHub } from '../github';
+import { GoogleButton } from '../google';
 
 /** The body of `POST /v1/github/finish`. */
 type Finished = Session & { return_to: string; is_new: boolean };
@@ -84,7 +85,10 @@ export function GitHubPage({ product, onDone }: DoorProps) {
       {/* Without the invitation or the setup code, trying again would do something else. */}
       {!refused && was.from === 'invitation' && <p>Open your invitation link again to try once more.</p>}
       {!refused && was.from === 'page' && (
-        <GitHubButton busy={retry.busy} onClick={() => void retry.start()} />
+        <>
+          <GitHubButton busy={retry.busy} onClick={() => void retry.start()} />
+          <GoogleButton />
+        </>
       )}
       <LinkButton variant="secondary" href="/">
         Go to Polder Hub
