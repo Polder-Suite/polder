@@ -76,7 +76,7 @@ describe('Sign-in of people in Hub', () => {
     const user = userEvent.setup();
     const calls = show(() => [person('eva', 'Eva Smit', 'none')], { 'PUT /v1/people/eva/sign-in-link': LINK });
     await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
-    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Also manage Hub: people and products');
+    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Also manage Hub: people and accounts');
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     await screen.findByLabelText('Link');
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['all'] });

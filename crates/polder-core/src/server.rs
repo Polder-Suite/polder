@@ -18,7 +18,7 @@ use sqlx::{PgPool, migrate::Migrator};
 use crate::{
     accounts, audit,
     auth::{self, Actor, ActorKind, NewToken, create_token},
-    config::Config,
+    config::{Config, SuiteSecret},
     database, error, http, hub, idempotency, logging,
     mcp::{self, ToolServer},
     people,
@@ -39,6 +39,11 @@ pub struct Product {
 }
 
 impl Product {
+    /// How Hub and the other products know it, such as `on-call`.
+    pub fn id(&self) -> &'static str {
+        self.command.strip_prefix("polder-").unwrap_or(self.command)
+    }
+
     /// Hub is where people sign in, so it does that by itself.
     pub fn is_hub(&self) -> bool {
         self.command == "polder-hub"
@@ -150,9 +155,11 @@ where
     }
 
     let products = suite::from_env(product.command)?;
+    let secret = SuiteSecret::from_env()?;
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
     tracing::info!("{} listens on {address}", product.name);
     let sign_in = SignIn::with_products(product, config.public_url, products);
+    sign_in.use_suite_secret(secret);
     if config.open_sign_up {
         sign_in.allow_sign_up();
     }
@@ -178,7 +185,7 @@ where
                 );
             }
         } else {
-            hub::prepare(&pool, &sign_in, &address).await?;
+            hub::prepare(&sign_in);
             tokio::spawn(hub::watch_blocked(pool.clone(), sign_in.clone()));
         }
         worker.await;

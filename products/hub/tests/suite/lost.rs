@@ -14,10 +14,8 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
     let work = Server::product(pool, &WORK, 4001, &hub).await;
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
-    noor.connect(&work, &hub).await;
+    noor.sign_in(&work, &hub).await;
     let eva = noor.invite(&hub, "eva", &["products:use"]).await;
-    let body = json!({ "permissions": ["people:read"] });
-    noor.give(&work, "eva", body).await;
     eva.sign_in(&work, &hub).await;
     (hub, work, noor, eva)
 }
@@ -36,6 +34,8 @@ async fn everything_but_signing_in_works_without_hub(pool: PgPool) {
     hub.stop().await;
 
     assert!(noor.is_in(&work).await);
+    let health = work.call("GET", "/health", "", Value::Null).await;
+    assert_eq!(health.status, 200, "{}", health.body);
     let token = token["secret"].as_str().unwrap();
     let answer = work.call("GET", "/v1/people", token, Value::Null).await;
     assert_eq!(answer.status, 200);
@@ -155,56 +155,4 @@ async fn everybody_keeps_their_account_when_hub_gets_another_address(pool: PgPoo
         .text("SELECT string_agg(l::text, ' ') FROM linked_people l")
         .await;
     assert_eq!(after, before);
-}
-
-#[sqlx::test(migrations = false)]
-async fn another_hub_at_the_same_address_is_not_trusted(pool: PgPool) {
-    let (hub, work, noor, eva) = world(&pool).await;
-    noor.ok(
-        &work,
-        "PUT",
-        "/v1/hub/everyone",
-        json!({ "permissions": ["people:read"] }),
-    )
-    .await;
-    // As if someone started again with an empty database at the same address.
-    hub.sql("UPDATE installation SET id = 'hub_other'").await;
-    for (method, path, body) in [
-        ("POST", "/v1/hub/sign-in", json!({})),
-        ("GET", "/v1/hub/people", Value::Null),
-    ] {
-        let answer = noor.send(&work, method, path, body).await;
-        assert_code(&answer, "another_hub");
-    }
-    // It also hears no secret: the product was not there after its last visit.
-    hub.sql("UPDATE products SET last_contact_at = '2020-01-01'")
-        .await;
-    noor.send(&work, "GET", "/v1/hub/people", Value::Null).await;
-    let contact = "SELECT (last_contact_at < now() - interval '1 day')::text FROM products";
-    assert_eq!(hub.text(contact).await, "true");
-
-    // With the id of the right one, but without its key.
-    let real = work.text("SELECT hub_id FROM hub_connection").await;
-    sqlx::query("UPDATE installation SET id = $1")
-        .bind(real)
-        .execute(&hub.pool)
-        .await
-        .unwrap();
-    hub.sql("DELETE FROM signing_keys").await;
-    eva.log_out(&work).await;
-    assert_code(&eva.sign_in(&work, &hub).await, "hub_unavailable");
-    assert!(!eva.is_in(&work).await);
-
-    // An administrator who is in, for example with the command, connects the new one.
-    // Everybody else has to be connected again, and does not get in by themselves.
-    hub.sql("UPDATE installation SET id = 'hub_other'").await;
-    noor.connect(&work, &hub).await;
-    let settings = noor.get(&work, "/v1/hub").await;
-    assert_eq!(settings["not_linked"], json!(["eva"]));
-    assert_eq!(settings["connection"]["everyone_permissions"], Value::Null);
-    assert_eq!(eva.sign_in(&work, &hub).await.body["result"], "unknown");
-    let same = json!({ "permissions": ["people:read"], "same_as": "eva" });
-    noor.give(&work, "eva", same).await;
-    let answer = eva.sign_in(&work, &hub).await;
-    assert_eq!(answer.body["session"]["person"]["key"], "eva");
 }

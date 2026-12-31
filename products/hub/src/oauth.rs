@@ -31,26 +31,17 @@ use sqlx::PgPool;
 
 use crate::{
     keys,
-    products::{CODE_SECONDS, check_challenge, check_echo, proves, return_url},
+    products::{self, CODE_SECONDS, check_challenge, check_echo, proves, return_url},
 };
 
 const TOKEN_MINUTES: i64 = 5;
 
-pub(crate) async fn installation(pool: &PgPool) -> Result<String, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM installation")
-        .fetch_one(pool)
-        .await
-}
-
 pub(crate) async fn discover(
-    State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let issuer = sign_in.address(&headers)?;
     Ok(Json(json!({
-        // The address can change, and another Hub can get the same one. This tells them apart.
-        "polder_hub_id": installation(&pool).await?,
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/authorize"),
         "token_endpoint": format!("{issuer}/v1/oauth/token"),
@@ -93,28 +84,23 @@ pub(crate) struct Authorize {
 /// own page. A mistake is shown there and never sends anybody anywhere.
 pub(crate) async fn authorize(
     State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
     actor: Actor,
     Body(asked): Body<Authorize>,
 ) -> Result<Json<Value>, ApiError> {
     actor.require_session("Only a person who is signed in can sign in to a product")?;
     actor.require(crate::USE)?;
-    let found: Option<(String, String)> = sqlx::query_as(
-        "SELECT name, address FROM products
-             WHERE id = $1 AND removed_at IS NULL",
-    )
-    .bind(&asked.client_id)
-    .fetch_optional(&pool)
-    .await?;
-    let (name, address) = found.ok_or_else(|| {
+    let product = products::find(&sign_in, &asked.client_id).ok_or_else(|| {
         ApiError::not_found(
-            "This product is not connected to Polder Hub",
-            "Ask an administrator to connect it again from its settings",
+            "Polder Hub does not know this product",
+            "Ask whoever runs the server to set the address of the product on Hub",
         )
     })?;
+    let (name, address) = (product.name, product.address);
     if asked.redirect_uri != format!("{address}{RETURN_PATH}") {
         return Err(ApiError::invalid(
-            format!("{name} is opened at another address than the one that was approved"),
-            format!("Open it at {address}, or connect it again from its settings"),
+            format!("{name} is opened at another address than the one Hub knows"),
+            format!("Open it at {address}"),
         ));
     }
     if asked.response_type != "code" || asked.code_challenge_method != "S256" {
@@ -134,7 +120,7 @@ pub(crate) async fn authorize(
         .await?;
     let inserted = sqlx::query(
         "INSERT INTO sign_in_codes
-            (hash, product_id, person_id, redirect_uri, challenge, nonce, expires_at)
+            (hash, client_id, person_id, redirect_uri, challenge, nonce, expires_at)
          SELECT $1, $2, p.id, $5, $6, $7, now() + make_interval(secs => $8)
          FROM people p
          WHERE p.workspace_id = $3 AND p.key = $4
@@ -159,14 +145,7 @@ pub(crate) async fn authorize(
         ));
     }
     let details = json!({ "name": name });
-    audit::record(
-        &mut transaction,
-        &actor,
-        "product.opened",
-        &address,
-        details,
-    )
-    .await?;
+    audit::record(&mut transaction, &actor, "product.opened", address, details).await?;
     transaction.commit().await?;
     let url = return_url(&asked.redirect_uri, &code, &asked.state);
     Ok(Json(json!({ "redirect": url })))
@@ -233,29 +212,23 @@ pub(crate) async fn token(
         let fix = "Use authorization_code";
         return Ok(refuse("unsupported_grant_type", bad, title, fix));
     }
-    let product: Option<String> = sqlx::query_scalar(
-        "UPDATE products SET last_contact_at = now()
-         WHERE id = $1 AND secret_hash = $2 RETURNING id",
-    )
-    .bind(&asked.client_id)
-    .bind(auth::hash(&asked.client_secret))
-    .fetch_optional(&pool)
-    .await?;
-    let Some(product_id) = product else {
+    let secret = sign_in.suite_secret()?;
+    if products::find(&sign_in, &asked.client_id).is_none() || !secret.matches(&asked.client_secret)
+    {
         return Ok(sign_in.count_wrong(b"client").unwrap_or_else(|| {
-            let title = "This Hub does not know the product, or its secret is wrong";
-            let fix = "Connect the product again from its settings";
+            let title = "This Hub does not know the product, or the secret is wrong";
+            let fix = "Set the same SUITE_SECRET for Hub and the product, and its address on Hub";
             refuse("invalid_client", StatusCode::UNAUTHORIZED, title, fix)
         }));
-    };
+    }
     // On its own, so that a code works once, also when the rest is wrong. The code of
     // another product stays, because this one has no say about it.
     let code: Option<Code> = sqlx::query_as(
-        "DELETE FROM sign_in_codes WHERE hash = $1 AND product_id = $2
+        "DELETE FROM sign_in_codes WHERE hash = $1 AND client_id = $2
          RETURNING person_id, redirect_uri, challenge, nonce, expires_at > now() AS is_fresh",
     )
     .bind(auth::hash(&asked.code))
-    .bind(&product_id)
+    .bind(&asked.client_id)
     .fetch_optional(&pool)
     .await?;
     let code = code.filter(|code| {
@@ -287,16 +260,6 @@ pub(crate) async fn token(
             refuse("invalid_grant", bad, title, "Sign in again")
         }));
     };
-    sqlx::query(
-        "INSERT INTO product_people (product_id, person_id, last_sign_in_at)
-         VALUES ($1, $2, now())
-         ON CONFLICT (product_id, person_id) DO UPDATE SET last_sign_in_at = now()",
-    )
-    .bind(&product_id)
-    .bind(&code.person_id)
-    .execute(&pool)
-    .await?;
-
     let issuer = IssuerUrl::new(sign_in.address(&headers)?).map_err(ApiError::internal)?;
     let who = StandardClaims::new(SubjectIdentifier::new(code.person_id))
         .set_name(Some(EndUserName::new(person.name).into()))
@@ -309,7 +272,7 @@ pub(crate) async fn token(
     let now = Utc::now();
     let claims = IdTokenClaims::<HubClaims, CoreGenderClaim>::new(
         issuer,
-        vec![Audience::new(product_id)],
+        vec![Audience::new(asked.client_id)],
         now + Duration::minutes(TOKEN_MINUTES),
         now,
         who,

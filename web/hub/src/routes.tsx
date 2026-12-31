@@ -14,7 +14,6 @@ import {
 } from '@polder/ui';
 import type { ComponentType } from 'react';
 import { AuthorizePage } from './pages/AuthorizePage';
-import { ConnectPage } from './pages/ConnectPage';
 import { InviteDialog } from './pages/InviteDialog';
 import { LeaveSignUp } from './pages/LeaveSignUp';
 import { PASSWORD_PATH, PasswordPage } from './pages/PasswordPage';
@@ -25,7 +24,7 @@ import { SIGN_UP_PATH } from './signUp';
 /** What someone may do in Hub itself. Each product decides what they may do there. */
 const CHOICES: Choice[] = [
   { label: 'Sign in to products', permissions: () => ['products:use'] },
-  { ...ALL, label: 'Also manage Hub: people and products' },
+  { ...ALL, label: 'Also manage Hub: people and accounts' },
 ];
 
 interface BlockedPerson {
@@ -94,7 +93,6 @@ export const account: AccountPage[] = [
 /** Products send people to these. */
 export const gates: Route[] = [
   { path: '/authorize', render: () => <AuthorizePage /> },
-  { path: '/connect', render: () => <ConnectPage /> },
   { path: SIGN_UP_PATH, render: () => <LeaveSignUp /> },
 ];
 

@@ -6,22 +6,28 @@ use std::{
 };
 
 use axum::{Router, extract::Request, http::StatusCode};
-use polder_core::{server::Product, sign_in::SignIn, suite};
-use polder_testing::{Answer, send, session};
+use polder_core::{config::SuiteSecret, server::Product, sign_in::SignIn, suite};
+use polder_testing::{Answer, send};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
 pub const PASSWORD: &str = "correct horse battery";
 pub const SAME_SITE: (&str, &str) = ("sec-fetch-site", "same-origin");
+// Without spaces, as a real one.
+pub const SECRET: &str = "a-secret-of-the-suite-for-tests-only";
 
 pub struct Server {
     pub pool: PgPool,
     pub router: Router,
     /// Host and port.
     pub host: String,
+    /// The setup code, empty when Hub needs none.
     pub code: String,
     public_url: Option<String>,
     hub_url: Option<String>,
+    /// Where Hub is told that Work is.
+    work_url: String,
+    secret: &'static str,
     open_sign_up: bool,
     task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -33,7 +39,8 @@ impl Server {
         host: String,
         public_url: Option<String>,
         hub_url: Option<String>,
-        before: impl AsyncFnOnce(&PgPool),
+        open_sign_up: bool,
+        work_url: &str,
     ) -> Self {
         let schema = product.command.replace('-', "_");
         sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
@@ -44,7 +51,6 @@ impl Server {
         let pool = PgPoolOptions::new()
             .max_connections(5)
             .connect_lazy_with(options.options([("search_path", schema)]));
-        before(&pool).await;
         polder_core::database::migrate(&pool, (product.migrations)())
             .await
             .unwrap();
@@ -55,23 +61,32 @@ impl Server {
             host,
             public_url,
             hub_url,
-            open_sign_up: false,
+            work_url: work_url.to_owned(),
+            secret: SECRET,
+            open_sign_up,
             task: None,
         };
         let sign_in = server.sign_in(product);
         if product.is_hub() {
             let code = sign_in.prepare_setup(&server.pool).await.unwrap();
-            server.code = code.unwrap().to_owned();
+            server.code = code.unwrap_or_default().to_owned();
         }
         server.router = (product.router)(server.pool.clone(), sign_in);
         server
     }
 
     fn sign_in(&self, product: &'static Product) -> Arc<SignIn> {
-        let products = suite::from_lookup(product.command, |name| {
-            self.hub_url.clone().filter(|_| name == "HUB_URL")
+        let products = suite::from_lookup(product.command, |name| match name {
+            "HUB_URL" => self.hub_url.clone(),
+            _ if !product.is_hub() => None,
+            "ON_CALL_URL" => Some("http://127.0.0.1:4000".to_owned()),
+            "WORK_URL" => Some(self.work_url.clone()),
+            "CATALOG_URL" => Some("http://127.0.0.1:4002".to_owned()),
+            "DOCS_URL" => Some("http://127.0.0.1:4003".to_owned()),
+            _ => None,
         });
         let sign_in = SignIn::with_products(product, self.public_url.clone(), products.unwrap());
+        sign_in.use_suite_secret(SuiteSecret::new(self.secret).unwrap());
         if self.open_sign_up {
             sign_in.allow_sign_up();
         }
@@ -84,19 +99,28 @@ impl Server {
         self.restart(&polder_hub::PRODUCT).await;
     }
 
-    /// Runs on a real port.
+    /// Starts again with another `SUITE_SECRET`.
+    pub async fn use_secret(&mut self, product: &'static Product, secret: &'static str) {
+        self.secret = secret;
+        self.restart(product).await;
+    }
+
+    /// Runs on a real port, with sign-up closed.
     pub async fn hub(database: &PgPool) -> Self {
+        Self::real_hub(database, false).await
+    }
+
+    /// With `OPEN_SIGN_UP` from the start.
+    pub async fn open_hub(database: &PgPool) -> Self {
+        Self::real_hub(database, true).await
+    }
+
+    async fn real_hub(database: &PgPool, open_sign_up: bool) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = listener.local_addr().unwrap().to_string();
-        let mut hub = Self::new(
-            database,
-            &polder_hub::PRODUCT,
-            host,
-            None,
-            None,
-            async |_| {},
-        )
-        .await;
+        let product = &polder_hub::PRODUCT;
+        let work = "http://127.0.0.1:4001";
+        let mut hub = Self::new(database, product, host, None, None, open_sign_up, work).await;
         let router = hub.router.clone();
         hub.task = Some(tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -111,13 +135,15 @@ impl Server {
         let public_url = format!("http://{}", outside.local_addr().unwrap());
         let product = &polder_hub::PRODUCT;
         let host = "hub.railway.internal:4100".to_owned();
+        let work = "https://work.acme.example";
         let mut hub = Self::new(
             database,
             product,
             host.clone(),
             Some(public_url),
             None,
-            async |_| {},
+            false,
+            work,
         )
         .await;
         let inside = hub.router.clone();
@@ -141,7 +167,7 @@ impl Server {
     ) -> Self {
         let host = "0.0.0.0:4100".to_owned();
         let (own, hub) = (public_url.to_owned(), hub.address());
-        Self::new(database, product, host, Some(own), Some(hub), async |_| {}).await
+        Self::new(database, product, host, Some(own), Some(hub), false, "").await
     }
 
     /// Nothing calls a product, so it has no real port.
@@ -151,25 +177,23 @@ impl Server {
         port: u16,
         hub: &Self,
     ) -> Self {
-        Self::product_after(database, product, port, hub, async |_| {}).await
+        let host = format!("127.0.0.1:{port}");
+        Self::new(
+            database,
+            product,
+            host,
+            None,
+            Some(hub.address()),
+            false,
+            "",
+        )
+        .await
     }
 
     /// For a browser.
     pub fn address(&self) -> String {
         let url = self.public_url.clone();
         url.unwrap_or_else(|| format!("http://{}", self.host))
-    }
-
-    /// A product whose database was used by `before`.
-    pub async fn product_after(
-        database: &PgPool,
-        product: &'static Product,
-        port: u16,
-        hub: &Self,
-        before: impl AsyncFnOnce(&PgPool),
-    ) -> Self {
-        let host = format!("127.0.0.1:{port}");
-        Self::new(database, product, host, None, Some(hub.address()), before).await
     }
 
     /// Starts again with another `HUB_URL`.
@@ -187,22 +211,6 @@ impl Server {
         self.task = Some(tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         }));
-    }
-
-    /// What a product had before Hub: Noor with all permissions, Eva with fewer, and Tom
-    /// without an account. The hash is of [`PASSWORD`].
-    pub async fn old_accounts(&self) {
-        self.sql(
-            "INSERT INTO workspaces (id, name) VALUES ('wsp_1', 'old');
-             INSERT INTO people (id, workspace_id, key, name) VALUES
-                ('per_1', 'wsp_1', 'noor', 'Noor'), ('per_2', 'wsp_1', 'eva', 'Eva'),
-                ('per_3', 'wsp_1', 'tom', 'Tom');
-             INSERT INTO local_accounts (person_id, password_hash, permissions)
-             SELECT id, '$argon2id$v=19$m=19456,t=2,p=1$gFjTbzcqek0GWE4rpwdsLg$IEMbcjBMxFGCjMpzzit5imeGYxekuGonlndLSOI2VIo',
-                CASE key WHEN 'eva' THEN '{people:read}'::text[] END
-             FROM people WHERE key <> 'tom';",
-        )
-        .await;
     }
 
     /// Forgets everything that is only in memory.
@@ -295,15 +303,6 @@ impl Browser {
         self.send(server, "POST", "/v1/session", body).await
     }
 
-    /// With a session from before, for example from before Hub was connected.
-    pub async fn with_session(server: &Server, product: &Product, person_id: &str) -> Self {
-        let browser = Self::default();
-        let secret = session(&server.pool, person_id).await;
-        let cookie = product.command.to_owned();
-        browser.0.lock().unwrap().insert(cookie, secret);
-        browser
-    }
-
     pub async fn log_out(&self, server: &Server) {
         self.ok(server, "DELETE", "/v1/session", Value::Null).await;
     }
@@ -345,21 +344,15 @@ impl Browser {
         link["secret"].as_str().unwrap().to_owned()
     }
 
-    /// Does what the page `/authorize` or `/connect` of Hub does with its address, and
-    /// returns where the browser goes next.
+    /// Does what the page `/authorize` of Hub does with its address, and returns where
+    /// the browser goes next.
     pub async fn at_hub(&self, hub: &Server, url: &str) -> Answer {
         let (path, query) = url.split_once('?').unwrap();
-        let body: Value = parse(query).into();
-        let path = match path.strip_prefix(&hub.address()).unwrap() {
-            "/authorize" => "/v1/oauth/authorize",
-            "/connect" => "/v1/products/approve",
-            other => panic!("{other}"),
-        };
-        let mut body = body;
-        if path.ends_with("authorize") {
-            body.as_object_mut().unwrap().remove("scope");
-        }
-        self.send(hub, "PUT", path, body).await
+        assert_eq!(path, format!("{}/authorize", hub.address()));
+        let mut body = parse(query);
+        body.remove("scope");
+        self.send(hub, "PUT", "/v1/oauth/authorize", body.into())
+            .await
     }
 
     /// Does what the page `/signed-in` of a product does with its address.
@@ -380,15 +373,6 @@ impl Browser {
     pub async fn sign_in(&self, product: &Server, hub: &Server) -> Answer {
         let start = self.ok(product, "POST", "/v1/hub/sign-in", json!({})).await;
         self.round(product, hub, start).await
-    }
-
-    /// Connects a product to Hub. In both this person has all permissions, or the product
-    /// is new.
-    pub async fn connect(&self, product: &Server, hub: &Server) -> Value {
-        let start = self.ok(product, "POST", "/v1/hub/connect", json!({})).await;
-        let answer = self.round(product, hub, start).await;
-        assert_eq!(answer.body["result"], "connected", "{}", answer.body);
-        answer.body
     }
 
     /// The id in Hub of the person with this key there.

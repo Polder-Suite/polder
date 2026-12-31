@@ -26,7 +26,7 @@ use sqlx::PgPool;
 
 use crate::{
     product::WORK,
-    world::{Browser, Server, parse, redirect},
+    world::{Browser, SECRET, Server, parse, redirect},
 };
 
 fn key(seed: u8) -> CoreEdDsaPrivateSigningKey {
@@ -43,7 +43,6 @@ async fn fake(next: Arc<Mutex<String>>) -> String {
     let address = format!("http://{}", listener.local_addr().unwrap());
     let found = json!({
         "issuer": address,
-        "polder_hub_id": "hub_1",
         "authorization_endpoint": format!("{address}/authorize"),
         "token_endpoint": format!("{address}/token"),
         "jwks_uri": format!("{address}/keys"),
@@ -51,11 +50,7 @@ async fn fake(next: Arc<Mutex<String>>) -> String {
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA", "HS256", "none"],
     });
-    // It has its own key next to the right one, which the product does not know.
-    let keys = CoreJsonWebKeySet::new(vec![
-        key(2).as_verification_key(),
-        key(1).as_verification_key(),
-    ]);
+    let keys = CoreJsonWebKeySet::new(vec![key(1).as_verification_key()]);
     let router = Router::new()
         .route(
             "/.well-known/openid-configuration",
@@ -133,31 +128,25 @@ async fn a_token_that_is_not_right_opens_nothing(pool: PgPool) {
     let hub = Server::hub(&pool).await;
     let mut work = Server::product(&pool, &WORK, 4001, &hub).await;
     work.use_hub_at(&WORK, &address).await;
-    work.old_accounts().await;
-    let keys = CoreJsonWebKeySet::new(vec![key(1).as_verification_key()]);
-    sqlx::query(
-        "INSERT INTO hub_connection (hub_id, keys, client_id, client_secret, workspace_id)
-         VALUES ('hub_1', $1, 'us', 's', 'wsp_1')",
+    work.sql(
+        "INSERT INTO workspaces (id, name) VALUES ('wsp_1', 'acme');
+         INSERT INTO people (id, workspace_id, key, name) VALUES ('per_1', 'wsp_1', 'noor', 'N');
+         INSERT INTO local_accounts (person_id) VALUES ('per_1');
+         INSERT INTO hub_workspaces VALUES ('wsp_there', 'wsp_1');
+         INSERT INTO linked_people (subject, person_id) VALUES ('per_noor', 'per_1');",
     )
-    .bind(json!(keys))
-    .execute(&work.pool)
-    .await
-    .unwrap();
-    work.sql("INSERT INTO hub_workspaces VALUES ('hub_1', 'wsp_there', 'wsp_1')")
-        .await;
-    work.sql("INSERT INTO linked_people VALUES ('per_1', 'hub_1', 'per_noor')")
-        .await;
+    .await;
     let noor = Browser::default();
 
     let good = |nonce: &str| Token {
         issuer: address.clone(),
-        audience: "us",
+        audience: "work",
         nonce: Some(nonce.to_owned()),
         minutes: 5,
     };
     let other_issuer = "http://127.0.0.1:1".to_owned();
     // The secret of the client is known to both sides, so it must not count as a key.
-    let secret = CoreHmacKey::new("s".to_owned());
+    let secret = CoreHmacKey::new(SECRET.to_owned());
     type Make<'a> = &'a dyn Fn(&str) -> String;
     let cases: [(&str, Make, bool); 10] = [
         ("right", &|nonce| good(nonce).sign(1), true),

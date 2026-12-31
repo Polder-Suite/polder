@@ -59,6 +59,21 @@ pub struct InstalledProduct {
     url: Option<String>,
 }
 
+impl InstalledProduct {
+    pub fn key(&self) -> &'static str {
+        self.key
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// `None` for the product that answers.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+}
+
 /// The product with this command, and the others that have an address. Only Hub works
 /// without Hub.
 pub fn from_env(command: &str) -> Result<Vec<InstalledProduct>, ConfigError> {

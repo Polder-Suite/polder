@@ -18,7 +18,7 @@ export function PasswordPage() {
 
   return (
     <>
-      <PageHeader title="Change password">Used for signing in to Polder Hub and every connected product.</PageHeader>
+      <PageHeader title="Change password">Used for signing in to Polder Hub and every product.</PageHeader>
       <section className="pl-panel pl-stack pl-narrow">
         {done && (
           <Banner tone="success">Your password is changed. You are signed out everywhere else.</Banner>

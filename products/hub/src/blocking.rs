@@ -1,7 +1,7 @@
 //! Blocking and unblocking people in Polder Hub.
 //!
 //! Blocking stops new sign-ins in Hub immediately and revokes the person's sessions and
-//! personal/agent tokens here. Connected products check Hub periodically and revoke the
+//! personal/agent tokens here. Products check Hub periodically and revoke the
 //! person's sessions and personal/agent tokens there too.
 
 use std::sync::Arc;

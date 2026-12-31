@@ -1,7 +1,8 @@
 //! Signing in with Polder Hub, over OpenID Connect.
 //!
 //! Hub decides who someone is. What they may do stays in this product. Sessions, tokens
-//! and workers never wait for Hub: only signing in, connecting and giving access do.
+//! and workers never wait for Hub: only signing in and giving access do. Hub knows this
+//! product by its id and `SUITE_SECRET`, so there is nothing to set up.
 
 mod access;
 mod flow;
@@ -12,14 +13,18 @@ pub use openid::HubClaims;
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use axum::{Router, http::Method};
-use openidconnect::core::CoreJsonWebKeySet;
+use axum::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgExecutor, PgPool, types};
+use sqlx::{PgExecutor, PgPool};
 
 use self::outgoing::{Caller, Failure};
-use crate::{audit, config::is_protected, error::ApiError, sign_in::SignIn};
+use crate::{
+    audit,
+    config::{SuiteSecret, is_protected},
+    error::ApiError,
+    sign_in::SignIn,
+};
 
 const NAME: &str = "Polder Hub";
 const BLOCKED_CHECK_START_SECONDS: u64 = 10;
@@ -35,29 +40,16 @@ pub(crate) fn public_routes() -> Router<PgPool> {
     flow::public_routes()
 }
 
-pub(crate) async fn is_connected(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM hub_connection)")
-        .fetch_one(pool)
-        .await
-}
-
 /// Says in the log what whoever starts the server must know.
-pub(crate) async fn prepare(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    own_address: &str,
-) -> Result<(), sqlx::Error> {
+pub(crate) fn prepare(sign_in: &SignIn) {
     let hub = sign_in.hub_url().unwrap_or_default();
     if !is_protected(hub) {
         tracing::warn!(
             "HUB_URL is {hub}, which is not encrypted. Someone on the network between can \
-             read and change who signs in. Use https, or only a network that you trust."
+             read SUITE_SECRET and change who signs in. Use https, or only a network that \
+             you trust."
         );
     }
-    if !is_connected(pool).await? {
-        tracing::warn!("Open {own_address} to connect this product to Polder Hub at {hub}");
-    }
-    Ok(())
 }
 
 /// From `HUB_URL`. Every server has one, only a test can leave it out.
@@ -72,14 +64,22 @@ fn shown(sign_in: &SignIn) -> Result<Value, ApiError> {
     Ok(json!({ "name": NAME, "address": address(sign_in)? }))
 }
 
-#[derive(Clone, sqlx::FromRow)]
-struct Connection {
-    hub_id: String,
-    keys: types::Json<CoreJsonWebKeySet>,
-    client_id: String,
-    client_secret: String,
-    /// The home workspace here.
-    workspace_id: String,
+/// Hub as this product knows it.
+#[derive(Clone, Copy)]
+struct Hub<'a> {
+    address: &'a str,
+    client_id: &'static str,
+    secret: &'a SuiteSecret,
+}
+
+impl<'a> Hub<'a> {
+    fn of(sign_in: &'a SignIn) -> Result<Self, ApiError> {
+        Ok(Self {
+            address: address(sign_in)?,
+            client_id: sign_in.product.id(),
+            secret: sign_in.suite_secret()?,
+        })
+    }
 }
 
 /// The workspace here for one in Hub.
@@ -92,14 +92,12 @@ struct HubWorkspace {
 
 async fn find_workspace(
     database: impl PgExecutor<'_>,
-    hub_id: &str,
     hub_workspace_id: &str,
 ) -> Result<Option<HubWorkspace>, sqlx::Error> {
     sqlx::query_as(
         "SELECT workspace_id, everyone_permissions FROM hub_workspaces
-         WHERE hub_id = $1 AND hub_workspace_id = $2",
+         WHERE hub_workspace_id = $1",
     )
-    .bind(hub_id)
     .bind(hub_workspace_id)
     .fetch_optional(database)
     .await
@@ -120,44 +118,15 @@ struct HubPerson {
 
 #[derive(Deserialize)]
 struct HubPeople {
-    hub_id: String,
     people: Vec<HubPerson>,
 }
 
-impl Connection {
-    async fn find(database: impl PgExecutor<'_>) -> Result<Option<Self>, sqlx::Error> {
-        sqlx::query_as(
-            "SELECT hub_id, keys, client_id, client_secret, workspace_id
-             FROM hub_connection",
-        )
-        .fetch_optional(database)
-        .await
-    }
-
-    async fn require(database: impl PgExecutor<'_>) -> Result<Self, ApiError> {
-        Self::find(database).await?.ok_or_else(|| {
-            ApiError::conflict(
-                "not_connected",
-                "This product is not connected to Polder Hub yet",
-                "Open this product in a browser and connect it",
-            )
-        })
-    }
-
-    /// Everybody in Hub, of all workspaces, also people without access here.
-    async fn people(&self, address: &str) -> Result<Vec<HubPerson>, Failure> {
-        // Another Hub must not get the secret of this product.
-        openid::discover(address, Some(&self.hub_id)).await?;
-        let secret = Some(self.client_secret.as_str());
-        let found: HubPeople = Caller::new(address)?
-            .call(Method::GET, "/v1/connect/people", secret, &json!({}))
-            .await?;
-        if found.hub_id == self.hub_id {
-            Ok(found.people)
-        } else {
-            Err(Failure::AnotherHub)
-        }
-    }
+/// Everybody in Hub, of all workspaces, also people without access here.
+async fn people(address: &str, secret: &SuiteSecret) -> Result<Vec<HubPerson>, Failure> {
+    let found: HubPeople = Caller::new(address)?
+        .get("/v1/suite/people", secret.reveal())
+        .await?;
+    Ok(found.people)
 }
 
 #[derive(sqlx::FromRow)]
@@ -170,12 +139,13 @@ struct LinkedState {
 }
 
 /// Checks Hub for blocked people and revokes their sessions and personal/agent tokens here.
-/// Does nothing if Hub is unreachable, returns a different id, or returns an empty list.
-pub async fn check_blocked(pool: &PgPool, address: &str) -> Result<usize, String> {
-    let Some(hub) = Connection::find(pool).await.map_err(|e| e.to_string())? else {
-        return Ok(0);
-    };
-    let people = hub.people(address).await.map_err(|e| e.to_string())?;
+/// Does nothing if Hub is unreachable, refuses the secret, or returns an empty list.
+pub async fn check_blocked(
+    pool: &PgPool,
+    address: &str,
+    secret: &SuiteSecret,
+) -> Result<usize, String> {
+    let people = people(address, secret).await.map_err(|e| e.to_string())?;
     if people.is_empty() {
         tracing::warn!("Polder Hub returned no people; keeping existing sessions");
         return Ok(0);
@@ -194,10 +164,8 @@ pub async fn check_blocked(pool: &PgPool, address: &str) -> Result<usize, String
     let linked: Vec<LinkedState> = sqlx::query_as(
         "SELECT l.person_id, p.workspace_id, p.key, l.subject, l.blocked_at IS NOT NULL AS is_blocked
          FROM linked_people l
-         JOIN people p ON p.id = l.person_id
-         WHERE l.hub_id = $1",
+         JOIN people p ON p.id = l.person_id",
     )
-    .bind(&hub.hub_id)
     .fetch_all(&mut *transaction)
     .await
     .map_err(|e| e.to_string())?;
@@ -257,14 +225,14 @@ pub async fn check_blocked(pool: &PgPool, address: &str) -> Result<usize, String
 
 /// Polls Hub in the background so blocked people lose access here without blocking product work.
 pub(crate) async fn watch_blocked(pool: PgPool, sign_in: Arc<SignIn>) {
-    let Some(address) = sign_in.hub_url().map(str::to_owned) else {
+    let Ok(hub) = Hub::of(&sign_in) else {
         return;
     };
     tokio::time::sleep(Duration::from_secs(BLOCKED_CHECK_START_SECONDS)).await;
     let mut interval = tokio::time::interval(Duration::from_secs(BLOCKED_CHECK_EVERY_SECONDS));
     loop {
         interval.tick().await;
-        if let Err(error) = check_blocked(&pool, &address).await {
+        if let Err(error) = check_blocked(&pool, hub.address, hub.secret).await {
             tracing::warn!(%error, "Could not check blocked people in Polder Hub");
         }
     }

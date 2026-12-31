@@ -120,10 +120,11 @@ async fn someone_with_all_permissions_always_stays(pool: PgPool) {
     last(&noor).await;
     let eva = site.join("eva", &["all"]).await;
     // Someone who cannot sign in does not count.
-    site.sql("UPDATE linked_people SET hub_id = 'hub_old' WHERE person_id = 'per_eva'")
+    site.sql("DELETE FROM linked_people WHERE person_id = 'per_eva'")
         .await;
     last(&noor).await;
-    site.sql("UPDATE linked_people SET hub_id = 'hub_1'").await;
+    site.sql("INSERT INTO linked_people (subject, person_id) VALUES ('per_eva', 'per_eva')")
+        .await;
 
     // Both remove the other at the same time.
     let (a, b) = tokio::join!(site.remove(&noor, "eva"), site.remove(&eva, "noor"));

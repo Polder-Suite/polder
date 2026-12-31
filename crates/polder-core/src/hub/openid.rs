@@ -1,24 +1,21 @@
 //! OpenID Connect, with the library that checks the answers.
 
 use openidconnect::{
-    AdditionalClaims, AdditionalProviderMetadata, AuthType, AuthorizationCode, ClientId,
-    ClientSecret, CsrfToken, DiscoveryError, EmptyExtraTokenFields, EndpointMaybeSet,
-    EndpointNotSet, EndpointSet, IdTokenFields, IssuerUrl, Nonce, PkceCodeChallenge,
-    PkceCodeVerifier, ProviderMetadata, RedirectUrl, RequestTokenError, Scope,
-    StandardErrorResponse, StandardTokenResponse, TokenResponse,
+    AdditionalClaims, AuthType, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
+    DiscoveryError, EmptyExtraTokenFields, EndpointMaybeSet, EndpointNotSet, EndpointSet,
+    IdTokenFields, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl,
+    RequestTokenError, Scope, StandardErrorResponse, StandardTokenResponse, TokenResponse,
     core::{
-        CoreAuthDisplay, CoreAuthPrompt, CoreAuthenticationFlow, CoreClaimName, CoreClaimType,
-        CoreClientAuthMethod, CoreErrorResponseType, CoreGenderClaim, CoreGrantType,
-        CoreJsonWebKey, CoreJweContentEncryptionAlgorithm, CoreJweKeyManagementAlgorithm,
-        CoreJwsSigningAlgorithm, CoreResponseMode, CoreResponseType, CoreRevocableToken,
-        CoreRevocationErrorResponse, CoreSubjectIdentifierType, CoreTokenIntrospectionResponse,
-        CoreTokenType,
+        CoreAuthDisplay, CoreAuthPrompt, CoreAuthenticationFlow, CoreErrorResponseType,
+        CoreGenderClaim, CoreJsonWebKey, CoreJweContentEncryptionAlgorithm,
+        CoreJwsSigningAlgorithm, CoreProviderMetadata, CoreRevocableToken,
+        CoreRevocationErrorResponse, CoreTokenIntrospectionResponse, CoreTokenType,
     },
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Connection,
+    Hub,
     outgoing::{Caller, Failure},
 };
 
@@ -26,7 +23,6 @@ use super::{
 const ALGORITHMS: [CoreJwsSigningAlgorithm; 1] = [CoreJwsSigningAlgorithm::EdDsa];
 
 /// Who someone is in Hub.
-#[derive(Serialize, Deserialize)]
 pub(super) struct Who {
     pub subject: String,
     pub name: String,
@@ -85,58 +81,25 @@ type Client = openidconnect::Client<
     EndpointMaybeSet,
 >;
 
-/// What Hub calls itself, next to what the standard has.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct HubMetadata {
-    polder_hub_id: String,
-}
-
-impl AdditionalProviderMetadata for HubMetadata {}
-
-type Metadata = ProviderMetadata<
-    HubMetadata,
-    CoreAuthDisplay,
-    CoreClientAuthMethod,
-    CoreClaimName,
-    CoreClaimType,
-    CoreGrantType,
-    CoreJweContentEncryptionAlgorithm,
-    CoreJweKeyManagementAlgorithm,
-    CoreJsonWebKey,
-    CoreResponseMode,
-    CoreResponseType,
-    CoreSubjectIdentifierType,
->;
-
-/// Reads the addresses of Hub. This happens every time, so that someone hears it when Hub
-/// is down, or when it is not the Hub that this product knows.
-pub(super) async fn discover(address: &str, hub_id: Option<&str>) -> Result<Metadata, Failure> {
-    let http = Caller::new(address)?;
-    let url = IssuerUrl::new(address.to_owned()).map_err(Failure::unexpected)?;
-    let found = Metadata::discover_async(url, &http)
+/// Reads the addresses and public keys of Hub. This happens every time, so that someone
+/// hears it when Hub is down.
+async fn client(hub: Hub<'_>, redirect_uri: String) -> Result<Client, Failure> {
+    let http = Caller::new(hub.address)?;
+    let redirect = RedirectUrl::new(redirect_uri).map_err(Failure::unexpected)?;
+    let url = IssuerUrl::new(hub.address.to_owned()).map_err(Failure::unexpected)?;
+    let found = CoreProviderMetadata::discover_async(url, &http)
         .await
         .map_err(|error| match error {
             DiscoveryError::Request(failure) => failure,
             DiscoveryError::Response(status, ..) => Failure::unexpected(status),
             other => Failure::unexpected(other),
         })?;
-    let found_id = &found.additional_metadata().polder_hub_id;
-    if hub_id.is_some_and(|expected| expected != found_id) {
-        return Err(Failure::AnotherHub);
-    }
     // The browser goes to this one. The others are checked for each call.
     http.check(found.authorization_endpoint().url())?;
-    Ok(found)
-}
-
-async fn client(address: &str, hub: &Connection, redirect_uri: String) -> Result<Client, Failure> {
-    let redirect = RedirectUrl::new(redirect_uri).map_err(Failure::unexpected)?;
-    let found = discover(address, Some(&hub.hub_id)).await?;
-    // Only the keys from when an administrator approved this product count.
     let client = Client::from_provider_metadata(
-        found.set_jwks(hub.keys.0.clone()),
-        ClientId::new(hub.client_id.clone()),
-        Some(ClientSecret::new(hub.client_secret.clone())),
+        found,
+        ClientId::new(hub.client_id.to_owned()),
+        Some(ClientSecret::new(hub.secret.reveal().to_owned())),
     );
     Ok(client
         .set_auth_type(AuthType::RequestBody)
@@ -145,12 +108,11 @@ async fn client(address: &str, hub: &Connection, redirect_uri: String) -> Result
 
 /// The address where the browser must go.
 pub(super) async fn sign_in_url(
-    address: &str,
-    hub: &Connection,
+    hub: Hub<'_>,
     redirect_uri: String,
     secrets: Secrets<'_>,
 ) -> Result<String, Failure> {
-    let client = client(address, hub, redirect_uri).await?;
+    let client = client(hub, redirect_uri).await?;
     let nonce = Nonce::new(secrets.nonce.to_owned());
     let state = CsrfToken::new(secrets.state);
     let verifier = PkceCodeVerifier::new(secrets.verifier.to_owned());
@@ -168,15 +130,14 @@ pub(super) async fn sign_in_url(
 
 /// The library checks the signature, issuer, audience, nonce and end of the answer.
 pub(super) async fn who_is(
-    address: &str,
-    hub: &Connection,
+    hub: Hub<'_>,
     redirect_uri: String,
     nonce: &str,
     verifier: &str,
     code: &str,
 ) -> Result<Who, Failure> {
-    let http = Caller::new(address)?;
-    let client = client(address, hub, redirect_uri).await?;
+    let http = Caller::new(hub.address)?;
+    let client = client(hub, redirect_uri).await?;
     let answer = client
         .exchange_code(AuthorizationCode::new(code.to_owned()))
         .map_err(Failure::unexpected)?

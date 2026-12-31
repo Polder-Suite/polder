@@ -4,15 +4,14 @@
 
 mod access;
 mod blocking;
-mod connect;
 mod forged;
 mod links;
 mod login;
 mod lost;
 mod product;
 mod proxy;
+mod secret;
 mod sign_in;
 mod site;
-mod upgrade;
 mod workspaces;
 mod world;

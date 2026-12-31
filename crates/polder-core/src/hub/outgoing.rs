@@ -7,7 +7,7 @@ use std::{pin::Pin, sync::OnceLock, time::Duration};
 
 use axum::http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use openidconnect::{AsyncHttpClient, url::Url};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 
 use super::NAME;
 use crate::error::ApiError;
@@ -21,8 +21,6 @@ pub(super) enum Failure {
     Unreachable(#[source] reqwest::Error),
     #[error("it refused this product")]
     Refused,
-    #[error("another Hub is at this address than the one this product is connected to")]
-    AnotherHub,
     #[error("{0}")]
     Unexpected(String),
 }
@@ -36,21 +34,13 @@ impl Failure {
     /// cause goes to the log.
     pub(super) fn into_error(self) -> ApiError {
         tracing::warn!(cause = ?self, "Could not use Polder Hub");
-        if matches!(self, Self::AnotherHub) {
-            return ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "another_hub",
-                "This is another Polder Hub than the one this product is connected to",
-                "Ask whoever runs the server. They can check HUB_URL, or get in with the \
-                 command sign-in and connect this product again.",
-            );
-        }
         if matches!(self, Self::Refused) {
             return ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "hub_refused",
-                format!("{NAME} does not know this product anymore"),
-                "Ask someone with all permissions to connect this product again",
+                format!("{NAME} refused this product"),
+                "Ask whoever runs the server. SUITE_SECRET must be the same for Hub and \
+                 this product, and Hub needs the address of this product.",
             );
         }
         ApiError::new(
@@ -121,27 +111,22 @@ impl Caller {
         Ok(response)
     }
 
-    /// `secret` is the client secret of this product.
-    pub(super) async fn call<T: DeserializeOwned>(
+    /// `secret` is `SUITE_SECRET`.
+    pub(super) async fn get<T: DeserializeOwned>(
         &self,
-        method: Method,
         path: &str,
-        secret: Option<&str>,
-        body: &impl Serialize,
+        secret: &str,
     ) -> Result<T, Failure> {
         let url = self.address.join(path).map_err(Failure::unexpected)?;
-        let body = serde_json::to_vec(body).map_err(Failure::unexpected)?;
-        let mut request = Request::builder()
-            .method(method)
+        let mut value = HeaderValue::try_from(format!("Bearer {secret}"))
+            .map_err(|_| Failure::unexpected("SUITE_SECRET cannot be sent"))?;
+        value.set_sensitive(true);
+        let request = Request::builder()
+            .method(Method::GET)
             .uri(url.as_str())
-            .header(header::CONTENT_TYPE, "application/json");
-        if let Some(secret) = secret {
-            let mut value = HeaderValue::try_from(format!("Bearer {secret}"))
-                .map_err(|_| Failure::unexpected("the client secret is not valid"))?;
-            value.set_sensitive(true);
-            request = request.header(header::AUTHORIZATION, value);
-        }
-        let request = request.body(body).map_err(Failure::unexpected)?;
+            .header(header::AUTHORIZATION, value)
+            .body(Vec::new())
+            .map_err(Failure::unexpected)?;
         let answer = self.send(request).await?;
         match answer.status() {
             status if status.is_success() => {

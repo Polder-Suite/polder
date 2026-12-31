@@ -122,6 +122,13 @@ fn setup() -> Result<()> {
             env = with_variable(&env, &name, &format!("127.0.0.1:{port}"));
         }
     }
+    // Hub and the products know each other by it. A random one from Postgres, so that
+    // xtask needs no dependency. What is set stays.
+    if variable(&env, "SUITE_SECRET").is_none_or(str::is_empty) {
+        let secret = postgres
+            .query("SELECT replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')")?;
+        env = with_variable(&env, "SUITE_SECRET", secret.trim());
+    }
     // In development anybody may make a workspace in Hub. What is set stays.
     if variable(&env, "HUB_OPEN_SIGN_UP").is_none() {
         env = with_variable(&env, "HUB_OPEN_SIGN_UP", "true");
@@ -150,6 +157,10 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
         .arg(format!("polder-{name}"))
         .arg("--")
         .args(arguments);
+    // Passed on as it is, like the rest of the environment.
+    if std::env::var_os("SUITE_SECRET").is_none() {
+        return Err("SUITE_SECRET is not set, run `just setup` first".to_owned());
+    }
     for variable in ["DATABASE_URL", "LISTEN_ADDR"] {
         let source = format!("{}{variable}", product.prefix);
         let value = std::env::var(&source)

@@ -1,5 +1,4 @@
 /** Signing in with Polder Hub, for the screens of a product. */
-import { ApiError } from './api';
 import type { Session } from './session';
 
 export const HUB = 'Polder Hub';
@@ -16,13 +15,6 @@ export function removeSignInHash() {
   window.history.replaceState(null, '', window.location.pathname + window.location.search);
 }
 
-/** Where Hub is. */
-export interface HubLink {
-  name: string;
-  /** A scheme and a host without a slash at the end. */
-  address: string;
-}
-
 /** An answer that says where the browser must go next. */
 export interface Redirect {
   redirect: string;
@@ -32,10 +24,6 @@ export interface Redirect {
 export interface SignedIn {
   session: Session;
   return_to: string;
-}
-
-export function isNotEncrypted(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'not_encrypted';
 }
 
 /** Leaves this app. An object, so that a test can replace it. */

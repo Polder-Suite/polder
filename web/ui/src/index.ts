@@ -7,7 +7,7 @@ export { useProductUrl, type InstalledProduct } from './products';
 export { usePeople, suggestKey, KEY_PATTERN, type Person } from './people';
 export { PeopleList, PeoplePage } from './PeoplePage';
 export { ALL, type Choice } from './permissions';
-export { browser, HUB, isNotEncrypted, type Redirect } from './hub';
+export { browser, HUB, type Redirect } from './hub';
 export { useLinkSecret } from './useLinkSecret';
 export { Gate, useSubmit, type DoorProps } from './shell/Gate';
 export { startApp } from './startApp';

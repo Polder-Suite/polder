@@ -51,11 +51,8 @@ impl Site {
         .unwrap();
         // Only this says that they can sign in again.
         self.sql(
-            "INSERT INTO hub_connection
-                (hub_id, keys, client_id, client_secret, workspace_id)
-             VALUES ('hub_1', '{\"keys\":[]}', 'prd_1', 'secret', 'wsp_1') ON CONFLICT DO NOTHING;
-             INSERT INTO linked_people (person_id, hub_id, subject)
-                SELECT person_id, 'hub_1', person_id FROM local_accounts ON CONFLICT DO NOTHING;",
+            "INSERT INTO linked_people (subject, person_id)
+                SELECT person_id, person_id FROM local_accounts ON CONFLICT DO NOTHING;",
         )
         .await;
         self.sign_in(&format!("per_{key}")).await

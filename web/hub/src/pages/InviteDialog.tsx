@@ -102,7 +102,7 @@ export function InviteDialog({
         <div className="pl-stack">
           {error !== undefined && <ErrorState error={error} />}
           <p>
-            {person.name} is signed out of Polder Hub and cannot sign in to any connected product anymore. Their open
+            {person.name} is signed out of Polder Hub and cannot sign in to any product anymore. Their open
             sessions and personal or agent API tokens stop working in products on the next check.
           </p>
           <p>Service tokens keep working. You can unblock {person.name} later.</p>
@@ -130,7 +130,7 @@ export function InviteDialog({
         {error !== undefined && <ErrorState error={error} />}
         {blocked ? (
           <p>
-            {person.name} is blocked and cannot sign in to Polder Hub or any connected product. Unblock them to allow
+            {person.name} is blocked and cannot sign in to Polder Hub or any product. Unblock them to allow
             sign-in again.
           </p>
         ) : (

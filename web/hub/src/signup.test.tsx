@@ -8,7 +8,7 @@ import { account, entrances, gates, nav, routes } from './routes';
 
 const OPEN = { body: { needed: false, sign_up: true } };
 const CLOSED = { body: { needed: false, sign_up: false } };
-const PRODUCTS = { body: { items: [], next_cursor: null, can_connect: false } };
+const PRODUCTS = { body: { items: [], next_cursor: null } };
 const go = vi.fn();
 
 beforeEach(() => {
@@ -107,14 +107,14 @@ describe('signing up', () => {
   it('comes back to the product that asked', async () => {
     const user = userEvent.setup();
     const redirect = 'https://work.acme.example/signed-in?code=x&state=s';
-    const calls = show('/authorize?client_id=prd_1&state=s', {
+    const calls = show('/authorize?client_id=work&state=s', {
       'POST /v1/sign-up': { status: 201, body: TEST_SESSION },
       'PUT /v1/oauth/authorize': { body: { redirect } },
     });
     await user.click(await screen.findByRole('link', { name: 'Create a workspace' }));
     await fillIn(user);
     await waitFor(() => expect(go).toHaveBeenCalledWith(redirect));
-    expect(calls.at(-1)!.body).toEqual({ client_id: 'prd_1', state: 's' });
+    expect(calls.at(-1)!.body).toEqual({ client_id: 'work', state: 's' });
   });
 });
 

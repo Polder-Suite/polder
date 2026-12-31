@@ -34,7 +34,7 @@ async fn only_someone_signed_in_sees_the_products(pool: PgPool) {
     let sign_in = SignIn::with_products(&ON_CALL, None, products);
     let router = (ON_CALL.router)(pool, sign_in);
 
-    for path in ["/v1/session", "/v1/hub/state"] {
+    for path in ["/v1/session", "/v1/hub"] {
         let answer = send(&router, "GET", path, &[], Value::Null).await;
         assert!(!answer.text.contains("catalog"), "{path}");
     }

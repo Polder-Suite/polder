@@ -5,6 +5,8 @@ use std::net::{IpAddr, SocketAddr};
 use axum::http::Uri;
 use sqlx::postgres::PgConnectOptions;
 
+use crate::auth;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// `DATABASE_URL`
@@ -17,6 +19,44 @@ pub struct Config {
     /// `OPEN_SIGN_UP`, only for Hub: whether anybody can make a workspace. Off unless it
     /// is `true`.
     pub open_sign_up: bool,
+}
+
+const SUITE_SECRET_LENGTH: usize = 32;
+
+/// `SUITE_SECRET`: what Hub and every product know each other by. It is never shown, also
+/// not by `Debug`.
+#[derive(Clone)]
+pub struct SuiteSecret(String);
+
+impl SuiteSecret {
+    /// Without spaces, because it also travels in a header.
+    pub fn new(secret: impl Into<String>) -> Result<Self, ConfigError> {
+        let secret = secret.into();
+        if secret.len() < SUITE_SECRET_LENGTH || !secret.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(ConfigError::SuiteSecret);
+        }
+        Ok(Self(secret))
+    }
+
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::new(std::env::var("SUITE_SECRET").unwrap_or_default())
+    }
+
+    /// Only to send it.
+    pub(crate) fn reveal(&self) -> &str {
+        &self.0
+    }
+
+    /// Comparing hashes takes the same time however much of it is right.
+    pub fn matches(&self, other: &str) -> bool {
+        auth::hash(other) == auth::hash(&self.0)
+    }
+}
+
+impl std::fmt::Debug for SuiteSecret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SuiteSecret(..)")
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -37,6 +77,11 @@ pub enum ConfigError {
          https://hub.acme.example"
     )]
     MissingHub,
+    #[error(
+        "SUITE_SECRET is not set or not valid. Use at least 32 characters without spaces, the \
+         same for Polder Hub and every product. Make one with: openssl rand -hex 32"
+    )]
+    SuiteSecret,
 }
 
 impl Config {
@@ -141,6 +186,26 @@ mod tests {
     fn names_the_missing_variable() {
         let error = load(None, Some("127.0.0.1:4100")).unwrap_err();
         assert_eq!(error, ConfigError::Missing("DATABASE_URL"));
+    }
+
+    #[test]
+    fn the_suite_secret_is_long_and_never_shown() {
+        for wrong in [
+            "",
+            "short",
+            &"x".repeat(31),
+            &format!("{} x", "x".repeat(32)),
+        ] {
+            assert_eq!(
+                SuiteSecret::new(wrong).unwrap_err(),
+                ConfigError::SuiteSecret
+            );
+        }
+        let text = "0123456789abcdef0123456789abcdef";
+        let secret = SuiteSecret::new(text).unwrap();
+        assert!(secret.matches(text));
+        assert!(!secret.matches(&text[1..]));
+        assert!(!format!("{secret:?}").contains(text));
     }
 
     #[test]

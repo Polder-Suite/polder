@@ -18,7 +18,7 @@ use sqlx::PgPool;
 async fn before_the_tables_exist_the_server_is_not_ready(pool: PgPool) {
     let router = (PRODUCT.router)(pool, SignIn::new(&PRODUCT, None));
     let headers = [SAME_SITE, ("cookie", "polder-test=x")];
-    for path in ["/v1/hub/state", "/v1/session"] {
+    for path in ["/v1/session", "/v1/people"] {
         let answer = send(&router, "GET", path, &headers, Value::Null).await;
         assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
         assert_eq!(answer.headers["content-type"], "application/problem+json");

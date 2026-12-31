@@ -9,8 +9,6 @@ export interface Session {
   permissions: string[];
   /** The products of this installation, with this one. */
   products: InstalledProduct[];
-  /** Without this nobody else can sign in. */
-  connected_to_hub: boolean;
 }
 
 export interface SessionValue extends Session {

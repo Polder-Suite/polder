@@ -1,14 +1,14 @@
 //! Blocking and unblocking people in Hub, and ending their access in connected products.
 
 use axum::http::StatusCode;
-use polder_core::hub;
+use polder_core::{config::SuiteSecret, hub};
 use polder_testing::{Answer, send};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
     product::WORK,
-    world::{Browser, PASSWORD, Server, assert_code},
+    world::{Browser, PASSWORD, SECRET, Server, assert_code},
 };
 
 async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
@@ -16,12 +16,14 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
     let work = Server::product(pool, &WORK, 4001, &hub).await;
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
-    noor.connect(&work, &hub).await;
+    noor.sign_in(&work, &hub).await;
     let eva = noor.invite(&hub, "eva", &["products:use"]).await;
-    noor.give(&work, "eva", json!({ "permissions": ["people:read"] }))
-        .await;
     eva.sign_in(&work, &hub).await;
     (hub, work, noor, eva)
+}
+
+fn secret() -> SuiteSecret {
+    SuiteSecret::new(SECRET).unwrap()
 }
 
 async fn make_token(
@@ -123,7 +125,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
 
     // Product worker checks Hub and revokes Eva's session, personal and agent tokens.
     assert!(eva.is_in(&work).await);
-    let newly_blocked = hub::check_blocked(&work.pool, &hub.address())
+    let newly_blocked = hub::check_blocked(&work.pool, &hub.address(), &secret())
         .await
         .unwrap();
     assert_eq!(newly_blocked, 1);
@@ -143,7 +145,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
 
     // Calling again is a no-op.
     assert_eq!(
-        hub::check_blocked(&work.pool, &hub.address())
+        hub::check_blocked(&work.pool, &hub.address(), &secret())
             .await
             .unwrap(),
         0
@@ -159,7 +161,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
         json!([])
     );
     assert_eq!(
-        hub::check_blocked(&work.pool, &hub.address())
+        hub::check_blocked(&work.pool, &hub.address(), &secret())
             .await
             .unwrap(),
         0
@@ -179,12 +181,12 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
 
 #[sqlx::test(migrations = false)]
 async fn an_unreachable_or_empty_hub_locks_nobody_out(pool: PgPool) {
-    let (hub, work, _, eva) = world(&pool).await;
+    let (_hub, work, _, eva) = world(&pool).await;
     let eva_work_token = make_token(&eva, &work, "person", "Eva Work", "people:read").await;
 
     // Unreachable Hub leaves sessions and tokens untouched.
     assert!(
-        hub::check_blocked(&work.pool, "http://127.0.0.1:9")
+        hub::check_blocked(&work.pool, "http://127.0.0.1:9", &secret())
             .await
             .is_err()
     );
@@ -195,52 +197,25 @@ async fn an_unreachable_or_empty_hub_locks_nobody_out(pool: PgPool) {
     );
 
     // Even if Hub returned no people (e.g. broken database), nobody gets locked out.
-    let hub_id = work.text("SELECT hub_id FROM hub_connection").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let stub_url = format!("http://{}", listener.local_addr().unwrap());
-    let (id_for_disc, id_for_people) = (hub_id.clone(), hub_id.clone());
-    let stub = axum::Router::new()
-        .route(
-            "/.well-known/openid-configuration",
-            axum::routing::get({
-                let issuer = stub_url.clone();
-                move || {
-                    let (issuer, id) = (issuer.clone(), id_for_disc.clone());
-                    async move {
-                        axum::Json(json!({
-                            "polder_hub_id": id,
-                            "issuer": issuer,
-                            "authorization_endpoint": format!("{issuer}/authorize"),
-                            "token_endpoint": format!("{issuer}/v1/oauth/token"),
-                            "jwks_uri": format!("{issuer}/v1/oauth/keys"),
-                            "response_types_supported": ["code"],
-                            "subject_types_supported": ["public"],
-                            "id_token_signing_alg_values_supported": ["EdDSA"],
-                        }))
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/connect/people",
-            axum::routing::get(move || {
-                let id = id_for_people.clone();
-                async move { axum::Json(json!({ "hub_id": id, "people": [] })) }
-            }),
-        )
-        .route(
-            "/v1/oauth/keys",
-            axum::routing::get(|| async { axum::Json(json!({ "keys": [] })) }),
-        );
+    let stub = axum::Router::new().route(
+        "/v1/suite/people",
+        axum::routing::get(|| async { axum::Json(json!({ "people": [] })) }),
+    );
     let task = tokio::spawn(async move {
         axum::serve(listener, stub).await.unwrap();
     });
-    assert_eq!(hub::check_blocked(&work.pool, &stub_url).await.unwrap(), 0);
+    assert_eq!(
+        hub::check_blocked(&work.pool, &stub_url, &secret())
+            .await
+            .unwrap(),
+        0
+    );
     task.abort();
     assert!(eva.is_in(&work).await);
     assert_eq!(
         token_status(&work, "/v1/people", &eva_work_token).await,
         StatusCode::OK
     );
-    let _ = hub;
 }

@@ -9,7 +9,6 @@ import { Link, matchPath, usePath, type Route } from '../router';
 import { useSession } from '../session';
 import { SignInSettingsPage } from '../SignInSettingsPage';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
-import { ConnectNotice } from './ConnectNotice';
 import { PersonMenu } from './PersonMenu';
 import { ProductMenu } from './ProductMenu';
 
@@ -126,7 +125,6 @@ export function Layout({ product, productName, nav, routes, account = PRODUCT_AC
           ))}
         </nav>
         <main className="pl-main" id="main" ref={main} tabIndex={-1}>
-          <ConnectNotice />
           {page}
         </main>
       </div>

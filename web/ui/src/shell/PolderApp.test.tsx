@@ -6,7 +6,6 @@ import { browser } from '../hub';
 import { mockApi, TEST_SESSION } from '../testing';
 import { PolderApp } from './PolderApp';
 
-const HUB = { name: 'Polder Hub', address: 'https://hub.acme.example' };
 const NEXT = { body: { redirect: 'https://hub.acme.example/authorize?client_id=prd_1' } };
 const routes = [
   { path: '/', render: () => <h1>Alerts</h1> },
@@ -26,7 +25,6 @@ describe('sign-in state', () => {
     const user = userEvent.setup();
     mockApi({
       'GET /v1/session': { body: TEST_SESSION },
-      'GET /v1/hub/state': { body: { hub: HUB, state: 'connected' } },
       'GET /v1/alerts': { status: 401 },
       'POST /v1/hub/sign-in': NEXT,
     });
@@ -39,7 +37,7 @@ describe('sign-in state', () => {
     await screen.findByText('You are signed out. Sign in again to continue.');
     expect(window.location.pathname).toBe('/schedules');
 
-    await user.click(screen.getByRole('button', { name: 'Sign in with Polder Hub' }));
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith(NEXT.body.redirect));
   });
 
@@ -47,7 +45,6 @@ describe('sign-in state', () => {
     const user = userEvent.setup();
     mockApi({
       'GET /v1/session': { body: TEST_SESSION },
-      'GET /v1/hub/state': { body: { hub: HUB, state: 'connected' } },
       'DELETE /v1/session': { status: 204 },
     });
     window.history.replaceState(null, '', '/');

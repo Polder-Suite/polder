@@ -8,18 +8,9 @@ import { account, entrances, gates, nav, routes } from './routes';
 
 const ADMIN = { ...TEST_SESSION, permissions: ['products:use', 'people:read', 'people:write', 'accounts:write'] };
 const PERSON = { ...TEST_SESSION, permissions: ['products:use'] };
-const PRODUCT = {
-  id: 'prd_1',
-  name: 'Polder Work',
-  address: 'https://work.acme.example',
-  last_sign_in_at: '2026-12-31T12:00:00Z',
-  approved_by: 'Noor Bakker',
-  approved_at: '2026-12-31T11:00:00Z',
-  last_contact_at: '2026-12-31T12:00:00Z',
-};
-const ASK = '/connect?name=Polder+Work&address=https%3A%2F%2Fwork.acme.example&state=s&challenge=c';
+const PRODUCT = { id: 'work', name: 'Polder Work', address: 'https://work.acme.example' };
 const go = vi.fn();
-const list = (can_connect: boolean) => ({ body: { items: [PRODUCT], next_cursor: null, can_connect } });
+const list = (items: unknown[]) => ({ body: { items, next_cursor: null } });
 
 beforeEach(() => {
   go.mockReset();
@@ -44,44 +35,8 @@ function show(address: string, session: Reply, others: Record<string, Reply> = {
   return calls;
 }
 
-describe('connecting a product', () => {
-  it('shows who asks, and goes back with the approval', async () => {
-    const user = userEvent.setup();
-    const redirect = 'https://work.acme.example/signed-in?code=x&state=s';
-    const calls = show(ASK, { body: ADMIN }, { 'PUT /v1/products/approve': { body: { redirect } } });
-    await screen.findByRole('heading', { name: 'Connect Polder Work?' });
-    screen.getByText('https://work.acme.example');
-    // Nothing happens before someone decides.
-    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
-    await user.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() => expect(go).toHaveBeenCalledWith(redirect));
-    expect(calls.at(-1)!.body).toEqual({
-      name: 'Polder Work',
-      address: 'https://work.acme.example',
-      state: 's',
-      challenge: 'c',
-      accept_http: false,
-    });
-  });
-
-  it('stays here when someone refuses', async () => {
-    const user = userEvent.setup();
-    const calls = show(ASK, { body: ADMIN });
-    await user.click(await screen.findByRole('button', { name: 'Refuse' }));
-    await screen.findByText(/You refused Polder Work/);
-    expect(go).not.toHaveBeenCalled();
-    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
-  });
-
-  it('does not offer it to someone who is not an administrator', async () => {
-    show(ASK, { body: PERSON });
-    await screen.findByText(/Only an administrator of Polder Hub can connect Polder Work/);
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-  });
-});
-
 describe('signing in to a product', () => {
-  const asked = '/authorize?client_id=prd_1&state=s';
+  const asked = '/authorize?client_id=work&state=s';
   it('asks for a password only when there is no session, and then goes on', async () => {
     const user = userEvent.setup();
     const redirect = 'https://work.acme.example/signed-in?code=x&state=s';
@@ -93,7 +48,7 @@ describe('signing in to a product', () => {
     await user.type(screen.getByLabelText('Password'), 'correct horse battery');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith(redirect));
-    expect(calls.at(-1)!.body).toEqual({ client_id: 'prd_1', state: 's' });
+    expect(calls.at(-1)!.body).toEqual({ client_id: 'work', state: 's' });
   });
 
   it('shows a mistake here and sends nobody anywhere', async () => {
@@ -105,32 +60,27 @@ describe('signing in to a product', () => {
 });
 
 describe('the products', () => {
-  it('warns before it removes one', async () => {
-    const user = userEvent.setup();
-    const calls = show('/', { body: ADMIN }, {
-      'GET /v1/products': list(true),
-      'DELETE /v1/products/prd_1': { status: 204 },
-    });
-    await user.click(await screen.findByRole('button', { name: 'Remove Polder Work' }));
-    screen.getByText(/sign-in command/);
-    await user.click(screen.getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(calls.some((call) => call.method === 'DELETE')).toBe(true));
-  });
-
-  it('shows someone else only where they can go', async () => {
-    show('/', { body: PERSON }, { 'GET /v1/products': list(false) });
+  it('opens each one, signing in there', async () => {
+    show('/', { body: PERSON }, { 'GET /v1/products': list([PRODUCT]) });
     const open = await screen.findByRole('link', { name: 'Open Polder Work' });
     expect(open.getAttribute('href')).toBe('https://work.acme.example/#sign-in');
-    expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'People' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Invite colleagues' })).toBeNull();
   });
 
-  it('gives an administrator of another workspace no way to remove one, but a way to invite', async () => {
-    show('/', { body: ADMIN }, { 'GET /v1/products': list(false) });
-    await screen.findByRole('link', { name: 'Open Polder Work' });
-    expect(screen.getByRole('link', { name: 'Invite colleagues' }).getAttribute('href')).toBe('/people');
-    expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
-    expect(screen.queryByText('Approved by')).toBeNull();
+  it('gives an administrator a way to invite', async () => {
+    show('/', { body: ADMIN }, { 'GET /v1/products': list([PRODUCT]) });
+    const invite = await screen.findByRole('link', { name: 'Invite colleagues' });
+    expect(invite.getAttribute('href')).toBe('/people');
+  });
+
+  it('says that the addresses are not set on the server', async () => {
+    show('/', { body: ADMIN }, { 'GET /v1/products': list([]) });
+    await screen.findByText(/addresses of the products are not set on the server/);
+  });
+
+  it('says when they cannot be loaded', async () => {
+    const reply = { status: 500, body: { code: 'internal_error', title: 'Broken', fix: 'Wait' } };
+    show('/', { body: PERSON }, { 'GET /v1/products': reply });
+    expect((await screen.findByRole('alert')).textContent).toContain('Broken');
   });
 });

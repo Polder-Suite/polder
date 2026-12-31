@@ -87,11 +87,6 @@ impl Manager {
         }
     }
 
-    /// For what changes how everybody signs in.
-    pub fn require_all(&self) -> Result<(), ApiError> {
-        self.require_covers(&None)
-    }
-
     /// Accounts, tokens of other people and tokens of services.
     pub(crate) fn require_manage(&self) -> Result<(), ApiError> {
         if covers(&self.permissions, &Some(vec![MANAGE.to_owned()])) {
@@ -254,8 +249,7 @@ pub(crate) async fn check_someone_stays(
             JOIN people p ON p.id = a.person_id
             LEFT JOIN linked_people l ON l.person_id = p.id
             WHERE p.workspace_id = $1 AND p.id <> $2
-              AND (a.password_hash IS NOT NULL
-                   OR l.hub_id = (SELECT hub_id FROM hub_connection))
+              AND (a.password_hash IS NOT NULL OR l.person_id IS NOT NULL)
               AND (a.permissions IS NULL OR ($3 AND $4 = ANY (a.permissions))))",
     )
     .bind(workspace_id)
@@ -300,10 +294,6 @@ async fn remove_account(
         .execute(&mut *transaction)
         .await?;
     sqlx::query("DELETE FROM local_accounts WHERE person_id = $1")
-        .bind(&target.person_id)
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::query("UPDATE linked_people SET removed_at = now() WHERE person_id = $1")
         .bind(&target.person_id)
         .execute(&mut *transaction)
         .await?;

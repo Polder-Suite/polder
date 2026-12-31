@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    routing::{delete, get, post, put},
+    routing::{get, post, put},
 };
 use polder_core::{
     server::{self, Product},
@@ -29,7 +29,7 @@ use sqlx::PgPool;
 #[allow_missing = true]
 struct Web;
 
-/// To sign in to the connected products. An administrator has all permissions, and
+/// To sign in to the products. An administrator has all permissions, and
 /// everybody else only this one.
 const USE: &str = "products:use";
 
@@ -45,17 +45,13 @@ pub const PRODUCT: Product = Product {
 pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     let api = Router::new()
         .route("/products", get(products::list))
-        .route("/products/approve", put(products::approve))
-        .route("/products/people", get(products::visitors))
-        .route("/products/{id}", delete(products::remove))
         .route("/oauth/authorize", put(oauth::authorize))
         .merge(blocking::routes())
         .merge(login::routes())
         .merge(links::routes());
-    // The servers of the products call these. Each checks the code or the secret itself.
+    // The servers of the products call these. Each checks the secret itself.
     let public = Router::new()
-        .route("/connect", post(products::connect))
-        .route("/connect/people", get(products::people))
+        .route("/suite/people", get(products::people))
         .route("/oauth/token", post(oauth::token))
         .route("/oauth/keys", get(oauth::keys))
         .merge(login::public_routes())

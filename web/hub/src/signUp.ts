@@ -1,7 +1,7 @@
 export const SIGN_UP_PATH = '/sign-up';
 
 /** Pages that a product sent someone to, which they must still reach after signing up. */
-const KEPT = ['/authorize', '/connect'];
+const KEPT = ['/authorize'];
 const STORED = 'polder.hub.workspace';
 
 export function signUpLink(path: string, search: URLSearchParams): string {

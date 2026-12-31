@@ -16,7 +16,7 @@ use polder_core::{
     error::ApiError,
     http::{Body, check_key, check_name},
     password, people,
-    sign_in::{self, Account, Login, SignIn, setup_needed},
+    sign_in::{self, Account, Login, SignIn},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -42,8 +42,8 @@ async fn get_setup(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
 ) -> Result<Json<Value>, ApiError> {
-    let needed = setup_needed(&pool).await?;
-    let sign_up = !needed && sign_in.is_sign_up_allowed();
+    let needed = sign_in.setup_needed(&pool).await?;
+    let sign_up = sign_in.is_sign_up_allowed();
     Ok(Json(json!({ "needed": needed, "sign_up": sign_up })))
 }
 
@@ -64,7 +64,7 @@ async fn set_up(
     Body(new): Body<NewAccount>,
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
-    if !setup_needed(&pool).await? {
+    if !sign_in.setup_needed(&pool).await? {
         return Err(already_set_up());
     }
     // The right code always works, so nobody can block setup with wrong ones.
@@ -98,10 +98,6 @@ async fn set_up(
     }
     // It can exist already, because the `token` command makes it too.
     let workspace_id = people::ensure_workspace(&mut transaction, workspace).await?;
-    sqlx::query("UPDATE installation SET home_workspace_id = $1")
-        .bind(&workspace_id)
-        .execute(&mut *transaction)
-        .await?;
     let first = First {
         workspace_id,
         workspace,
@@ -174,7 +170,7 @@ async fn sign_up(
     Body(new): Body<SignUp>,
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
-    if !sign_in.is_sign_up_allowed() || setup_needed(&pool).await? {
+    if !sign_in.is_sign_up_allowed() {
         return Err(ApiError::forbidden(
             "sign_up_closed",
             "Making a new workspace is not possible on this Hub",
@@ -345,7 +341,7 @@ async fn change_password(
 fn already_set_up() -> ApiError {
     ApiError::conflict(
         "already_set_up",
-        "The first account already exists",
-        "Sign in with that account",
+        "There is nothing to set up",
+        "Sign in, or sign up when this Hub allows that",
     )
 }

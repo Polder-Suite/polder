@@ -31,8 +31,11 @@ macro_rules! product {
     };
 }
 
-pub const WORK: Product = product!("Test Work", "test-work");
-pub const CATALOG: Product = product!("Test Catalog", "test-catalog");
+// The commands of the real ones, because Hub knows its products by them.
+pub const ON_CALL: Product = product!("Test On-call", "polder-on-call");
+pub const CATALOG: Product = product!("Test Catalog", "polder-catalog");
+pub const WORK: Product = product!("Test Work", "polder-work");
+pub const DOCS: Product = product!("Test Docs", "polder-docs");
 
 fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     server::router(pool, sign_in, Router::new(), NoTools)

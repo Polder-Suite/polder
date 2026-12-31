@@ -40,8 +40,7 @@ struct ListedPerson {
     sign_in: String,
     /// Of an open invitation, or an open link for a new password.
     link_expires_at: Option<DateTime<Utc>>,
-    /// Is known in Polder Hub. Someone with an account who is not still has to show once
-    /// who they are there.
+    /// Is known in Polder Hub.
     linked: bool,
 }
 
@@ -59,8 +58,7 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
             CASE WHEN a.person_id IS NOT NULL THEN 'active'
                  WHEN l.person_id IS NOT NULL THEN 'invited'
                  ELSE 'none' END AS sign_in,
-            EXISTS (SELECT 1 FROM linked_people i JOIN hub_connection h ON h.hub_id = i.hub_id
-                WHERE i.person_id = p.id) AS linked
+            EXISTS (SELECT 1 FROM linked_people i WHERE i.person_id = p.id) AS linked
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()

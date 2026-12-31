@@ -25,7 +25,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::{
     audit,
     auth::{self, Actor, ActorKind, NewToken},
-    config,
+    config::{self, SuiteSecret},
     error::ApiError,
     limiter::Limiter,
     password,
@@ -44,8 +44,9 @@ pub struct SignIn {
     pub product: &'static Product,
     /// For example `https://on-call.acme.example`.
     public_url: Option<String>,
-    /// For the menu in the screens.
+    /// For the menu in the screens. In Hub those with an address are its products.
     products: Vec<InstalledProduct>,
+    suite_secret: OnceLock<SuiteSecret>,
     setup_code: OnceLock<String>,
     open_sign_up: AtomicBool,
     pub limiter: Limiter,
@@ -66,6 +67,7 @@ impl SignIn {
             product,
             public_url,
             products,
+            suite_secret: OnceLock::new(),
             setup_code: OnceLock::new(),
             open_sign_up: AtomicBool::new(false),
             limiter: Limiter::default(),
@@ -81,15 +83,43 @@ impl SignIn {
         self.open_sign_up.load(Ordering::Relaxed)
     }
 
+    /// `SUITE_SECRET`. Set it before the server answers.
+    pub fn use_suite_secret(&self, secret: SuiteSecret) {
+        // Set once, so a second call changes nothing.
+        let _ = self.suite_secret.set(secret);
+    }
+
+    pub fn suite_secret(&self) -> Result<&SuiteSecret, ApiError> {
+        self.suite_secret
+            .get()
+            .ok_or_else(|| ApiError::internal("SUITE_SECRET is not set"))
+    }
+
+    /// The products of this installation, see [`crate::suite`].
+    pub fn products(&self) -> &[InstalledProduct] {
+        &self.products
+    }
+
+    /// Only for Hub. With sign-up open the first person signs up like everyone, and
+    /// without it they need the setup code.
+    pub async fn setup_needed(&self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+        if self.is_sign_up_allowed() {
+            return Ok(false);
+        }
+        sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM local_accounts)")
+            .fetch_one(pool)
+            .await
+    }
+
     /// Where people sign in, from `HUB_URL`.
     pub(crate) fn hub_url(&self) -> Option<&str> {
         suite::hub_url(&self.products)
     }
 
-    /// Only for Hub. Makes the setup code when nobody can sign in yet. Call it when the
-    /// tables are ready, until then setup answers that the server is starting.
+    /// Only for Hub. Makes the setup code when setup is needed. Call it when the tables are
+    /// ready, until then setup answers that the server is starting.
     pub async fn prepare_setup(&self, pool: &PgPool) -> Result<Option<&str>, sqlx::Error> {
-        if !setup_needed(pool).await? {
+        if !self.setup_needed(pool).await? {
             return Ok(None);
         }
         let code = new_setup_code()?;
@@ -245,13 +275,6 @@ pub fn browser_guess_key(session_id: &str) -> Vec<u8> {
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new().route("/session", get(get_session).delete(log_out))
-}
-
-/// Whether there is no account at all.
-pub async fn setup_needed(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM local_accounts)")
-        .fetch_one(pool)
-        .await
 }
 
 #[derive(Deserialize)]

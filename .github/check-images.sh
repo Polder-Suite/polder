@@ -29,14 +29,19 @@ docker run --detach --name "$run-postgres" --network "$run" \
 # Over TCP, because the temporary first-start server only uses the socket.
 wait_for docker exec "$run-postgres" pg_isready -h 127.0.0.1 -U polder
 
+# The same for Hub and every product.
+secret="check-images-0123456789abcdef0123456789"
+
 for product in "${products[@]}"; do
   database="polder_${product//-/_}"
-  extra=()
+  # Hub is checked with sign-up closed, so that the setup code is covered.
+  extra=(--env OPEN_SIGN_UP=false)
   if [ "$product" != hub ]; then
     extra=(--env HUB_URL="http://$run-hub:4100")
   fi
   docker run --detach --name "$run-$product" --network "$run" --publish 127.0.0.1::4100 \
     --env DATABASE_URL="postgres://polder:polder@$run-postgres:5432/$database" \
+    --env SUITE_SECRET="$secret" \
     "${extra[@]}" \
     "ghcr.io/polder-suite/polder-$product:$tag" >/dev/null
 done
@@ -44,12 +49,9 @@ done
 for product in "${products[@]}"; do
   container="$run-$product"
   address="http://$(docker port "$container" 4100/tcp | head -n 1)"
-  expected="connect this product to Polder Hub"
-  if [ "$product" = hub ]; then
-    expected="setup code"
-  fi
   if ! wait_for curl --fail --silent --max-time 5 "$address/health" ||
-    ! wait_for sh -c "docker logs '$container' 2>&1 | grep -q '$expected'"; then
+    { [ "$product" = hub ] &&
+      ! wait_for sh -c "docker logs '$container' 2>&1 | grep -q 'setup code'"; }; then
     docker logs "$container" >&2
     exit 1
   fi

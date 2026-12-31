@@ -46,7 +46,7 @@ Errors follow RFC 9457 and always say how to fix the problem, because agents rea
 
 Every request has one actor: a person, an agent or a service. The audit log always shows which one, and for whom it acted.
 
-- **People** sign in through OpenID Connect, or with a local account when a product runs alone.
+- **People** sign in through Polder Hub, with OpenID Connect.
 - **Agents** sign in to MCP with OAuth. They can never do more than the person they act for.
 - **Services** such as a CI pipeline use a token that belongs to the workspace, not to a person.
 
@@ -59,30 +59,23 @@ Polder Hub holds the logins for the whole installation. It is our own small Rust
 | Every installation | Polder Hub (required), using OpenID Connect code flow with PKCE |
 | Later | Outside identity managers (GitHub, Google, Microsoft) configured once in Polder Hub |
 
-- **Each product requires `HUB_URL`.** Without it, a product refuses to start.
+- **One secret joins the suite.** Hub and every product get the same `SUITE_SECRET`. Products have `HUB_URL`, and Hub has the address of each product. There is nothing to approve or connect.
+- **The products are fixed.** Their client ids are `on-call`, `catalog`, `work` and `docs`. The only redirect URI is the configured address with `/signed-in`.
 - **Once signed in, products do not wait for Hub.** Alerts, escalations, workers, API tokens and open sessions keep working when Hub is down.
-- **A person is recognized by Hub's installation id and subject,** never by key, name or email alone. The issuer is still checked strictly against the current `HUB_URL`, so Hub can move to a new address without breaking links while a different Hub at the same address is refused.
-- **Permissions stay in each product.** Hub knows only who people are and which products they have been seen in.
-- **One installation can hold several workspaces.** The workspace of the first setup is the home workspace. Only it connects and removes products, and every workspace uses them. With `OPEN_SIGN_UP=true` on Hub, anybody can make a new workspace.
-- **Each workspace stays by itself.** The ID token names the Hub workspace (`polder_workspace_id`, `polder_workspace`) and whether the person has all permissions there (`polder_admin`). A product makes a local workspace at the first sign-in from it, and never takes over one that only has the same name. In such a workspace, administrators get all permissions, and others everything except `accounts:write` and `people:write` until someone changes that.
-- **Upgrading an existing product:** a product with accounts from before Hub asks an existing administrator to prove their old key and password once when connecting to Hub. Other unlinked people can claim their existing account with their old password once after signing in at Hub, until an administrator removes the old hashes.
-- **Connected products get their own token,** with only the permissions that connection needs. When one asks something for a person, it passes along who that is.
+- **A person is recognized by their subject in Hub,** never by key, name or email.
+- **Permissions stay in each product.** Hub knows only who people are.
+- **Each workspace stays by itself.** The ID token names the Hub workspace and whether the person has all permissions there. A product makes its own workspace at the first sign-in from it, and never takes over one with the same name. Administrators get all permissions, and others everything except `accounts:write` and `people:write` until someone changes that.
 
 Calls on every product:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/hub/state` | Says whether the product is `new`, `has_accounts` or `connected`, and returns Hub's address |
-| `POST /v1/hub/connect` | Starts connecting the product to Hub (with old key and password if `has_accounts`) |
 | `POST /v1/hub/sign-in` | Starts signing in through Hub with PKCE and state |
-| `POST /v1/hub/finish` | Exchanges the authorization code with Hub and signs in, or returns `unknown` |
-| `POST /v1/hub/claim-account` | Claims an existing pre-Hub account using its old password once |
-| `POST /v1/hub/new-account` | Creates a new account when everybody in Hub is allowed in |
-| `GET /v1/hub` | Shows Hub settings, unlinked accounts, remaining old passwords, and in `can_connect` whether you can connect the product again |
-| `PUT /v1/hub/everyone` | Sets default permissions for everybody of your workspace in Hub, or `null` to require explicit access |
-| `DELETE /v1/hub/old-passwords` | Deletes all remaining pre-Hub password hashes |
-| `GET /v1/hub/people` | Lists the people of your workspace in Hub (subject, key, name) and whether they have access here |
-| `PUT /v1/hub/people/{subject}` | Gives a Hub person access here, or updates their permissions |
+| `POST /v1/hub/finish` | Exchanges the authorization code with Hub and signs in |
+| `GET /v1/hub` | Shows Hub's address and what everybody of your workspace may do (`everyone_permissions`) |
+| `PUT /v1/hub/everyone` | Sets that, or `null` to let in only people who were given access |
+| `GET /v1/hub/people` | Lists the people of your workspace in Hub and whether they have access here |
+| `PUT /v1/hub/people/{subject}` | Gives a Hub person access here, or changes their permissions |
 | `DELETE /v1/people/{key}/sign-in` | Takes away a person's access here, ending their sessions and personal/agent tokens |
 | `POST /v1/sign-in-links/use` | Uses a single-use emergency link printed on the server when Hub is lost |
 | `GET /v1/session` | Shows who is signed in, in which workspace and with which permissions, and the products of this installation |
@@ -95,7 +88,7 @@ Calls on Polder Hub:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/setup` | Says whether Hub's first account still has to be made (`needed`), and whether anybody can sign up (`sign_up`) |
+| `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), and whether anybody can sign up (`sign_up`) |
 | `POST /v1/setup` | Makes Hub's first account, with a code from the server log, and signs in |
 | `POST /v1/sign-up` | Makes a new workspace and its first person (`workspace`, `key`, `name`, `password`), and signs in. `sign_up_closed` when that is off, `workspace_taken` when the name exists in any case. Needs no token and is rate limited. |
 | `POST /v1/session` | Signs in to Hub with a password. Send `workspace` when the key exists in several. |
@@ -107,14 +100,10 @@ Calls on Polder Hub:
 | `GET /v1/people/blocked` | Lists blocked people in Hub |
 | `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens |
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
-| `GET /v1/products` | Lists connected products, and in `can_connect` whether you can connect them |
-| `PUT /v1/products/approve` | Approves a product connection (administrators of the home workspace only) |
-| `GET /v1/products/people` | Lists which products each person has been seen in |
-| `DELETE /v1/products/{id}` | Removes a connected product (administrators of the home workspace only) |
-| `POST /v1/connect` | Exchanges a one-time approval code for product credentials |
-| `GET /v1/connect/people` | Returns the minimal list of people of all workspaces (subject, key, name, workspace_id, blocked) to a connected product |
+| `GET /v1/products` | Lists the products of this installation (`id`, `name`, `address`) |
+| `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `workspace_id`, `blocked`) |
 | `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
-| `PUT /v1/oauth/authorize` | Issues an authorization code for a connected product |
+| `PUT /v1/oauth/authorize` | Issues an authorization code for a product |
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
 | `GET /v1/oauth/keys` | Returns Hub's public signing keys (JWKS) |
 
@@ -138,8 +127,8 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 
 | Data | Kept in |
 | --- | --- |
-| Password, invitations, connected products | Polder Hub |
-| Name, key | Polder Hub, copied into each product when access is given or linked |
+| Password, invitations | Polder Hub |
+| Name, key | Polder Hub, copied into each product at the first sign-in or when access is given |
 | Email | Each product (optional) |
 | Roles and permissions | Each product, for itself |
 | Phone numbers and notification choices | On-call only |
@@ -154,8 +143,8 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 
 Polder Hub is our own small, required program written in Rust. It does not include Rauthy.
 
-- **Hub knows people and which products are connected.** It signs OpenID Connect ID tokens with Ed25519 keys stored in Postgres so keys survive container restarts.
-- **Products speak OpenID Connect (authorization code flow with PKCE)** and check ID tokens against Hub's stored public keys and installation id.
+- **Hub signs OpenID Connect ID tokens** with Ed25519 keys stored in Postgres so keys survive container restarts.
+- **Products speak OpenID Connect (authorization code flow with PKCE)** and check ID tokens against the public keys that Hub publishes.
 - **Outside identity managers** (GitHub first, later Google and Microsoft) are planned as sign-in methods inside Hub, so teams configure them once instead of per product.
 
 ### Asking and telling

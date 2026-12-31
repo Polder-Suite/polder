@@ -45,7 +45,7 @@ just run hub
 just run on-call
 ```
 
-Open the address that Hub prints first. It asks for the setup code from the same output, and then you make your account. After that, open the address of On-call and choose "Connect to Polder Hub" to approve it in Hub. `just run catalog` starts Catalog, `just run work` starts Work and `just run docs` starts Docs in the same way.
+Open the address of Hub and make your account. The address is `HUB_LISTEN_ADDR` in `.env`. Then open On-call and sign in: there is nothing to connect. `just run catalog`, `just run work` and `just run docs` start the other products in the same way.
 
 ## Development
 
@@ -60,9 +60,9 @@ While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGE
 
 ### Open the screens
 
-Start Hub first with `just run hub`, then start the products you want with `just run on-call`, `just run catalog`, `just run work` or `just run docs`. Open the address from `HUB_LISTEN_ADDR`, `LISTEN_ADDR`, `CATALOG_LISTEN_ADDR`, `WORK_LISTEN_ADDR` or `DOCS_LISTEN_ADDR` in `.env`. The first time, Hub asks for the setup code that it prints in its log, and you make your account. Products have no setup code of their own: on first visit, choose "Connect to Polder Hub" and approve the product in Hub.
+Start Hub with `just run hub`, then the products you want. Their addresses are in `.env`. `just setup` lets anybody sign up, so make your account on the sign-up page of Hub.
 
-Other people get an account in Hub through an invitation. Add someone on the People page in Hub, choose "Invite", and pass on the link that you get. It works once, for 7 days. Then give them access on the People page of each product they need.
+To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. It works once, for 7 days. Whoever has an account in your workspace can then sign in to every product. In each product you can change what they may do.
 
 To work on the screens, keep the product running and start a development server that reloads on every change:
 
@@ -75,13 +75,15 @@ It opens on port 5173, 5174 for `catalog`, 5175 for `work` or 5176 for `docs`, a
 
 ### Running Polder Hub
 
-The account that does the first setup makes the home workspace. To let anybody make a workspace of their own, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`, which `just setup` sets to `true` for development). It is off by default. Only administrators of the home workspace connect and remove products, and every workspace uses them without seeing the others.
+Hub and every product need the same `SUITE_SECRET`: at least 32 characters without spaces, for example from `openssl rand -hex 32`. Anyone who has it can read the list of people and pose as a product, so keep it private. `just setup` writes one to `.env`.
 
-Every product requires `HUB_URL`, pointing to the public address of Polder Hub (for example `https://hub.acme.example`). `just run` fills this in from `.env`. Products refuse to start without it.
+Every product needs `HUB_URL`, the address where people open Hub. Hub needs the address of each product you run, in `ON_CALL_URL`, `CATALOG_URL`, `WORK_URL` and `DOCS_URL`. It only sends people back to those addresses. `just run` fills all of this in.
 
-In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`), and `just run hub` maps them to `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`. When running Hub directly or as a container image, set `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`. If Hub is moved to a new public address, update `HUB_URL` on each product and `PUBLIC_URL` on Hub; people stay linked because products recognize Hub by its installation id as well as its current issuer address.
+To let anybody make a workspace, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`). It is off by default, and then Hub prints a setup code in its log for the first account. Workspaces do not see each other.
 
-If Hub is ever lost, an operator can print a single-use sign-in link on the server for an existing administrator of a product:
+In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). Running Hub directly or as an image, use `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`.
+
+If Hub is lost, whoever runs a server can print a link that signs in someone with all permissions once:
 
 ```
 just run on-call sign-in noor
@@ -99,7 +101,7 @@ It is a scheme and a host, with a port if there is one, and no path. Every produ
 
 ### Links to the other products
 
-The name at the top left opens a menu with your products, and what comes later. Tell each program where they are:
+The name at the top left opens a menu with your products. Give every program the same addresses:
 
 ```
 HUB_URL=https://hub.acme.example
@@ -109,9 +111,7 @@ WORK_URL=https://work.acme.example
 DOCS_URL=https://docs.acme.example
 ```
 
-`HUB_URL` is required for products and has the same form as `PUBLIC_URL`. The product addresses are optional and ignore the address of the product that answers, so you can give the same list to each. They are only for links in the product switcher: the servers do not contact each other (only Hub is called for signing in and listing people). With an address for Catalog, On-call also links the services in alerts and incidents to it.
-
-`just run` fills these in from `.env`. Set one yourself to use another address, or leave it empty to hide that product.
+They have the same form as `PUBLIC_URL`, and a program ignores its own. In a product the addresses of other products are only for links. `just run` fills these in from `.env`. Set one yourself to use another address, or leave it empty to hide that product.
 
 ### Try the API
 
@@ -157,7 +157,7 @@ docker buildx bake
 .github/check-images.sh
 ```
 
-An image needs `DATABASE_URL` and listens on port 4100. Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). Every product image also needs `HUB_URL` set to Hub's public address; Hub itself does not. The connection to Postgres is not encrypted, so keep it on a private network.
+An image needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
 
 ## Contributing
 

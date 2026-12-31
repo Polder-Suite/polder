@@ -5,17 +5,17 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
-    product::{CATALOG, WORK},
-    world::{Browser, PASSWORD, Server, assert_code, redirect},
+    product::{CATALOG, DOCS, ON_CALL, WORK},
+    world::{Browser, PASSWORD, Server, assert_code},
 };
 
-/// Noor set up Hub in "acme" and connected Work. Hub lets anybody sign up.
+/// Noor set up Hub in "acme" and signed in to Work. Hub lets anybody sign up.
 async fn world(pool: &PgPool) -> (Server, Server, Browser) {
     let mut hub = Server::hub(pool).await;
     let work = Server::product(pool, &WORK, 4001, &hub).await;
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
-    noor.connect(&work, &hub).await;
+    noor.sign_in(&work, &hub).await;
     hub.open_sign_up().await;
     (hub, work, noor)
 }
@@ -38,15 +38,53 @@ fn keys(list: &Value) -> Vec<&str> {
 
 #[sqlx::test(migrations = false)]
 async fn sign_up_is_closed_unless_the_server_opens_it(pool: PgPool) {
-    let mut hub = Server::hub(&pool).await;
+    let hub = Server::hub(&pool).await;
     let eva = Browser::default();
-    assert_code(&eva.sign_up(&hub, "globex", "eva").await, "sign_up_closed");
-    hub.open_sign_up().await;
-    // Also open, the first setup comes first.
     assert_code(&eva.sign_up(&hub, "globex", "eva").await, "sign_up_closed");
     let setup = eva.get(&hub, "/v1/setup").await;
     assert_eq!(setup, json!({ "needed": true, "sign_up": false }));
+    assert!(!hub.code.is_empty());
     assert_eq!(hub.text("SELECT count(*)::text FROM workspaces").await, "0");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_very_first_person_signs_up_and_opens_every_product(pool: PgPool) {
+    let hub = Server::open_hub(&pool).await;
+    let eva = Browser::default();
+    let setup = eva.get(&hub, "/v1/setup").await;
+    assert_eq!(setup, json!({ "needed": false, "sign_up": true }));
+    assert_eq!(hub.code, "");
+    let body = json!({ "code": "x", "workspace": "a", "key": "a", "name": "a",
+        "password": PASSWORD });
+    let answer = eva.send(&hub, "POST", "/v1/setup", body).await;
+    assert_code(&answer, "already_set_up");
+
+    let answer = eva.sign_up(&hub, "Globex", "eva").await;
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
+    let products = eva.get(&hub, "/v1/products").await;
+    let expected = [
+        ("on-call", "On-call", 4000),
+        ("catalog", "Catalog", 4002),
+        ("work", "Work", 4001),
+        ("docs", "Docs", 4003),
+    ]
+    .map(|(id, name, port)| {
+        json!({ "id": id, "name": name, "address": format!("http://127.0.0.1:{port}") })
+    });
+    assert_eq!(products, json!({ "items": expected, "next_cursor": null }));
+
+    for (product, port) in [
+        (&ON_CALL, 4000),
+        (&WORK, 4001),
+        (&CATALOG, 4002),
+        (&DOCS, 4003),
+    ] {
+        let server = Server::product(&pool, product, port, &hub).await;
+        let answer = eva.sign_in(&server, &hub).await;
+        let session = &answer.body["session"];
+        assert_eq!(session["workspace"]["name"], "Globex", "{}", answer.body);
+        assert_eq!(session["permissions"], json!(product.permissions));
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -88,10 +126,7 @@ async fn a_new_workspace_uses_the_products(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
     let eva = signed_up(&hub, "Globex", "eva").await;
     let products = eva.get(&hub, "/v1/products").await;
-    assert_eq!(products["can_connect"], false);
-    assert_eq!(products["items"][0]["name"], "Test Work");
-    assert_eq!(products["items"][0]["approved_by"], Value::Null);
-    assert_eq!(noor.get(&hub, "/v1/products").await["can_connect"], true);
+    assert_eq!(products, noor.get(&hub, "/v1/products").await);
 
     let answer = eva.sign_in(&work, &hub).await;
     let session = &answer.body["session"];
@@ -102,10 +137,7 @@ async fn a_new_workspace_uses_the_products(pool: PgPool) {
     assert_eq!(keys(&eva.get(&work, "/v1/hub/people").await), ["eva"]);
     assert_eq!(keys(&noor.get(&work, "/v1/hub/people").await), ["noor"]);
     let settings = eva.get(&work, "/v1/hub").await;
-    assert_eq!(
-        settings["connection"]["everyone_permissions"],
-        json!(["people:read"])
-    );
+    assert_eq!(settings["everyone_permissions"], json!(["people:read"]));
 
     // Whoever she invites gets the defaults.
     let tom = eva.invite(&hub, "tom", &["products:use"]).await;
@@ -174,43 +206,20 @@ async fn a_workspace_with_the_same_name_is_not_taken_over(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn another_workspace_cannot_decide_about_the_products(pool: PgPool) {
+async fn another_workspace_cannot_decide_about_this_one(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
-    let catalog = Server::product(&pool, &CATALOG, 4002, &hub).await;
     let eva = signed_up(&hub, "globex", "eva").await;
     eva.sign_in(&work, &hub).await;
-
-    // Not approve, not remove.
-    let start = noor
-        .ok(&catalog, "POST", "/v1/hub/connect", json!({}))
-        .await;
-    let answer = eva.at_hub(&hub, redirect(&start)).await;
-    assert_eq!(answer.status, StatusCode::FORBIDDEN);
-    assert_code(&answer, "not_home_workspace");
-    let products = noor.get(&hub, "/v1/products").await;
-    let id = products["items"][0]["id"].as_str().unwrap();
-    let path = format!("/v1/products/{id}");
-    let answer = eva.send(&hub, "DELETE", &path, Value::Null).await;
-    assert_code(&answer, "not_home_workspace");
-
-    // Not reconnect a product, also with all permissions there.
-    assert_eq!(eva.get(&work, "/v1/hub").await["can_connect"], false);
-    assert_eq!(noor.get(&work, "/v1/hub").await["can_connect"], true);
-    let answer = eva.send(&work, "POST", "/v1/hub/connect", json!({})).await;
-    assert_code(&answer, "not_home_workspace");
 
     // Who gets in is set per workspace.
     let none = json!({ "permissions": null });
     noor.ok(&work, "PUT", "/v1/hub/everyone", none).await;
     let theirs = eva.get(&work, "/v1/hub").await;
-    assert_eq!(
-        theirs["connection"]["everyone_permissions"],
-        json!(["people:read"])
-    );
+    assert_eq!(theirs["everyone_permissions"], json!(["people:read"]));
     let all = json!({ "permissions": ["people:read", "people:write"] });
     eva.ok(&work, "PUT", "/v1/hub/everyone", all).await;
     let ours = noor.get(&work, "/v1/hub").await;
-    assert_eq!(ours["connection"]["everyone_permissions"], Value::Null);
+    assert_eq!(ours["everyone_permissions"], Value::Null);
 
     // Nobody gives access to someone of another workspace.
     let subject = noor.subject(&work, "noor").await;
