@@ -44,6 +44,10 @@ pub(crate) fn public_routes() -> Router<PgPool> {
 
 /// Says in the log what whoever starts the server must know.
 pub(crate) fn prepare(sign_in: &SignIn) {
+    // Then nothing goes over the network.
+    if sign_in.local_hub().is_some() {
+        return;
+    }
     let hub = sign_in.hub_url().unwrap_or_default();
     if !is_protected(hub) {
         tracing::warn!(
@@ -72,6 +76,8 @@ struct Hub<'a> {
     address: &'a str,
     client_id: &'static str,
     secret: &'a SuiteSecret,
+    /// Its router, when it runs in this program.
+    local: Option<&'a Router>,
 }
 
 impl<'a> Hub<'a> {
@@ -80,7 +86,12 @@ impl<'a> Hub<'a> {
             address: address(sign_in)?,
             client_id: sign_in.product.id(),
             secret: sign_in.suite_secret()?,
+            local: sign_in.local_hub(),
         })
+    }
+
+    fn caller(&self) -> Result<Caller, Failure> {
+        Ok(Caller::new(self.address)?.or_local(self.local))
     }
 }
 
@@ -124,10 +135,8 @@ struct HubPeople {
 }
 
 /// Everybody in Hub, of all workspaces, also people without access here.
-async fn people(address: &str, secret: &SuiteSecret) -> Result<Vec<HubPerson>, Failure> {
-    let found: HubPeople = Caller::new(address)?
-        .get("/v1/suite/people", secret.reveal())
-        .await?;
+async fn people(caller: Caller, secret: &SuiteSecret) -> Result<Vec<HubPerson>, Failure> {
+    let found: HubPeople = caller.get("/v1/suite/people", secret.reveal()).await?;
     Ok(found.people)
 }
 
@@ -147,7 +156,15 @@ pub async fn check_blocked(
     address: &str,
     secret: &SuiteSecret,
 ) -> Result<usize, String> {
-    let people = people(address, secret).await.map_err(|e| e.to_string())?;
+    let caller = Caller::new(address).map_err(|e| e.to_string())?;
+    apply_blocked(pool, people(caller, secret).await).await
+}
+
+async fn apply_blocked(
+    pool: &PgPool,
+    people: Result<Vec<HubPerson>, Failure>,
+) -> Result<usize, String> {
+    let people = people.map_err(|e| e.to_string())?;
     if people.is_empty() {
         tracing::warn!("Polder Hub returned no people; keeping existing sessions");
         return Ok(0);
@@ -234,7 +251,11 @@ pub(crate) async fn watch_blocked(pool: PgPool, sign_in: Arc<SignIn>) {
     let mut interval = tokio::time::interval(Duration::from_secs(BLOCKED_CHECK_EVERY_SECONDS));
     loop {
         interval.tick().await;
-        if let Err(error) = check_blocked(&pool, hub.address, hub.secret).await {
+        let found = match hub.caller() {
+            Ok(caller) => people(caller, hub.secret).await,
+            Err(failure) => Err(failure),
+        };
+        if let Err(error) = apply_blocked(&pool, found).await {
             tracing::warn!(%error, "Could not check blocked people in Polder Hub");
         }
     }

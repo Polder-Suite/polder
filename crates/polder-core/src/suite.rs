@@ -1,6 +1,9 @@
 //! The products of this installation, for links in the screens, and Polder Hub, where
 //! people sign in. A product works the same without the other products and does not call
 //! them.
+//!
+//! Each is a program with its own address, or all run in one program under one address,
+//! see [`all`].
 
 use serde::Serialize;
 
@@ -108,6 +111,24 @@ pub fn from_lookup(
     Ok(products)
 }
 
+/// Every product, when one program serves them all at `public_url`, which has no slash at
+/// the end: Hub at that address and the others below it, such as `{public_url}/on-call`.
+/// `own_id` is the product that asks, which gets no address.
+pub fn all(own_id: &str, public_url: &str) -> Vec<InstalledProduct> {
+    KNOWN
+        .iter()
+        .map(|known| InstalledProduct {
+            key: known.key,
+            name: known.name,
+            description: known.description,
+            url: (known.key != own_id).then(|| match known.key {
+                HUB => public_url.to_owned(),
+                key => format!("{public_url}/{key}"),
+            }),
+        })
+        .collect()
+}
+
 /// Where people sign in. Hub itself has none.
 pub(crate) fn hub_url(products: &[InstalledProduct]) -> Option<&str> {
     let hub = products.iter().find(|product| product.key == HUB)?;
@@ -161,6 +182,27 @@ mod tests {
         let products = from_lookup("polder-hub", |_| None).unwrap();
         assert_eq!(products.len(), 1);
         assert_eq!(hub_url(&products), None);
+    }
+
+    #[test]
+    fn in_one_program_hub_has_the_address_and_the_others_a_path() {
+        let urls = |own: &str| -> Vec<(&str, Option<String>)> {
+            let products = all(own, "https://polder.acme.example");
+            products.into_iter().map(|p| (p.key, p.url)).collect()
+        };
+        let at = |path: &str| Some(format!("https://polder.acme.example{path}"));
+        assert_eq!(
+            urls("on-call"),
+            [
+                ("on-call", None),
+                ("catalog", at("/catalog")),
+                ("work", at("/work")),
+                ("docs", at("/docs")),
+                ("hub", at("")),
+            ]
+        );
+        assert_eq!(urls("hub")[4], ("hub", None));
+        assert_eq!(hub_url(&all("hub", "https://polder.acme.example")), None);
     }
 
     #[test]

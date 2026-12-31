@@ -155,7 +155,8 @@ async fn people_in_hub(
             .fetch_optional(pool)
             .await?;
     let hub = Hub::of(sign_in)?;
-    let mut people = super::people(hub.address, hub.secret)
+    let caller = hub.caller().map_err(Failure::into_error)?;
+    let mut people = super::people(caller, hub.secret)
         .await
         .map_err(Failure::into_error)?;
     people.retain(|person| Some(&person.workspace_id) == theirs.as_ref());

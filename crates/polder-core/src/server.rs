@@ -13,7 +13,8 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, migrate::Migrator};
+use sqlx::{PgPool, migrate::Migrator, postgres::PgConnectOptions};
+use tracing::Instrument;
 
 use crate::{
     accounts, audit,
@@ -87,12 +88,13 @@ pub fn base(
         .merge(public)
         .layer(Extension(sign_in.clone()));
     let web = sign_in.product.web;
+    let base = sign_in.base_path().to_owned();
     outside
         .layer(Extension(sign_in))
         .nest("/v1", api)
         .route("/health", get(health))
         .method_not_allowed_fallback(error::unknown_method)
-        .fallback(move |method: Method, uri: Uri| web::serve(web, method, uri))
+        .fallback(async move |method: Method, uri: Uri| web::serve(web, &base, method, uri).await)
         .layer(map_response(web::protect))
         .with_state(pool)
 }
@@ -128,11 +130,8 @@ where
     logging::init();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if !matches!(
-        arguments.as_slice(),
-        [] | ["token", _, _, _, _] | ["sign-in", _] | ["sign-in", _, _]
-    ) {
-        bail!("{}", usage(product));
+    if !arguments.is_empty() && !is_command(&arguments) {
+        bail!("{}", usage(product, product.command));
     }
     let config = Config::from_env()?;
     let pool = database::pool(config.database.clone());
@@ -141,18 +140,16 @@ where
         None => format!("http://{}", config.listen_addr),
     };
     if !arguments.is_empty() {
-        database::create_if_missing(&config.database).await?;
-        database::migrate(&pool, (product.migrations)()).await?;
-        let made = match arguments.as_slice() {
-            ["token", workspace, kind, name, permissions] => {
-                make_token(product, &pool, workspace, kind, name, permissions).await?
-            }
-            ["sign-in", key] => make_sign_in_link(product, &pool, &address, key, None).await?,
-            ["sign-in", key, workspace] => {
-                make_sign_in_link(product, &pool, &address, key, Some(workspace)).await?
-            }
-            _ => bail!("{}", usage(product)),
-        };
+        let database = &config.database;
+        let made = command(
+            product,
+            product.command,
+            database,
+            &pool,
+            &address,
+            &arguments,
+        )
+        .await?;
         println!("{made}");
         return Ok(());
     }
@@ -175,35 +172,91 @@ where
     let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
     let worker = worker(pool.clone());
     let work = tokio::spawn(async move {
-        loop {
-            database::create_if_missing(&config.database).await?;
-            if database::is_reachable(&pool).await {
-                break;
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-        database::migrate(&pool, (product.migrations)())
-            .await
-            .context("could not update the tables")?;
-        if product.is_hub() {
-            // On purpose in the log: only who runs the server can read it, and the
-            // code is worthless after setup.
-            if let Some(code) = sign_in.prepare_setup(&pool).await? {
-                tracing::warn!(
-                    "Nobody can sign in yet. Open {address} and use the setup code {code}"
-                );
-            }
-        } else {
-            hub::prepare(&sign_in);
-            tokio::spawn(hub::watch_blocked(pool.clone(), sign_in.clone()));
-        }
+        prepare(product, &config.database, &pool).await?;
+        background(product, &pool, &sign_in, &address).await?;
         worker.await;
-        Ok(())
+        anyhow::Ok(())
     });
     // When either one stops, the whole process stops, so that it gets restarted.
     tokio::select! {
         result = server => result.context("the server stopped"),
         result = work => result.context("the worker stopped")?,
+    }
+}
+
+/// Makes the database when it is missing, waits until Postgres answers and creates or
+/// updates the tables.
+pub async fn prepare(
+    product: &Product,
+    options: &PgConnectOptions,
+    pool: &PgPool,
+) -> anyhow::Result<()> {
+    loop {
+        database::create_if_missing(options).await?;
+        if database::is_reachable(pool).await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    database::migrate(pool, (product.migrations)())
+        .await
+        .context("could not update the tables")
+}
+
+/// What happens once the tables are ready, next to the worker: Hub says what the first
+/// person needs, and a product starts to watch Hub for blocked people.
+pub async fn background(
+    product: &Product,
+    pool: &PgPool,
+    sign_in: &Arc<SignIn>,
+    address: &str,
+) -> Result<(), sqlx::Error> {
+    if product.is_hub() {
+        // On purpose in the log: only who runs the server can read it, and the
+        // code is worthless after setup.
+        if let Some(code) = sign_in.prepare_setup(pool).await? {
+            tracing::warn!("Nobody can sign in yet. Open {address} and use the setup code {code}");
+        }
+    } else {
+        hub::prepare(sign_in);
+        let watch = hub::watch_blocked(pool.clone(), sign_in.clone());
+        tokio::spawn(watch.in_current_span());
+    }
+    Ok(())
+}
+
+/// Whether these arguments are a command for [`command`].
+pub fn is_command(arguments: &[&str]) -> bool {
+    matches!(
+        arguments,
+        ["token", _, _, _, _] | ["sign-in", _] | ["sign-in", _, _]
+    )
+}
+
+/// Runs `token` or `sign-in` and returns what to print. `program` is how this product was
+/// started, for the usage, and `address` is where the product is.
+pub async fn command(
+    product: &Product,
+    program: &str,
+    options: &PgConnectOptions,
+    pool: &PgPool,
+    address: &str,
+    arguments: &[&str],
+) -> anyhow::Result<String> {
+    if !is_command(arguments) {
+        bail!("{}", usage(product, program));
+    }
+    database::create_if_missing(options).await?;
+    database::migrate(pool, (product.migrations)()).await?;
+    match arguments {
+        ["token", workspace, kind, name, permissions] => {
+            make_token(product, program, pool, workspace, kind, name, permissions).await
+        }
+        ["sign-in", key] => make_sign_in_link(product, pool, address, key, None).await,
+        ["sign-in", key, workspace] => {
+            make_sign_in_link(product, pool, address, key, Some(workspace)).await
+        }
+        _ => bail!("{}", usage(product, program)),
     }
 }
 
@@ -220,7 +273,7 @@ fn github_missing(address: &str) -> String {
 /// Long enough to open it, and it opens everything.
 const LINK_MINUTES: i32 = 10;
 
-fn usage(product: &Product) -> String {
+fn usage(product: &Product, program: &str) -> String {
     let mut usage = format!(
         "usage:
   {command}                 start the server
@@ -230,7 +283,7 @@ fn usage(product: &Product) -> String {
       name         the key of a person, or a name for the service
       permissions  all, or some of these separated by commas:
                    {permissions}",
-        command = product.command,
+        command = program,
         permissions = product.permissions.join(",")
     );
     let what = if product.is_hub() {
@@ -246,13 +299,14 @@ fn usage(product: &Product) -> String {
       {what} {LINK_MINUTES} minutes.
       person       the key of the person
       workspace    its name, when the key is in several",
-        command = product.command
+        command = program
     ));
     usage
 }
 
 async fn make_token(
     product: &Product,
+    program: &str,
     pool: &PgPool,
     workspace: &str,
     kind: &str,
@@ -263,7 +317,7 @@ async fn make_token(
         "person" => ActorKind::Person,
         "agent" => ActorKind::Agent,
         "service" => ActorKind::Service,
-        _ => bail!("{}", usage(product)),
+        _ => bail!("{}", usage(product, program)),
     };
     let permissions: Vec<String> = if permissions == "all" {
         product
@@ -278,7 +332,10 @@ async fn make_token(
         .iter()
         .find(|p| !product.permissions.contains(&p.as_str()))
     {
-        bail!("there is no permission {unknown:?}\n{}", usage(product));
+        bail!(
+            "there is no permission {unknown:?}\n{}",
+            usage(product, program)
+        );
     }
     let mut transaction = pool.begin().await?;
     let workspace_id = people::ensure_workspace(&mut transaction, workspace).await?;

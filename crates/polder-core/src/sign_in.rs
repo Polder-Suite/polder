@@ -47,6 +47,7 @@ pub struct SignIn {
     setup_code: OnceLock<String>,
     open_sign_up: AtomicBool,
     github: OnceLock<GitHubApp>,
+    local_hub: OnceLock<Router>,
     pub limiter: Limiter,
 }
 
@@ -69,6 +70,7 @@ impl SignIn {
             setup_code: OnceLock::new(),
             open_sign_up: AtomicBool::new(false),
             github: OnceLock::new(),
+            local_hub: OnceLock::new(),
             limiter: Limiter::default(),
         })
     }
@@ -90,6 +92,27 @@ impl SignIn {
 
     pub fn github(&self) -> Option<&GitHubApp> {
         self.github.get()
+    }
+
+    /// Only for a product that runs in one program with Hub: the router of Hub. Calls to
+    /// Hub are handed to it and do not go over the network. It checks them like calls from
+    /// outside. Set it before the server answers.
+    pub fn use_local_hub(&self, hub: Router) {
+        // Set once, so a second call changes nothing.
+        let _ = self.local_hub.set(hub);
+    }
+
+    pub(crate) fn local_hub(&self) -> Option<&Router> {
+        self.local_hub.get()
+    }
+
+    /// The path of the public address, such as `/on-call`, without a slash at the end.
+    /// Empty when the product has the whole address.
+    pub fn base_path(&self) -> &str {
+        match &self.public_url {
+            Some(url) => split_address(url).1,
+            None => "",
+        }
     }
 
     /// `SUITE_SECRET`. Set it before the server answers.
@@ -223,7 +246,7 @@ impl SignIn {
         let is_same = match (text("sec-fetch-site"), text("origin")) {
             (Some(site), _) => site == "same-origin",
             (None, Some(origin)) => match &self.public_url {
-                Some(url) => origin == url,
+                Some(url) => origin == split_address(url).0,
                 None => origin
                     .split_once("://")
                     .is_some_and(|(_, host)| Some(host) == text("host")),
@@ -373,6 +396,19 @@ async fn log_out(
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]))
 }
 
+/// Splits an address into the origin, which is what a browser sends as `Origin`, and the
+/// path after it.
+fn split_address(url: &str) -> (&str, &str) {
+    let host = url.find("://").map_or(0, |found| found + 3);
+    match url[host..].find('/') {
+        Some(slash) => {
+            let (origin, path) = url.split_at(host + slash);
+            (origin, path.trim_end_matches('/'))
+        }
+        None => (url, ""),
+    }
+}
+
 fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
@@ -413,4 +449,29 @@ pub fn too_many_tries(wait: std::time::Duration) -> Response {
         format!("Wait {} minutes and try again", seconds.div_ceil(60)),
     );
     ([(header::RETRY_AFTER, seconds.to_string())], error).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_has_an_origin_and_a_path() {
+        for (url, origin, path) in [
+            ("https://acme.example", "https://acme.example", ""),
+            ("https://acme.example/", "https://acme.example", ""),
+            (
+                "https://acme.example/on-call",
+                "https://acme.example",
+                "/on-call",
+            ),
+            (
+                "http://127.0.0.1:4100/docs/",
+                "http://127.0.0.1:4100",
+                "/docs",
+            ),
+        ] {
+            assert_eq!(split_address(url), (origin, path), "{url}");
+        }
+    }
 }

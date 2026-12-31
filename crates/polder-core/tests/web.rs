@@ -78,3 +78,50 @@ async fn without_built_screens_the_page_says_what_to_do() {
     assert_eq!(answer.status, StatusCode::OK);
     assert!(answer.text.contains("just setup"));
 }
+
+/// The page at `path`, for a product with this public address.
+async fn page(public_url: Option<&str>, path: &str) -> String {
+    let pool = polder_core::database::pool(PgConnectOptions::new());
+    let sign_in = SignIn::new(&PRODUCT, public_url.map(str::to_owned));
+    let router = (PRODUCT.router)(pool, sign_in);
+    send(&router, "GET", path, &[], Value::Null).await.text
+}
+
+#[tokio::test]
+async fn the_page_finds_its_files_and_knows_its_path() {
+    for path in ["/", "/index.html", "/alerts/1"] {
+        for public_url in [None, Some("https://acme.example")] {
+            let text = page(public_url, path).await;
+            assert!(text.contains(r#"src="/assets/app-1a2b3c.js""#), "{text}");
+            assert!(!text.contains("polder-base"), "{text}");
+        }
+        let text = page(Some("https://acme.example/on-call"), path).await;
+        assert!(
+            text.contains(r#"src="/on-call/assets/app-1a2b3c.js""#),
+            "{text}"
+        );
+        let meta = "<head>\n<meta name=\"polder-base\" content=\"/on-call\">";
+        assert!(text.contains(meta), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_change_from_a_product_with_a_path_compares_only_the_origin() {
+    let pool = polder_core::database::pool(PgConnectOptions::new());
+    let public_url = Some("https://acme.example/on-call".to_owned());
+    let sign_in = SignIn::new(&PRODUCT, public_url);
+    assert_eq!(sign_in.base_path(), "/on-call");
+    let router = (PRODUCT.router)(pool, sign_in);
+    for (origin, is_own) in [
+        ("https://acme.example", true),
+        ("https://acme.example/on-call", false),
+        ("https://evil.example", false),
+        ("http://acme.example", false),
+    ] {
+        let headers = [("origin", origin)];
+        let body = serde_json::json!({ "secret": "x" });
+        let answer = send(&router, "POST", "/v1/sign-in-links/use", &headers, body).await;
+        // Past the check, the database that is not there is what fails.
+        assert_eq!(answer.body["code"] != "cross_site", is_own, "{origin}");
+    }
+}

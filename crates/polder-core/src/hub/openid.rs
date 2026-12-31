@@ -14,10 +14,7 @@ use openidconnect::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Hub,
-    outgoing::{Caller, Failure},
-};
+use super::{Hub, outgoing::Failure};
 
 /// Hub signs with this one, so nothing else is accepted.
 const ALGORITHMS: [CoreJwsSigningAlgorithm; 1] = [CoreJwsSigningAlgorithm::EdDsa];
@@ -84,7 +81,7 @@ type Client = openidconnect::Client<
 /// Reads the addresses and public keys of Hub. This happens every time, so that someone
 /// hears it when Hub is down.
 async fn client(hub: Hub<'_>, redirect_uri: String) -> Result<Client, Failure> {
-    let http = Caller::new(hub.address)?;
+    let http = hub.caller()?;
     let redirect = RedirectUrl::new(redirect_uri).map_err(Failure::unexpected)?;
     let url = IssuerUrl::new(hub.address.to_owned()).map_err(Failure::unexpected)?;
     let found = CoreProviderMetadata::discover_async(url, &http)
@@ -136,7 +133,7 @@ pub(super) async fn who_is(
     verifier: &str,
     code: &str,
 ) -> Result<Who, Failure> {
-    let http = Caller::new(hub.address)?;
+    let http = hub.caller()?;
     let client = client(hub, redirect_uri).await?;
     let answer = client
         .exchange_code(AuthorizationCode::new(code.to_owned()))

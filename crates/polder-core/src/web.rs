@@ -17,8 +17,9 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; object-src 'none'; \
 const NOT_BUILT: &str = "The screens are not built yet. Run `just setup` and start again.\n\
      The API on /v1 and MCP on /mcp work without them.\n";
 
-/// Handles every path that is not part of the API.
-pub(crate) async fn serve(files: Files, method: Method, uri: Uri) -> Response {
+/// Handles every path that is not part of the API. `base` is the path of the product's
+/// public address, see [`crate::sign_in::SignIn::base_path`].
+pub(crate) async fn serve(files: Files, base: &str, method: Method, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let mut segments = path.split('/');
     let for_programs = matches!(
@@ -29,7 +30,7 @@ pub(crate) async fn serve(files: Files, method: Method, uri: Uri) -> Response {
         return unknown_path().await.into_response();
     }
     if let Some(file) = files(path) {
-        return answer(path, file);
+        return answer(base, path, file);
     }
     if path
         .rsplit('/')
@@ -40,12 +41,23 @@ pub(crate) async fn serve(files: Files, method: Method, uri: Uri) -> Response {
     }
     // The web app has its own paths, and shows the right screen after a reload.
     match files("index.html") {
-        Some(file) => answer("index.html", file),
+        Some(file) => answer(base, "index.html", file),
         None => ([(header::CACHE_CONTROL, "no-cache")], NOT_BUILT).into_response(),
     }
 }
 
-fn answer(path: &str, file: EmbeddedFile) -> Response {
+/// The screens are built with addresses that start with `./`, which would break below a
+/// page such as `/alerts/1`. So they get the full path, and the screens are told the base.
+fn with_base(page: &[u8], base: &str) -> Vec<u8> {
+    let page = String::from_utf8_lossy(page).replace("=\"./", &format!("=\"{base}/"));
+    if base.is_empty() {
+        return page.into_bytes();
+    }
+    let meta = format!("<head>\n<meta name=\"polder-base\" content=\"{base}\">");
+    page.replacen("<head>", &meta, 1).into_bytes()
+}
+
+fn answer(base: &str, path: &str, file: EmbeddedFile) -> Response {
     // The name of an asset holds a hash of its content, so it never changes.
     let cache = if path.starts_with("assets/") {
         "public, max-age=31536000, immutable"
@@ -60,6 +72,9 @@ fn answer(path: &str, file: EmbeddedFile) -> Response {
         (header::CACHE_CONTROL, cache.to_owned()),
         (header::CONTENT_TYPE, content_type),
     ];
+    if path == "index.html" {
+        return (headers, with_base(&file.data, base)).into_response();
+    }
     (headers, file.data).into_response()
 }
 

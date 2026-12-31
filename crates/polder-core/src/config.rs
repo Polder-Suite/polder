@@ -134,7 +134,8 @@ impl Config {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
 
-    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+    /// `lookup` finds the value of an environment variable.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let get = |name| lookup(name).ok_or(ConfigError::Missing(name));
         let set = |name| lookup(name).filter(|value: &String| !value.is_empty());
         let github = match (set("GITHUB_CLIENT_ID"), set("GITHUB_CLIENT_SECRET")) {
@@ -163,7 +164,8 @@ impl Config {
     }
 }
 
-/// Only the scheme, host and port, because a product cannot run under a path.
+/// Only the scheme, host and port. The addresses in the configuration have no path, only
+/// the program that runs every product gives each one, see [`crate::suite::all`].
 pub fn origin(url: &str) -> Option<String> {
     let url: Uri = url.parse().ok()?;
     let scheme = url.scheme_str()?;

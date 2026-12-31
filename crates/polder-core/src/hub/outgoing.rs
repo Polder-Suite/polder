@@ -6,13 +6,19 @@
 
 use std::{pin::Pin, sync::OnceLock, time::Duration};
 
-use axum::http::{HeaderValue, Method, Request, Response, StatusCode, header};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header},
+};
 use openidconnect::{AsyncHttpClient, url::Url};
 use serde::de::DeserializeOwned;
+use tower::ServiceExt;
 
 use super::NAME;
 use crate::error::ApiError;
 
+const TIMEOUT: Duration = Duration::from_secs(8);
 /// Enough for a list of tens of thousands of people.
 const MOST_BYTES: usize = 4 * 1024 * 1024;
 
@@ -60,7 +66,7 @@ fn client() -> Result<&'static reqwest::Client, Failure> {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(3))
-                .timeout(Duration::from_secs(8))
+                .timeout(TIMEOUT)
                 .build()
                 .inspect_err(|error| tracing::error!(%error, "Cannot make calls"))
                 .ok()
@@ -79,12 +85,23 @@ pub async fn call(address: &str, request: Request<Vec<u8>>) -> Result<Response<V
 /// Calls to one server, and to nothing else.
 pub(super) struct Caller {
     address: Url,
+    /// The server at that address, when it runs in this program.
+    local: Option<Router>,
 }
 
 impl Caller {
     pub(super) fn new(address: &str) -> Result<Self, Failure> {
         let address = Url::parse(address).map_err(Failure::unexpected)?;
-        Ok(Self { address })
+        Ok(Self {
+            address,
+            local: None,
+        })
+    }
+
+    /// Hands every call to this router, when there is one.
+    pub(super) fn or_local(mut self, local: Option<&Router>) -> Self {
+        self.local = local.cloned();
+        self
     }
 
     pub(super) fn check(&self, url: &Url) -> Result<(), Failure> {
@@ -98,6 +115,11 @@ impl Caller {
     async fn send(&self, request: Request<Vec<u8>>) -> Result<Response<Vec<u8>>, Failure> {
         let url = Url::parse(&request.uri().to_string()).map_err(Failure::unexpected)?;
         self.check(&url)?;
+        if let Some(local) = &self.local {
+            return tokio::time::timeout(TIMEOUT, hand_over(local.clone(), url, request))
+                .await
+                .map_err(|_| Failure::unexpected("it does not answer in time"))?;
+        }
         let (parts, body) = request.into_parts();
         let mut answer = client()?
             .request(parts.method, url)
@@ -146,6 +168,25 @@ impl Caller {
             status => Err(Failure::unexpected(status)),
         }
     }
+}
+
+/// A call to a server in this program. It gets what a server on the network would get.
+async fn hand_over(
+    router: Router,
+    url: Url,
+    request: Request<Vec<u8>>,
+) -> Result<Response<Vec<u8>>, Failure> {
+    let (mut parts, body) = request.into_parts();
+    let path =
+        &url[openidconnect::url::Position::BeforePath..openidconnect::url::Position::AfterQuery];
+    parts.uri = path.parse::<Uri>().map_err(Failure::unexpected)?;
+    let request = Request::from_parts(parts, Body::from(body));
+    let Ok(answer) = router.oneshot(request).await;
+    let (parts, body) = answer.into_parts();
+    let body = to_bytes(body, MOST_BYTES)
+        .await
+        .map_err(|_| Failure::unexpected("the answer is too long"))?;
+    Ok(Response::from_parts(parts, body.into()))
 }
 
 impl<'c> AsyncHttpClient<'c> for Caller {
