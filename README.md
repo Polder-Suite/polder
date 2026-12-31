@@ -139,7 +139,7 @@ docker buildx bake
 .github/check-images.sh
 ```
 
-An image needs `DATABASE_URL`, with a database that already exists, and listens on port 4100. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). The connection to Postgres is not encrypted, so keep it on a private network.
+An image needs `DATABASE_URL` and listens on port 4100. Give every product its own database name. On the first start the product creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). The connection to Postgres is not encrypted, so keep it on a private network.
 
 ## Contributing
 

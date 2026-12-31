@@ -107,6 +107,7 @@ where
     let config = Config::from_env()?;
     let pool = database::pool(config.database.clone());
     if let ["token", workspace, kind, name, permissions] = arguments.as_slice() {
+        database::create_if_missing(&config.database).await?;
         database::migrate(&pool, (product.migrations)()).await?;
         let token = make_token(product, &pool, workspace, kind, name, permissions).await?;
         println!("{token}");
@@ -124,7 +125,11 @@ where
     let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
     let worker = worker(pool.clone());
     let work = tokio::spawn(async move {
-        while !database::is_reachable(&pool).await {
+        loop {
+            database::create_if_missing(&config.database).await?;
+            if database::is_reachable(&pool).await {
+                break;
+            }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
         database::migrate(&pool, (product.migrations)())

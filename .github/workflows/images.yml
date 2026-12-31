@@ -11,6 +11,7 @@ on:
       - Dockerfile
       - .dockerignore
       - docker-bake.hcl
+      - .github/check-images.sh
       - .github/workflows/images.yml
 
 permissions:
