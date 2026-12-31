@@ -23,6 +23,11 @@ pub enum ConfigError {
     // The value is left out on purpose: DATABASE_URL holds a password.
     #[error("{0} is not valid")]
     Invalid(&'static str),
+    #[error(
+        "{0} is not valid. Use a scheme and a host without a path, \
+         such as https://polder.acme.example"
+    )]
+    InvalidAddress(&'static str),
 }
 
 impl Config {
@@ -41,14 +46,14 @@ impl Config {
                 .map_err(|_| ConfigError::Invalid("LISTEN_ADDR"))?,
             public_url: lookup("PUBLIC_URL")
                 .filter(|url| !url.is_empty())
-                .map(|url| origin(&url).ok_or(ConfigError::Invalid("PUBLIC_URL")))
+                .map(|url| origin(&url).ok_or(ConfigError::InvalidAddress("PUBLIC_URL")))
                 .transpose()?,
         })
     }
 }
 
 /// Only the scheme, host and port, because a product cannot run under a path.
-fn origin(url: &str) -> Option<String> {
+pub(crate) fn origin(url: &str) -> Option<String> {
     let url: Uri = url.parse().ok()?;
     let scheme = url.scheme_str()?;
     let default_port = match scheme {
@@ -59,7 +64,7 @@ fn origin(url: &str) -> Option<String> {
     if url.path() != "/" || url.query().is_some() || url.authority()?.as_str().contains('@') {
         return None;
     }
-    let host = url.host()?.to_lowercase();
+    let host = url.host().filter(|host| !host.is_empty())?.to_lowercase();
     Some(match url.port_u16().filter(|port| *port != default_port) {
         Some(port) => format!("{scheme}://{host}:{port}"),
         None => format!("{scheme}://{host}"),

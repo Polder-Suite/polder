@@ -36,6 +36,7 @@ async fn setup_works_once(pool: PgPool) {
         "workspace": { "name": "acme" },
         "person": { "key": "noor", "name": "Noor de Vries" },
         "permissions": ["people:read", "people:write", "accounts:write"],
+        "products": [],
     });
     assert_eq!(answer.body, session);
     for cookie in answer.headers.get_all("set-cookie") {

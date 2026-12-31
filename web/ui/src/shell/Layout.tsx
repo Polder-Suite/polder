@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Avatar } from '../components/display';
 import { Icon, type IconName } from '../components/Icon';
-import { ProductIcon, type Product } from '../components/ProductIcon';
+import type { Product } from '../components/ProductIcon';
 import { EmptyState } from '../components/states';
 import { Link, matchPath, usePath, type Route } from '../router';
 import { useSession } from '../session';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
 import { PersonMenu } from './PersonMenu';
+import { ProductMenu } from './ProductMenu';
 
 export interface NavItem {
   label: string;
@@ -73,10 +74,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
           aria-controls="side-nav"
           onClick={() => setMenuOpen(!menuOpen)}
         />
-        <div className="pl-top__name">
-          <ProductIcon product={product} size={24} />
-          {productName}
-        </div>
+        <ProductMenu product={product} productName={productName} />
         <PersonMenu />
       </header>
       <div className="pl-body">

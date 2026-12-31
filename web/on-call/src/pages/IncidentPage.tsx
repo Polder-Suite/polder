@@ -21,6 +21,7 @@ import {
 } from '@polder/ui';
 import { Announce, IncidentStatusTag, SeverityTag, STATUS_WORDS, useAttempt, useNames, when } from '../common';
 import { FollowUps, Postmortem, Roles } from '../components/IncidentPanels';
+import { ServiceKey } from '../components/ServiceKey';
 import { AUDIENCES, PublicNotice, UpdateForm } from '../components/UpdateForm';
 import { incidentSentence } from '../incidentTimeline';
 import type { Audience, IncidentDetail, IncidentEntry } from '../model';
@@ -149,8 +150,8 @@ function Detail({
             ) : (
               <ul className="oc-list">
                 {incident.services.map((service) => (
-                  <li key={service} className="pl-key">
-                    {service}
+                  <li key={service}>
+                    <ServiceKey service={service} className="pl-key" />
                   </li>
                 ))}
               </ul>

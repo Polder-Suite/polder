@@ -39,9 +39,9 @@ function routes(more: Parameters<typeof mockApi>[0] = {}) {
   });
 }
 
-const show = (permissions = ALL) =>
+const show = (permissions = ALL, products: typeof TEST_SESSION.products = []) =>
   render(
-    <WithSession session={{ ...TEST_SESSION, permissions }}>
+    <WithSession session={{ ...TEST_SESSION, permissions, products }}>
       <ServicePage serviceKey="web" />
     </WithSession>,
   );
@@ -60,6 +60,18 @@ describe('Service page', () => {
     within(map).getByText('Seen in traffic');
     within(map).getByRole('link', { name: 'ledger' });
     screen.getByText('Declared');
+  });
+
+  it('links to the alerts of the service when there is an On-call', async () => {
+    routes();
+    const { unmount } = show();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('link', { name: 'See alerts in On-call' })).toBeNull();
+    unmount();
+
+    show(ALL, [{ key: 'on-call', name: 'On-call', description: 'Alerts', url: 'https://on-call.example' }]);
+    const link = await screen.findByRole('link', { name: 'See alerts in On-call' });
+    expect(link.getAttribute('href')).toBe('https://on-call.example/?service=web');
   });
 
   it('saves only what was set by hand or changed, so that sources keep the rest', async () => {

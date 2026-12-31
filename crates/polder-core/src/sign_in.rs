@@ -24,6 +24,7 @@ use crate::{
     limiter::Limiter,
     password, people,
     server::Product,
+    suite::InstalledProduct,
 };
 
 const SESSION_DAYS: i32 = 30;
@@ -34,15 +35,27 @@ pub struct SignIn {
     pub product: &'static Product,
     /// For example `https://on-call.acme.example`.
     public_url: Option<String>,
+    /// For the menu in the screens.
+    products: Vec<InstalledProduct>,
     setup_code: OnceLock<String>,
     pub(crate) limiter: Limiter,
 }
 
 impl SignIn {
     pub fn new(product: &'static Product, public_url: Option<String>) -> Arc<Self> {
+        Self::with_products(product, public_url, Vec::new())
+    }
+
+    /// `products` are the products of this installation, see [`crate::suite`].
+    pub fn with_products(
+        product: &'static Product,
+        public_url: Option<String>,
+        products: Vec<InstalledProduct>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             product,
             public_url,
+            products,
             setup_code: OnceLock::new(),
             limiter: Limiter::default(),
         })
@@ -397,6 +410,7 @@ async fn session_body(
         "workspace": { "name": workspace },
         "person": person,
         "permissions": actor.permissions,
+        "products": sign_in.products,
     }))
 }
 

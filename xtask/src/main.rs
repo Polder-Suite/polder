@@ -142,6 +142,9 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
             .map_err(|_| format!("{source} is not set, run `just setup` first"))?;
         command.env(variable, value);
     }
+    for (variable, address) in other_addresses(name, |name| std::env::var(name).ok()) {
+        command.env(variable, address);
+    }
     let status = command
         .status()
         .map_err(|error| format!("cannot run cargo: {error}"))?;
@@ -150,6 +153,25 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
     } else {
         Err(format!("polder-{name} stopped with {status}"))
     }
+}
+
+/// Where the menu of a product finds the other ones, such as `CATALOG_URL`.
+/// What is already set stays, also when it is empty.
+fn other_addresses(
+    product: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    PRODUCTS
+        .iter()
+        .filter(|other| other.name != product)
+        .filter_map(|other| {
+            let variable = format!("{}_URL", other.name.to_uppercase().replace('-', "_"));
+            let address = lookup(&format!("{}LISTEN_ADDR", other.prefix))?;
+            lookup(&variable)
+                .is_none()
+                .then(|| (variable, format!("http://{address}")))
+        })
+        .collect()
 }
 
 fn variable<'a>(env: &'a str, name: &str) -> Option<&'a str> {
@@ -349,6 +371,21 @@ mod tests {
             "CATALOG_DATABASE_URL=x\nDATABASE_URL=new\nRUST_LOG=debug\n"
         );
         assert_eq!(with_variable("", "A", "1"), "A=1\n");
+    }
+
+    #[test]
+    fn a_product_gets_the_addresses_of_the_others() {
+        let env = "LISTEN_ADDR=127.0.0.1:4100\nCATALOG_LISTEN_ADDR=127.0.0.1:4101\n";
+        let get = |name: &str| variable(env, name).map(str::to_owned);
+        let catalog = ("CATALOG_URL".to_owned(), "http://127.0.0.1:4101".to_owned());
+        let on_call = ("ON_CALL_URL".to_owned(), "http://127.0.0.1:4100".to_owned());
+        assert!(other_addresses("on-call", get).contains(&catalog));
+        let others = other_addresses("catalog", get);
+        assert!(others.contains(&on_call) && !others.contains(&catalog));
+
+        let env = format!("{env}CATALOG_URL=\n");
+        let get = |name: &str| variable(&env, name).map(str::to_owned);
+        assert_eq!(other_addresses("on-call", get), []);
     }
 
     #[test]

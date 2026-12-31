@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Button, LinkButton } from '../components/Button';
 import { Avatar } from '../components/display';
 import { ErrorState } from '../components/states';
@@ -6,6 +6,7 @@ import { useSession } from '../session';
 import { TOKENS_PATH } from '../TokensPage';
 import { PasswordDialog } from './PasswordDialog';
 import { ThemeSelect } from './ThemeSelect';
+import { useDismiss } from './useDismiss';
 
 export function PersonMenu() {
   const { person, signOut } = useSession();
@@ -15,21 +16,8 @@ export function PersonMenu() {
   const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    function close(event: Event) {
-      if (event instanceof KeyboardEvent) {
-        if (event.key !== 'Escape') return;
-        button.current?.focus();
-      } else if (menu.current?.contains(event.target as Node)) {
-        return;
-      }
-      setOpen(false);
-    }
-    const events = ['keydown', 'pointerdown', 'focusin'];
-    events.forEach((name) => document.addEventListener(name, close));
-    return () => events.forEach((name) => document.removeEventListener(name, close));
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, menu, button);
 
   return (
     <div className="pl-menu" ref={menu}>

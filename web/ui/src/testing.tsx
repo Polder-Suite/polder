@@ -47,6 +47,7 @@ export const TEST_SESSION: Session = {
   workspace: { name: 'Acme' },
   person: { key: 'noor', name: 'Noor Bakker' },
   permissions: ['people:read', 'people:write'],
+  products: [],
 };
 
 /** Gives a page the session that the shell would give it. */

@@ -104,6 +104,14 @@ describe('Alerts page', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Not ready');
   });
 
+  it('takes the service from the address', async () => {
+    window.history.replaceState(null, '', '/?service=checkout-api');
+    mockApi({ ...ready, 'GET /v1/alerts?status=open&service=checkout-api': list(alert) });
+    show();
+    await screen.findByRole('link', { name: 'Payments fail' });
+    window.history.replaceState(null, '', '/');
+  });
+
   it('has no actions without the permissions', async () => {
     mockApi({ ...ready, 'GET /v1/alerts?status=open': list(alert) });
     show(readOnly);

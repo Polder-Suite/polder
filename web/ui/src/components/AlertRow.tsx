@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from '../router';
 import { Button } from './Button';
 import { StatusTag } from './display';
@@ -6,7 +7,8 @@ export interface AlertRowProps {
   /** 1 is the most serious. */
   severity: 1 | 2 | 3 | 4;
   title: string;
-  service: string;
+  /** The key, which can be a link. */
+  service: ReactNode;
   /** Already formatted, for example with `formatDateTime`. */
   time: string;
   /** Makes the title a link. */

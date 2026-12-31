@@ -16,5 +16,6 @@ mod password;
 pub mod people;
 pub mod server;
 pub mod sign_in;
+pub mod suite;
 mod tokens;
 pub mod web;

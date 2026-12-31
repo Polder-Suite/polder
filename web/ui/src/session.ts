@@ -1,11 +1,15 @@
 import { createContext, useContext } from 'react';
 
+import type { InstalledProduct } from './products';
+
 /** The body of `GET /v1/session`. */
 export interface Session {
   product: string;
   workspace: { name: string };
   person: { key: string; name: string };
   permissions: string[];
+  /** The products of this installation, with this one. */
+  products: InstalledProduct[];
 }
 
 export interface SessionValue extends Session {

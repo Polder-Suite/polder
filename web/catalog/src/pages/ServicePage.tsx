@@ -13,6 +13,7 @@ import {
   PageHeader,
   Time,
   useData,
+  useProductUrl,
   useSession,
   type Page,
 } from '@polder/ui';
@@ -33,6 +34,7 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
   const path = servicePath(serviceKey);
   const changesPath = `/v1/changes?service=${encodeURIComponent(serviceKey)}&limit=5`;
   const { can } = useSession();
+  const onCall = useProductUrl('on-call');
   const { teams, teamName } = useTeams();
   const service = useData(path, (signal) => api.getWithETag<ServiceDetail>(path, { signal }));
   const impact = useData(`${path}/impact`, async (signal) => {
@@ -73,11 +75,18 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
         <PageHeader
           title={found.name}
           actions={
-            can('services:write') && (
-              <Button variant="secondary" onClick={() => setDialog('edit')}>
-                Edit
-              </Button>
-            )
+            <div className="pl-row">
+              {onCall && (
+                <LinkButton variant="secondary" href={`${onCall}/?${new URLSearchParams({ service: found.key })}`}>
+                  See alerts in On-call
+                </LinkButton>
+              )}
+              {can('services:write') && (
+                <Button variant="secondary" onClick={() => setDialog('edit')}>
+                  Edit
+                </Button>
+              )}
+            </div>
           }
         >
           {found.description ?? 'No description'}

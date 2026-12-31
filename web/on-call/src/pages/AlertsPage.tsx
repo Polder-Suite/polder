@@ -21,6 +21,7 @@ import {
   type Page,
 } from '@polder/ui';
 import { Announce, useNames, when } from '../common';
+import { ServiceKey } from '../components/ServiceKey';
 import { TestAlertDialog } from '../components/TestAlertDialog';
 import type { Alert, ListedPolicy, Schedule } from '../model';
 
@@ -215,7 +216,7 @@ function AlertList({ status, service }: { status: string; service: string }) {
                       <AlertRow
                         severity={alert.severity}
                         title={alert.title}
-                        service={alert.service}
+                        service={<ServiceKey service={alert.service} />}
                         time={formatDateTime(alert.triggered_at)}
                         href={`/alerts/${alert.id}`}
                         resolved={alert.status === 'resolved'}

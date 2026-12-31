@@ -23,7 +23,7 @@ use crate::{
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
-    tokens, web,
+    suite, tokens, web,
 };
 
 pub struct Product {
@@ -113,13 +113,14 @@ where
         return Ok(());
     }
 
+    let products = suite::from_env(product.command)?;
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
     let address = match &config.public_url {
         Some(url) => url.clone(),
         None => format!("http://{}", listener.local_addr()?),
     };
     tracing::info!("{} listens on {address}", product.name);
-    let sign_in = SignIn::new(product, config.public_url);
+    let sign_in = SignIn::with_products(product, config.public_url, products);
     let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
     let worker = worker(pool.clone());
     let work = tokio::spawn(async move {

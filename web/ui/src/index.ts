@@ -3,6 +3,7 @@ export { useData, type Data } from './useData';
 export * from './time';
 export { Link, navigate, usePath, useSearch, matchPath, type Route, type Params, type LinkProps } from './router';
 export { useSession, type Session, type SessionValue } from './session';
+export { useProductUrl, type InstalledProduct } from './products';
 export { usePeople, suggestKey, KEY_PATTERN, type Person } from './people';
 export { PeoplePage } from './PeoplePage';
 export { startApp } from './startApp';

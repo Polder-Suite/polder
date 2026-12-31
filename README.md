@@ -81,6 +81,20 @@ PUBLIC_URL=https://on-call.acme.example
 
 It is a scheme and a host, with a port if there is one, and no path. Every product has its own address, so set it for each program and not once for both. With https the session cookie is then only sent over https. Without the right address, signing in and other changes in the screens can be refused.
 
+### Links to the other products
+
+The name at the top left opens a menu with your products, and what comes later. Tell each program where they are:
+
+```
+ON_CALL_URL=https://on-call.acme.example
+CATALOG_URL=https://catalog.acme.example
+WORK_URL=https://work.acme.example
+```
+
+All are optional and have the same form as `PUBLIC_URL`. A program ignores its own address, so you can give the same list to each. They are only for links: the servers do not contact each other, and you sign in to each product separately. With an address for Catalog, On-call also links the services in alerts and incidents to it.
+
+`just run` fills these in from `.env`. Set one yourself to use another address, or leave it empty to hide that product.
+
 ### Try the API
 
 Make a token on the API tokens page, in the menu under your initials. You see it once, and can revoke it there.

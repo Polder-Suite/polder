@@ -21,6 +21,7 @@ import {
 } from '@polder/ui';
 import { Announce, SeverityTag, useNames, useNow, when } from '../common';
 import { DeclareDialog } from '../components/DeclareDialog';
+import { ServiceKey } from '../components/ServiceKey';
 import type { Alert, Entry, Incident } from '../model';
 import { sentence } from '../timeline';
 
@@ -152,7 +153,7 @@ function Detail({
           </div>
         }
       >
-        On <span className="pl-key">{alert.service}</span> since {when(alert.triggered_at)}.
+        On <ServiceKey service={alert.service} className="pl-key" /> since {when(alert.triggered_at)}.
         {alert.event_count > 1 && ` ${alert.event_count} events were grouped into this alert.`}
       </PageHeader>
       <div className="pl-row">

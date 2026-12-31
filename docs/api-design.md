@@ -70,7 +70,7 @@ Added while building:
 | --- | --- |
 | `GET /v1/setup` | Says whether the first account still has to be made |
 | `POST /v1/setup` | Makes the first account, with a code from the server log, and signs in |
-| `GET /v1/session` | Shows who is signed in, in which workspace and with which permissions |
+| `GET /v1/session` | Shows who is signed in, in which workspace and with which permissions, and the products of this installation |
 | `POST /v1/session` | Signs in with a password |
 | `DELETE /v1/session` | Signs out |
 | `PUT /v1/session/password` | Changes your own password. Needs the current one, and ends your other sessions. |
@@ -102,6 +102,7 @@ Added while building:
 - **`GET /v1/people` shows `sign_in`:** `active`, `invited` or `none`, with the end of an open link in `link_expires_at`.
 - **Ten wrong passwords for one person** stop new tries for up to 15 minutes. A browser where that person signed in before has its own count, so someone else cannot lock them out there.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
+- **`products` in the session is only for links.** Each has a `key`, `name`, `description` and `url`, which is `null` for the product that answers. The other addresses come from `ON_CALL_URL`, `CATALOG_URL` and `WORK_URL`, and a product without one is left out. The servers do not call each other, and each product has its own sign-in. Products that come later are only a fixed list in the screens.
 - **`not_ready` with a 503** means the server is starting or cannot reach Postgres. Every call can answer this.
 
 ### Where users are kept
@@ -168,6 +169,8 @@ Products connect in three ways: they find each other, they tell each other what 
 ### Finding each other
 
 Every product serves `/.well-known/polder.json` with its name, version and API address. You paste a URL into `POST /v1/connections`, approve it on the other side, and both products know each other.
+
+Added while building: until connections exist, the screens link to the other products with the addresses in `GET /v1/session`. On-call links a service to `{catalog}/services/{key}`, and Catalog links to `{on-call}/?service={key}`.
 
 ### Telling each other what changed
 
