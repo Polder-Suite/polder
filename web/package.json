@@ -8,7 +8,8 @@
     "on-call",
     "catalog",
     "work",
-    "docs"
+    "docs",
+    "home"
   ],
   "scripts": {
     "typecheck": "bun --bun tsc",
