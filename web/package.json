@@ -2,9 +2,6 @@
   "name": "polder-web",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=20.10.0"
-  },
   "workspaces": [
     "ui",
     "on-call",
@@ -12,9 +9,9 @@
     "work"
   ],
   "scripts": {
-    "typecheck": "node node_modules/typescript/bin/tsc",
-    "test": "node node_modules/vitest/vitest.mjs run",
-    "build": "npm run build --workspaces --if-present"
+    "typecheck": "bun --bun tsc",
+    "test": "bun --bun vitest run",
+    "build": "bun run --filter \"*\" build"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
@@ -28,5 +25,6 @@
     "typescript": "5.9.3",
     "vite": "6.4.6",
     "vitest": "3.2.7"
-  }
+  },
+  "packageManager": "bun@1.5.0"
 }

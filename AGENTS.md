@@ -11,6 +11,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `products/catalog/src/impact.rs`: the pure logic for what breaks if a service breaks.
 - `products/work/src/rank.rs`, `status.rs` and `next.rs`: the pure logic for the order on a board, the status rules and what to pick up next. `api/` and `tools.rs` expose it.
 - `web/<name>`: the screens of a product. What is built in `web/<name>/dist` is read from disk in a debug build and is part of the binary in a release build.
+- `web` uses Bun for packages, scripts and builds. Do not use Node or npm. Run the tests with `bun run test`, not `bun test`.
 - `xtask`: the logic behind the `just` commands.
 - `docs/api-design.md`: the API design for all products.
 - `compose.yaml`: Postgres for development, shared by all worktrees.

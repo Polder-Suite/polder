@@ -34,7 +34,7 @@ The [API design](docs/api-design.md) describes the calls and the choices behind 
 There is no installer yet, so you run it from the source. You need:
 
 - [Rust](https://rustup.rs) and [just](https://just.systems)
-- [Node](https://nodejs.org) 20.10 or newer
+- [Bun](https://bun.sh) 1.5 or newer
 - Docker, or [your own Postgres](#without-docker)
 - On Windows also the Visual Studio C++ build tools with a Windows SDK
 
@@ -66,7 +66,7 @@ To work on the screens, keep the product running and start a development server 
 
 ```
 cd web
-npm run dev --workspace=on-call
+bun run --filter @polder/on-call dev
 ```
 
 It opens on port 5173, or 5174 for `catalog`, and sends API calls to the running product. The code is in `web/`: `ui` is shared, `on-call` and `catalog` are the two apps.

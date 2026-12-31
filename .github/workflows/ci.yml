@@ -22,12 +22,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just
-      - uses: actions/setup-node@v7
+      - uses: oven-sh/setup-bun@v2
         with:
-          # The oldest version that is supported.
-          node-version: 20.10.0
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          # The version in packageManager.
+          bun-version-file: web/package.json
       - run: just setup
       - run: just check
       - run: just test
