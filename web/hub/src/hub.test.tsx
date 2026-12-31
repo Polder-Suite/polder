@@ -74,6 +74,13 @@ describe('the products', () => {
     expect(screen.queryByRole('link', { name: 'Invite colleagues' })).toBeNull();
   });
 
+  it('says what each one is for, and not its address', async () => {
+    const installed = [{ key: 'work', name: 'Work', description: 'Tasks, bugs and sprints', url: PRODUCT.address }];
+    show('/', { body: { ...PERSON, products: installed } }, { 'GET /v1/products': list([PRODUCT]) });
+    await screen.findByText('Tasks, bugs and sprints');
+    expect(document.body.textContent).not.toContain(PRODUCT.address);
+  });
+
   it('gives an administrator a way to invite', async () => {
     show('/', { body: ADMIN }, { 'GET /v1/products': list([PRODUCT]) });
     const invite = await screen.findByRole('link', { name: 'Invite colleagues' });

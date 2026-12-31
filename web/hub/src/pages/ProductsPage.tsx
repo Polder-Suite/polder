@@ -10,7 +10,7 @@ interface Product {
 
 /** The products of this server. */
 export function ProductsPage() {
-  const { can } = useSession();
+  const { can, products: installed } = useSession();
   const products = useData('/v1/products', (signal) => api.all<Product>('/v1/products', { signal }));
   return (
     <>
@@ -34,7 +34,7 @@ export function ProductsPage() {
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
-                    <th scope="col">Address</th>
+                    <th scope="col">What it is for</th>
                     <th scope="col">
                       <span className="pl-hidden">Open</span>
                     </th>
@@ -44,7 +44,7 @@ export function ProductsPage() {
                   {items.map((product) => (
                     <tr key={product.id}>
                       <th scope="row">{product.name}</th>
-                      <td>{product.address}</td>
+                      <td>{installed.find(({ key }) => key === product.id)?.description}</td>
                       <td>
                         <LinkButton href={`${product.address}/#sign-in`}>
                           Open<span className="pl-hidden"> {product.name}</span>
