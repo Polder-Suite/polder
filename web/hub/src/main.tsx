@@ -1,4 +1,5 @@
 import { startApp } from '@polder/ui';
-import { gates, nav, routes } from './routes';
+import { HubDoor } from './pages/HubDoor';
+import { account, entrances, gates, nav, routes } from './routes';
 
-startApp({ product: 'hub', productName: 'Hub', nav, routes, gates });
+startApp({ product: 'hub', productName: 'Hub', nav, routes, account, door: HubDoor, entrances, gates });

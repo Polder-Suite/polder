@@ -1,5 +1,12 @@
 -- The products that use this Hub, and signing in to them.
 
+-- Exactly one row. Products know this Hub by its id, also when its address changes.
+CREATE TABLE installation (
+    only_one boolean PRIMARY KEY DEFAULT true CHECK (only_one),
+    id       text NOT NULL DEFAULT 'hub_' || replace(gen_random_uuid()::text, '-', '')
+);
+INSERT INTO installation DEFAULT VALUES;
+
 CREATE TABLE products (
     -- Also the client id.
     id              text PRIMARY KEY,
@@ -42,15 +49,15 @@ CREATE TABLE sign_in_codes (
     expires_at   timestamptz NOT NULL
 );
 
--- Who signed in where. A product only hears about these people.
+-- Who signed in where, to show it to administrators.
 CREATE TABLE product_people (
     product_id      text NOT NULL REFERENCES products (id),
     person_id       text NOT NULL REFERENCES people (id),
-    last_sign_in_at timestamptz,
+    last_sign_in_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (product_id, person_id)
 );
 
--- The newest one signs. Older ones stay readable for products.
+-- The oldest one signs. A product keeps the public half from when it was approved.
 CREATE TABLE signing_keys (
     id          text PRIMARY KEY,
     -- Ed25519, as PKCS#8 in PEM.

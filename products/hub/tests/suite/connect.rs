@@ -6,50 +6,62 @@ use sqlx::PgPool;
 
 use crate::{
     product::{CATALOG, WORK},
-    world::{Browser, LOCAL_PASSWORD, PASSWORD, Server, assert_code, parse, redirect, with},
+    world::{Browser, PASSWORD, Server, assert_code, parse, redirect, with},
 };
 
-/// Noor runs both.
+/// Noor has all permissions in Hub. Work is new.
 async fn world(pool: &PgPool) -> (Server, Server, Browser) {
     let hub = Server::hub(pool).await;
-    let work = Server::product(pool, &WORK, 4001).await;
+    let work = Server::product(pool, &WORK, 4001, &hub).await;
     let noor = Browser::default();
-    noor.set_up(&hub, "noor-in-hub").await;
-    noor.set_up(&work, "noor").await;
+    noor.set_up(&hub, "noor").await;
     (hub, work, noor)
 }
 
-async fn start(browser: &Browser, product: &Server, hub: &Server) -> String {
-    let body = json!({ "address": hub.address() });
-    let start = browser.ok(product, "PUT", "/v1/hub/connect", body).await;
+async fn start(browser: &Browser, product: &Server) -> String {
+    let start = browser
+        .ok(product, "POST", "/v1/hub/connect", json!({}))
+        .await;
     redirect(&start).to_owned()
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_product_with_accounts_connects(pool: PgPool) {
-    let (hub, work, noor) = world(&pool).await;
-    let setup = noor.get(&work, "/v1/setup").await;
-    assert_eq!(setup["sign_in_with"], Value::Null);
-    noor.connect(&work, &hub).await;
+async fn state(product: &Server) -> Value {
+    let answer = product.call("GET", "/v1/hub/state", "", Value::Null).await;
+    answer.body["state"].clone()
+}
 
-    let session = noor.get(&work, "/v1/session").await;
-    assert_eq!(session["person"]["key"], "noor");
-    assert_eq!(
-        session["sign_in"],
-        json!({
-            "with": { "name": "Polder Hub", "address": hub.address() },
-            "linked": true, "password": "set",
-        })
-    );
+#[sqlx::test(migrations = false)]
+async fn a_new_product_belongs_to_who_approves_it(pool: PgPool) {
+    let (hub, work, noor) = world(&pool).await;
+    let shown = noor.get(&work, "/v1/hub/state").await;
+    let expected =
+        json!({ "hub": { "name": "Polder Hub", "address": hub.address() }, "state": "new" });
+    assert_eq!(shown, expected);
+    // Nobody can sign in before that.
+    let answer = noor.send(&work, "POST", "/v1/hub/sign-in", json!({})).await;
+    assert_code(&answer, "not_connected");
+
+    let connected = noor.connect(&work, &hub).await;
+    assert_eq!(connected["session"]["person"]["key"], "noor");
+    assert_eq!(connected["session"]["workspace"]["name"], "acme");
+    assert_eq!(connected["session"]["permissions"], json!(WORK.permissions));
+    assert!(noor.is_in(&work).await);
+    assert_eq!(state(&work).await, "connected");
     let settings = noor.get(&work, "/v1/hub").await;
-    assert_eq!(settings["connection"]["address"], hub.address());
-    assert_ne!(settings["connection"]["confirmed_at"], Value::Null);
+    assert_eq!(settings["hub"]["address"], hub.address());
+    assert_eq!(settings["not_linked"], json!([]));
+
     let products = noor.get(&hub, "/v1/products").await;
     let product = &products["items"][0];
     assert_eq!(product["name"], "Test Work");
     assert_eq!(product["address"], work.address());
-    assert_eq!(product["approved_by"], "noor-in-hub");
-    assert_ne!(product["last_sign_in_at"], Value::Null);
+    assert_eq!(product["approved_by"], "noor");
+    let visitors = noor.get(&hub, "/v1/products/people").await;
+    assert_eq!(visitors["items"][0]["key"], "noor");
+    assert_eq!(
+        visitors["items"][0]["products"][0]["name"], "Test Work",
+        "{visitors}"
+    );
 
     // Neither side shows or logs the secret, and Hub does not even have it.
     let secret = work.text("SELECT client_secret FROM hub_connection").await;
@@ -64,59 +76,125 @@ async fn a_product_with_accounts_connects(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_new_product_starts_with_hub(pool: PgPool) {
-    let hub = Server::hub(&pool).await;
-    let catalog = Server::product(&pool, &CATALOG, 4002).await;
-    let noor = Browser::default();
-    noor.set_up(&hub, "noor").await;
-
-    // The setup code comes first, before anything is called.
-    let body = json!({ "code": "wrong", "address": hub.address(), "password": LOCAL_PASSWORD });
-    let answer = noor.send(&catalog, "POST", "/v1/setup/hub", body).await;
-    assert_code(&answer, "wrong_code");
-
-    noor.set_up_with_hub(&catalog, &hub).await;
-    let session = noor.get(&catalog, "/v1/session").await;
-    assert_eq!(session["person"]["key"], "noor");
-    assert_eq!(session["workspace"]["name"], "acme");
-    assert_eq!(session["sign_in"]["linked"], true);
-    assert_eq!(noor.get(&catalog, "/v1/setup").await["needed"], false);
-    // The password for when Hub is down is the one from setup, and not that of Hub.
-    let other = Browser::default();
-    let answer = other.log_in(&catalog, "noor", PASSWORD).await;
-    assert_code(&answer, "wrong_login");
-    assert_eq!(
-        other.log_in(&catalog, "noor", LOCAL_PASSWORD).await.status,
-        200
+async fn a_product_that_is_connected_is_not_new_anymore(pool: PgPool) {
+    let (hub, work, noor) = world(&pool).await;
+    let tom = noor.invite(&hub, "tom", &["all"]).await;
+    // Both have all permissions in Hub, and start at the same time.
+    let mine = start(&noor, &work).await;
+    let his = start(&tom, &work).await;
+    let mine = noor.at_hub(&hub, &mine).await;
+    let his = tom.at_hub(&hub, &his).await;
+    let (a, b) = tokio::join!(
+        noor.back(&work, redirect(&mine.body)),
+        tom.back(&work, redirect(&his.body))
     );
-
-    let body =
-        json!({ "code": catalog.code, "address": hub.address(), "password": LOCAL_PASSWORD });
-    let answer = noor.send(&catalog, "POST", "/v1/setup/hub", body).await;
-    assert_code(&answer, "already_set_up");
+    let results = [&a.body["result"], &b.body["result"]];
+    assert_eq!(
+        results.iter().filter(|r| **r == "connected").count(),
+        1,
+        "{results:?}"
+    );
+    assert_eq!(
+        work.text("SELECT count(*)::text FROM local_accounts").await,
+        "1"
+    );
+    // From now on this needs someone with all permissions here.
+    let body = json!({});
+    let stranger = Browser::default();
+    let answer = stranger.send(&work, "POST", "/v1/hub/connect", body).await;
+    assert_code(&answer, "unauthorized");
 }
 
 #[sqlx::test(migrations = false)]
-async fn only_an_administrator_in_a_browser_connects_a_product(pool: PgPool) {
+async fn a_new_product_keeps_the_people_from_the_command_line(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
-    let body = json!({ "address": hub.address() });
-    let eva = noor
-        .invite(&work, "eva", &["people:read", "accounts:write"])
-        .await;
-    let answer = eva
-        .send(&work, "PUT", "/v1/hub/connect", body.clone())
-        .await;
+    work.sql(
+        "INSERT INTO workspaces (id, name) VALUES ('wsp_1', 'scripts');
+         INSERT INTO people (id, workspace_id, key, name) VALUES ('per_1', 'wsp_1', 'noor', 'N');",
+    )
+    .await;
+    let connected = noor.connect(&work, &hub).await;
+    // The same key can be somebody else, so nobody becomes that person silently.
+    assert_eq!(connected["session"]["person"]["key"], "noor-2");
+    assert_eq!(connected["session"]["workspace"]["name"], "scripts");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_product_with_accounts_needs_its_own_administrator(pool: PgPool) {
+    let (hub, work, noor) = world(&pool).await;
+    work.old_accounts().await;
+    assert_eq!(state(&work).await, "has_accounts");
+    let connect = async |browser: &Browser, body: Value| {
+        browser.send(&work, "POST", "/v1/hub/connect", body).await
+    };
+    let login = |key: &str, password: &str| json!({ "key": key, "password": password });
+    assert_code(&connect(&noor, json!({})).await, "unauthorized");
+    let answer = connect(&noor, login("noor", "a wrong password")).await;
+    assert_code(&answer, "wrong_login");
+    let answer = connect(&noor, login("eva", PASSWORD)).await;
     assert_code(&answer, "more_than_you_have");
-    let answer = work.call("PUT", "/v1/hub/connect", "", body.clone()).await;
-    assert_code(&answer, "unauthorized");
+    let eva = Browser::with_session(&work, &WORK, "per_2").await;
+    assert_code(&connect(&eva, json!({})).await, "more_than_you_have");
+    // Too many guesses, with the count of everywhere else.
+    let other = Browser::default();
+    for _ in 0..10 {
+        connect(&other, login("eva", "a wrong password")).await;
+    }
+    let answer = connect(&other, login("eva", PASSWORD)).await;
+    assert_code(&answer, "too_many_tries");
+
+    let begun = connect(&noor, login("noor", PASSWORD)).await;
+    let answer = noor.round(&work, &hub, begun.body).await;
+    assert_eq!(answer.body["result"], "connected", "{}", answer.body);
+    let session = &answer.body["session"];
+    assert_eq!(
+        session["person"],
+        json!({ "key": "noor", "name": "Noor" }),
+        "the account from before"
+    );
+    let settings = noor.get(&work, "/v1/hub").await;
+    assert_eq!(settings["not_linked"], json!(["Eva"]));
+    assert_eq!(settings["old_passwords"], json!(["Eva"]));
+
+    // A session from before is as good as the password, also to connect again.
+    let mut catalog = Server::product(&pool, &CATALOG, 4002, &hub).await;
+    catalog.old_accounts().await;
+    let other = Browser::with_session(&catalog, &CATALOG, "per_1").await;
+    other.log_in(&hub, "noor", PASSWORD).await;
+    other.connect(&catalog, &hub).await;
+    other.connect(&catalog, &hub).await;
+    catalog.restart(&CATALOG).await;
+    assert_eq!(
+        hub.text("SELECT count(*)::text FROM products").await,
+        "2",
+        "a product that comes back is the same one"
+    );
+    // Someone who lost their permissions in the meantime.
+    let url = start(&other, &catalog).await;
+    let approved = other.at_hub(&hub, &url).await;
+    catalog
+        .sql("UPDATE local_accounts SET permissions = '{people:read}'")
+        .await;
+    let answer = other.back(&catalog, redirect(&approved.body)).await;
+    assert_code(&answer, "invalid_request");
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_a_person_in_a_browser_starts_or_gives_access(pool: PgPool) {
+    let (hub, work, noor) = world(&pool).await;
+    noor.connect(&work, &hub).await;
     let new = json!({ "name": "x", "kind": "person",
         "permissions": ["people:read", "people:write", "accounts:write"] });
     let token = noor.ok(&work, "PUT", "/v1/tokens", new).await;
     let token = token["secret"].as_str().unwrap();
+    // This one never looks at a token.
+    let answer = work.call("POST", "/v1/hub/connect", token, json!({})).await;
+    assert_code(&answer, "cross_site");
+    let access = json!({ "permissions": ["people:read"] });
     for (method, path, body) in [
-        ("PUT", "/v1/hub/connect", body),
-        ("PUT", "/v1/hub/link", Value::Null),
+        ("PUT", "/v1/hub/people/per_x", access),
         ("PUT", "/v1/hub/everyone", json!({ "permissions": null })),
+        ("DELETE", "/v1/hub/old-passwords", Value::Null),
     ] {
         let answer = work.call(method, path, token, body).await;
         assert_code(&answer, "session_required");
@@ -126,7 +204,7 @@ async fn only_an_administrator_in_a_browser_connects_a_product(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn only_an_administrator_in_a_browser_approves(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
-    let url = start(&noor, &work, &hub).await;
+    let url = start(&noor, &work).await;
     // Someone of Hub without rights, also when they may do almost everything.
     for permissions in [
         &["products:use"][..],
@@ -166,11 +244,7 @@ async fn only_an_administrator_in_a_browser_approves(pool: PgPool) {
 
     // Another site cannot approve with the cookie of an administrator, and cannot show
     // the page inside its own.
-    let secret = hub.text("SELECT 'polder-hub=x'").await;
-    let headers = [
-        ("sec-fetch-site", "cross-site"),
-        ("cookie", secret.as_str()),
-    ];
+    let headers = [("sec-fetch-site", "cross-site"), ("cookie", "polder-hub=x")];
     let path = "/v1/products/approve";
     let answer = send(&hub.router, "PUT", path, &headers, approval).await;
     assert_code(&answer, "cross_site");
@@ -183,7 +257,7 @@ async fn only_an_administrator_in_a_browser_approves(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn hub_only_sends_a_code_to_the_address_it_showed(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
-    let url = start(&noor, &work, &hub).await;
+    let url = start(&noor, &work).await;
     for address in [
         "http://127.0.0.1:4001/path",
         "http://127.0.0.1:4001/",
@@ -208,7 +282,7 @@ async fn hub_only_sends_a_code_to_the_address_it_showed(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn an_approval_works_once_and_only_for_who_asked(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
-    let url = start(&noor, &work, &hub).await;
+    let url = start(&noor, &work).await;
     let code = async |url: &str| {
         let answer = noor.at_hub(&hub, url).await;
         let url = redirect(&answer.body).to_owned();
@@ -222,14 +296,10 @@ async fn an_approval_works_once_and_only_for_who_asked(pool: PgPool) {
     // Whoever saw the code in an address has not the verifier. A try uses it up.
     let stolen = code(&url).await;
     let wrong = "polder_0000000000000000000000000000000000000000000";
-    assert_code(
-        &claim(&stolen, wrong, &work.address()).await,
-        "not_connected",
-    );
-    assert_code(
-        &claim(&stolen, &verifier, &work.address()).await,
-        "not_connected",
-    );
+    for verifier in [wrong, &verifier] {
+        let answer = claim(&stolen, verifier, &work.address()).await;
+        assert_code(&answer, "not_connected");
+    }
     // Another product cannot use it.
     let other = code(&url).await;
     let answer = claim(&other, &verifier, "http://127.0.0.1:4009").await;
@@ -237,68 +307,43 @@ async fn an_approval_works_once_and_only_for_who_asked(pool: PgPool) {
     // Too old, or the administrator lost their rights.
     let old = code(&url).await;
     hub.sql("UPDATE approvals SET expires_at = now()").await;
-    assert_code(
-        &claim(&old, &verifier, &work.address()).await,
-        "not_connected",
-    );
+    let answer = claim(&old, &verifier, &work.address()).await;
+    assert_code(&answer, "not_connected");
     let demoted = code(&url).await;
     hub.sql("UPDATE local_accounts SET permissions = '{products:use}'")
         .await;
-    assert_code(
-        &claim(&demoted, &verifier, &work.address()).await,
-        "not_connected",
-    );
+    let answer = claim(&demoted, &verifier, &work.address()).await;
+    assert_code(&answer, "not_connected");
     hub.sql("UPDATE local_accounts SET permissions = NULL")
         .await;
 
     let good = code(&url).await;
     let answer = claim(&good, &verifier, &work.address()).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
-    assert_code(
-        &claim(&good, &verifier, &work.address()).await,
-        "not_connected",
-    );
+    let answer = claim(&good, &verifier, &work.address()).await;
+    assert_code(&answer, "not_connected");
 
-    let lasts: String = {
-        code(&url).await;
-        hub.text("SELECT (max(expires_at) <= now() + interval '60 seconds')::text FROM approvals")
-            .await
-    };
-    assert_eq!(lasts, "true");
+    code(&url).await;
+    let lasts = "SELECT (max(expires_at) <= now() + interval '60 seconds')::text FROM approvals";
+    assert_eq!(hub.text(lasts).await, "true");
 }
 
 #[sqlx::test(migrations = false)]
 async fn only_the_browser_that_started_finishes(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
-    let url = start(&noor, &work, &hub).await;
+    // Someone sends an administrator the link to approve, and hopes to get a product.
+    let mallory = Browser::default();
+    let url = start(&mallory, &work).await;
     let approved = noor.at_hub(&hub, &url).await;
-    let back = redirect(&approved.body);
-    // An administrator who opens a link that someone else made.
-    let other = Browser::default();
-    other.log_in(&work, "noor", PASSWORD).await;
-    assert_code(&other.back(&work, back).await, "invalid_request");
-    // The same browser, after someone else signed in.
-    noor.log_out(&work).await;
-    let answer = noor.back(&work, back).await;
-    assert_code(&answer, "unauthorized");
-    let count = "SELECT count(*)::text FROM hub_connection";
-    assert_eq!(work.text(count).await, "0");
+    let answer = noor.back(&work, redirect(&approved.body)).await;
+    assert_code(&answer, "invalid_request");
+    assert_eq!(state(&work).await, "new");
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_product_only_calls_an_address_that_is_a_hub(pool: PgPool) {
-    let (hub, work, noor) = world(&pool).await;
-    let connect = async |address: &str| {
-        let body = json!({ "address": address });
-        noor.send(&work, "PUT", "/v1/hub/connect", body).await
-    };
-    for address in ["hub", "file:///etc/passwd", "http://127.0.0.1:1/path"] {
-        assert_code(&connect(address).await, "invalid_request");
-    }
-    assert_code(&connect("http://10.0.0.5:4100").await, "not_encrypted");
-    assert_code(&connect(&work.address()).await, "invalid_request");
-
-    // Nothing there, a database, and a server that sends us on: one answer for all.
+async fn a_product_only_talks_to_an_address_that_is_a_hub(pool: PgPool) {
+    let (hub, mut work, noor) = world(&pool).await;
+    // Nothing there, a database, a server that sends us on, and the product itself.
     let elsewhere = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let moved = format!("http://{}", elsewhere.local_addr().unwrap());
     let target = hub.address();
@@ -306,34 +351,28 @@ async fn a_product_only_calls_an_address_that_is_a_hub(pool: PgPool) {
         axum::response::Redirect::temporary(&format!("{target}{uri}"))
     });
     tokio::spawn(async move { axum::serve(elsewhere, router).await });
-    let nothing = connect("http://127.0.0.1:1").await;
-    assert_code(&nothing, "hub_unavailable");
     let postgres = std::env::var("DATABASE_URL").unwrap();
     let port = postgres.rsplit(':').next().unwrap();
     let port = port.split('/').next().unwrap();
-    let postgres = connect(&format!("http://127.0.0.1:{port}")).await;
-    assert_eq!(postgres.body, nothing.body);
-    assert_eq!(connect(&moved).await.body, nothing.body);
-    // Hub under another name than it calls itself.
-    let named = hub.address().replace("127.0.0.1", "localhost");
+    let mut answers = Vec::new();
+    for address in [
+        "http://127.0.0.1:1",
+        &format!("http://127.0.0.1:{port}"),
+        &moved,
+    ] {
+        work.use_hub_at(&WORK, address).await;
+        let answer = noor.send(&work, "POST", "/v1/hub/connect", json!({})).await;
+        assert_code(&answer, "hub_unavailable");
+        answers.push(answer.text);
+    }
+    // One answer for all, so that it tells nothing about what is there.
+    assert!(answers.iter().all(|answer| *answer == answers[0]));
     let flows = "SELECT count(*)::text FROM sign_in_flows";
     assert_eq!(work.text(flows).await, "0");
-    assert_eq!(connect(&named).await.status, 200);
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_product_keeps_someone_who_gets_in_without_hub(pool: PgPool) {
-    let (hub, work, noor) = world(&pool).await;
-    noor.invite(&work, "eva", &["people:read"]).await;
-    let body = json!({ "address": hub.address() });
-    work.sql("UPDATE local_accounts SET password_hash = NULL WHERE permissions IS NULL")
-        .await;
-    let answer = noor.send(&work, "PUT", "/v1/hub/connect", body).await;
-    assert_code(&answer, "nobody_gets_in");
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_product_is_disconnected_from_either_side(pool: PgPool) {
+async fn a_product_that_was_removed_gets_no_answers(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
     noor.connect(&work, &hub).await;
     let eva = noor.invite(&hub, "eva", &["products:use"]).await;
@@ -343,29 +382,38 @@ async fn a_product_is_disconnected_from_either_side(pool: PgPool) {
     let seen = eva.get(&hub, "/v1/products").await;
     assert_eq!(seen["items"][0]["name"], "Test Work");
     assert_eq!(seen["items"][0]["last_contact_at"], Value::Null);
+    let answer = eva
+        .send(&hub, "GET", "/v1/products/people", Value::Null)
+        .await;
+    assert_code(&answer, "missing_permission");
     let path = format!("/v1/products/{id}");
     let answer = eva.send(&hub, "DELETE", &path, Value::Null).await;
     assert_code(&answer, "more_than_you_have");
 
+    let at_hub = {
+        let start = noor.ok(&work, "POST", "/v1/hub/sign-in", json!({})).await;
+        noor.at_hub(&hub, redirect(&start)).await
+    };
     noor.ok(&hub, "DELETE", &path, Value::Null).await;
+    // Someone who was on the way back, someone who starts, and the server that asks.
+    let answer = noor.back(&work, redirect(&at_hub.body)).await;
+    assert_code(&answer, "hub_refused");
     let start = noor.ok(&work, "POST", "/v1/hub/sign-in", json!({})).await;
     let answer = noor.at_hub(&hub, redirect(&start)).await;
     assert_code(&answer, "not_found");
+    let answer = noor.send(&work, "GET", "/v1/hub/people", Value::Null).await;
+    assert_code(&answer, "hub_refused");
     let secret = work.text("SELECT client_secret FROM hub_connection").await;
-    let answer = hub.call("DELETE", "/v1/connect", &secret, json!({})).await;
-    assert_code(&answer, "not_connected");
-
-    // Connecting again repairs it, and the product itself can stop too.
-    noor.connect(&work, &hub).await;
-    noor.ok(&work, "DELETE", "/v1/hub", Value::Null).await;
-    let products = "SELECT count(*)::text FROM products WHERE removed_at IS NULL";
-    for _ in 0..50 {
-        if hub.text(products).await == "0" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    for _ in 0..10 {
+        hub.call("GET", "/v1/connect/people", &secret, Value::Null)
+            .await;
     }
-    assert_eq!(hub.text(products).await, "0");
-    let session = noor.get(&work, "/v1/session").await;
-    assert_eq!(session["sign_in"]["with"], Value::Null);
+    let answer = hub
+        .call("GET", "/v1/connect/people", &secret, Value::Null)
+        .await;
+    assert_code(&answer, "too_many_tries");
+    // Whoever is in stays in, and connecting again repairs it.
+    assert!(noor.is_in(&work).await);
+    noor.connect(&work, &hub).await;
+    assert_eq!(noor.sign_in(&work, &hub).await.body["result"], "signed_in");
 }

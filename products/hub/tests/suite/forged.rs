@@ -42,6 +42,7 @@ async fn fake(next: Arc<Mutex<String>>) -> String {
     let address = format!("http://{}", listener.local_addr().unwrap());
     let found = json!({
         "issuer": address,
+        "polder_hub_id": "hub_1",
         "authorization_endpoint": format!("{address}/authorize"),
         "token_endpoint": format!("{address}/token"),
         "jwks_uri": format!("{address}/keys"),
@@ -49,7 +50,11 @@ async fn fake(next: Arc<Mutex<String>>) -> String {
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA", "HS256", "none"],
     });
-    let keys = CoreJsonWebKeySet::new(vec![key(1).as_verification_key()]);
+    // It has its own key next to the right one, which the product does not know.
+    let keys = CoreJsonWebKeySet::new(vec![
+        key(2).as_verification_key(),
+        key(1).as_verification_key(),
+    ]);
     let router = Router::new()
         .route(
             "/.well-known/openid-configuration",
@@ -99,20 +104,22 @@ impl Token {
 async fn a_token_that_is_not_right_opens_nothing(pool: PgPool) {
     let next = Arc::new(Mutex::new(String::new()));
     let address = fake(next.clone()).await;
-    let work = Server::product(&pool, &WORK, 4001).await;
+    let hub = Server::hub(&pool).await;
+    let mut work = Server::product(&pool, &WORK, 4001, &hub).await;
+    work.use_hub_at(&WORK, &address).await;
+    work.old_accounts().await;
+    let keys = CoreJsonWebKeySet::new(vec![key(1).as_verification_key()]);
+    sqlx::query(
+        "INSERT INTO hub_connection (hub_id, keys, client_id, client_secret, workspace_id)
+         VALUES ('hub_1', $1, 'us', 's', 'wsp_1')",
+    )
+    .bind(json!(keys))
+    .execute(&work.pool)
+    .await
+    .unwrap();
+    work.sql("INSERT INTO linked_people VALUES ('per_1', 'hub_1', 'per_noor')")
+        .await;
     let noor = Browser::default();
-    noor.set_up(&work, "noor").await;
-    noor.log_out(&work).await;
-    for sql in [
-        "INSERT INTO hub_connection (address, client_id, client_secret) VALUES ($1, 'us', 's')",
-        "INSERT INTO linked_people SELECT id, $1, 'per_noor' FROM people",
-    ] {
-        sqlx::query(sql)
-            .bind(&address)
-            .execute(&work.pool)
-            .await
-            .unwrap();
-    }
 
     let good = |nonce: &str| Token {
         issuer: address.clone(),

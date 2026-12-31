@@ -25,14 +25,16 @@ async fn only_someone_signed_in_sees_the_products(pool: PgPool) {
         .await
         .unwrap();
     let token = token(&pool, "wsp_1", ActorKind::Service, None, &[]).await;
-    let products = suite::from_lookup(ON_CALL.command, |name| {
-        (name == "CATALOG_URL").then(|| "https://catalog.acme.example".to_owned())
+    let products = suite::from_lookup(ON_CALL.command, |name| match name {
+        "CATALOG_URL" => Some("https://catalog.acme.example".to_owned()),
+        "HUB_URL" => Some("https://hub.acme.example".to_owned()),
+        _ => None,
     })
     .unwrap();
     let sign_in = SignIn::with_products(&ON_CALL, None, products);
     let router = (ON_CALL.router)(pool, sign_in);
 
-    for path in ["/v1/session", "/v1/setup"] {
+    for path in ["/v1/session", "/v1/hub/state"] {
         let answer = send(&router, "GET", path, &[], Value::Null).await;
         assert!(!answer.text.contains("catalog"), "{path}");
     }
@@ -54,6 +56,12 @@ async fn only_someone_signed_in_sees_the_products(pool: PgPool) {
                 "name": "Catalog",
                 "description": "What you run and who owns it",
                 "url": "https://catalog.acme.example",
+            },
+            {
+                "key": "hub",
+                "name": "Polder Hub",
+                "description": "Your account and the people",
+                "url": "https://hub.acme.example",
             },
         ])
     );

@@ -1,10 +1,11 @@
-//! Polder Hub: one sign-in for several products.
+//! Polder Hub: where people sign in to every product.
 //!
 //! It knows who people are and whether they may sign in, and nothing about what they
-//! may do in a product. People, passwords, invitations and sessions are the shared parts
-//! that every product has. Only what is here is special.
+//! may do in a product. Only Hub has passwords and invitations.
 
 mod keys;
+mod links;
+mod login;
 mod oauth;
 mod products;
 
@@ -44,13 +45,19 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     let api = Router::new()
         .route("/products", get(products::list))
         .route("/products/approve", put(products::approve))
+        .route("/products/people", get(products::visitors))
         .route("/products/{id}", delete(products::remove))
-        .route("/oauth/authorize", put(oauth::authorize));
+        .route("/oauth/authorize", put(oauth::authorize))
+        .merge(login::routes())
+        .merge(links::routes());
     // The servers of the products call these. Each checks the code or the secret itself.
     let public = Router::new()
-        .route("/connect", post(products::connect).delete(products::leave))
+        .route("/connect", post(products::connect))
+        .route("/connect/people", get(products::people))
         .route("/oauth/token", post(oauth::token))
-        .route("/oauth/keys", get(oauth::keys));
+        .route("/oauth/keys", get(oauth::keys))
+        .merge(login::public_routes())
+        .merge(links::public_routes());
     let outside = Router::new().route("/.well-known/openid-configuration", get(oauth::discover));
     server::base(pool, sign_in, api, public, outside)
 }

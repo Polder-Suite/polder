@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use crate::{keys, oauth};
+
 /// Long enough for a browser to go back and a server to ask.
 pub(crate) const CODE_SECONDS: i32 = 60;
 
@@ -265,7 +267,7 @@ pub(crate) async fn connect(
     .await?;
     sqlx::query(
         "INSERT INTO product_people (product_id, person_id) VALUES ($1, $2)
-         ON CONFLICT DO NOTHING",
+         ON CONFLICT (product_id, person_id) DO UPDATE SET last_sign_in_at = now()",
     )
     .bind(&product_id)
     .bind(&approval.person_id)
@@ -273,6 +275,9 @@ pub(crate) async fn connect(
     .await?;
     transaction.commit().await?;
     Ok(Json(json!({
+        "hub_id": oauth::installation(&pool).await?,
+        // The product trusts no other keys from now on.
+        "keys": keys::public(&pool).await?,
         "client_id": product_id,
         "client_secret": secret,
         "workspace": approver.workspace,
@@ -311,20 +316,68 @@ async fn find(pool: &PgPool, headers: &HeaderMap) -> Result<Option<String>, sqlx
     .await
 }
 
-/// The product itself stops using this Hub.
-pub(crate) async fn leave(
+#[derive(Serialize, sqlx::FromRow)]
+struct Person {
+    subject: String,
+    key: String,
+    name: String,
+}
+
+/// For the server of a product, so that someone there can give people access. Never more
+/// than these fields.
+pub(crate) async fn people(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let Some(id) = find(&pool, &headers).await? else {
+    let Some(product_id) = find(&pool, &headers).await? else {
         return refused(&sign_in);
     };
-    sqlx::query("UPDATE products SET removed_at = now(), secret_hash = NULL WHERE id = $1")
-        .bind(id)
-        .execute(&pool)
-        .await?;
-    Ok(Json(json!({})).into_response())
+    let people: Vec<Person> = sqlx::query_as(
+        "SELECT p.id AS subject, p.key, p.name
+         FROM people p JOIN products h ON h.workspace_id = p.workspace_id
+         WHERE h.id = $1 ORDER BY p.name, p.key",
+    )
+    .bind(product_id)
+    .fetch_all(&pool)
+    .await?;
+    let hub_id = oauth::installation(&pool).await?;
+    Ok(Json(json!({ "hub_id": hub_id, "people": people })).into_response())
+}
+
+#[derive(sqlx::FromRow)]
+struct Visit {
+    key: String,
+    product: String,
+    last_sign_in_at: DateTime<Utc>,
+}
+
+/// In which products people were seen.
+pub(crate) async fn visitors(
+    State(pool): State<PgPool>,
+    actor: Actor,
+) -> Result<Json<Value>, ApiError> {
+    actor.require("accounts:write")?;
+    let visits: Vec<Visit> = sqlx::query_as(
+        "SELECT p.key, h.name AS product, u.last_sign_in_at
+         FROM product_people u
+         JOIN people p ON p.id = u.person_id
+         JOIN products h ON h.id = u.product_id
+         WHERE h.workspace_id = $1 AND h.removed_at IS NULL
+         ORDER BY p.key, h.name, h.address",
+    )
+    .bind(&actor.workspace_id)
+    .fetch_all(&pool)
+    .await?;
+    let mut items: Vec<Value> = Vec::new();
+    for visits in visits.chunk_by(|a, b| a.key == b.key) {
+        let products: Vec<Value> = visits
+            .iter()
+            .map(|visit| json!({ "name": visit.product, "last_sign_in_at": visit.last_sign_in_at }))
+            .collect();
+        items.push(json!({ "key": visits[0].key, "products": products }));
+    }
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
 /// From now on this Hub answers nothing that the product asks.

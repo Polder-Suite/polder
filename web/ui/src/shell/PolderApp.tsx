@@ -1,74 +1,68 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { api, ApiError, onUnauthorized } from '../api';
-import { SIGNED_IN_PATH, type HubLink } from '../hub';
 import { ErrorState, LoadingState } from '../components/states';
-import { SET_PASSWORD_PATH } from '../people';
-import { matchPath, navigate, usePath } from '../router';
+import { SIGN_IN_LINK_PATH, SIGNED_IN_PATH } from '../hub';
+import { matchPath, navigate, usePath, type Route } from '../router';
 import { SessionContext, type Session } from '../session';
-import { Gate, SetupScreen, SignInScreen } from './Gate';
+import { Gate, type DoorProps } from './Gate';
 import { Layout, type LayoutProps } from './Layout';
-import { SetPasswordScreen } from './SetPasswordScreen';
+import { ProductDoor } from './ProductDoor';
 import { SignedInScreen } from './SignedInScreen';
+import { SignInLinkScreen } from './SignInLinkScreen';
+
+export interface AppProps extends LayoutProps {
+  /** For someone who is not signed in. */
+  door?: ComponentType<DoorProps>;
+  /** Pages that sign someone in, whoever is signed in now. */
+  entrances?: Record<string, ComponentType<DoorProps>>;
+  /** Pages for someone who is signed in, without the menus around them. */
+  gates?: Route[];
+}
 
 type Status =
   | { at: 'loading' }
   | { at: 'failed'; error: unknown }
-  | { at: 'setup' }
-  | { at: 'signin'; notice?: string }
+  | { at: 'out'; notice?: string }
   | { at: 'in'; session: Session };
 
-export function PolderApp(props: LayoutProps) {
-  const { product, productName } = props;
+const PRODUCT_ENTRANCES = { [SIGNED_IN_PATH]: SignedInScreen, [SIGN_IN_LINK_PATH]: SignInLinkScreen };
+
+/** The doors are those of a product, unless Hub brings its own. */
+export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRANCES, gates = [], ...layout }: AppProps) {
+  const { product, productName } = layout;
   const path = usePath();
   const name = `Polder ${productName}`;
-  const [hub, setHub] = useState<HubLink | null>(null);
   const [status, setStatus] = useState<Status>({ at: 'loading' });
   const signedIn = useCallback((session: Session) => setStatus({ at: 'in', session }), []);
 
   const load = useCallback(async () => {
-    setStatus({ at: 'loading' });
+    let found: Status;
     try {
-      const setup = await api.get<{ needed: boolean; sign_in_with: HubLink | null }>('/v1/setup');
-      setHub(setup.sign_in_with);
-      if (setup.needed) return setStatus({ at: 'setup' });
-      signedIn(await api.get<Session>('/v1/session'));
+      found = { at: 'in', session: await api.get<Session>('/v1/session') };
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) setStatus({ at: 'signin' });
-      else setStatus({ at: 'failed', error });
+      const isOut = error instanceof ApiError && error.status === 401;
+      found = isOut ? { at: 'out' } : { at: 'failed', error };
     }
-  }, [signedIn]);
-
-  // First that page signs someone in. Then it goes to another one, and this loads.
-  const returning = product !== 'hub' && path === SIGNED_IN_PATH;
-  useEffect(() => {
-    if (!returning) void load();
-  }, [load, returning]);
+    // Someone can be signed in already, by the page they came to.
+    setStatus((old) => (old.at === 'in' ? old : found));
+  }, []);
+  useEffect(() => void load(), [load]);
 
   // The address stays, so that signing in again brings you back to the same page.
   useEffect(
     () =>
       onUnauthorized(() =>
         setStatus((old) =>
-          old.at === 'in' ? { at: 'signin', notice: 'You are signed out. Sign in again to continue.' } : old,
+          old.at === 'in' ? { at: 'out', notice: 'You are signed out. Sign in again to continue.' } : old,
         ),
       ),
     [],
   );
 
-  if (returning) return <SignedInScreen product={product} name={name} />;
-
-  // Works for everyone, signed in or not.
-  if (path === SET_PASSWORD_PATH) {
-    return (
-      <SetPasswordScreen
-        product={product}
-        current={status.at === 'in' ? status.session : undefined}
-        onDone={(session) => {
-          signedIn(session);
-          navigate('/', { replace: true });
-        }}
-      />
-    );
+  const Entrance = entrances[path];
+  if (Entrance) {
+    const current = status.at === 'in' ? status.session : undefined;
+    return <Entrance product={product} name={name} current={current} onDone={signedIn} />;
   }
 
   switch (status.at) {
@@ -77,20 +71,17 @@ export function PolderApp(props: LayoutProps) {
     case 'failed':
       return (
         <Gate product={product} title={name}>
-          <ErrorState error={status.error} onRetry={() => void load()} />
+          <ErrorState
+            error={status.error}
+            onRetry={() => {
+              setStatus({ at: 'loading' });
+              void load();
+            }}
+          />
         </Gate>
       );
-    case 'setup':
-      return (
-        <SetupScreen
-          product={product}
-          name={name}
-          onDone={signedIn}
-          onAlreadyDone={() => setStatus({ at: 'signin', notice: 'This server is already set up. Sign in.' })}
-        />
-      );
-    case 'signin':
-      return <SignInScreen product={product} name={name} notice={status.notice} hub={hub} onDone={signedIn} />;
+    case 'out':
+      return <Door product={product} name={name} notice={status.notice} onDone={signedIn} />;
     case 'in': {
       const { session } = status;
       const value = {
@@ -99,19 +90,15 @@ export function PolderApp(props: LayoutProps) {
         async signOut() {
           await api.delete('/v1/session');
           navigate('/');
-          setStatus({ at: 'signin' });
+          setStatus({ at: 'out' });
         },
       };
-      let page = <Layout {...props} />;
-      for (const route of props.gates ?? []) {
+      let page = <Layout {...layout} />;
+      for (const route of gates) {
         const params = matchPath(route.path, path);
         if (params) page = <>{route.render(params)}</>;
       }
-      return (
-        <SessionContext.Provider value={value}>
-          {page}
-        </SessionContext.Provider>
-      );
+      return <SessionContext.Provider value={value}>{page}</SessionContext.Provider>;
     }
   }
 }

@@ -6,7 +6,7 @@ set -euo pipefail
 
 tag="${1:-dev}"
 run="polder-check-$$"
-products=(on-call catalog work docs)
+products=(on-call catalog work docs hub)
 
 clean_up() {
   docker rm --force --volumes "$run-postgres" "${products[@]/#/$run-}" >/dev/null 2>&1 || true

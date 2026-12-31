@@ -1,33 +1,36 @@
-//! What a browser does at Hub and comes back with: connecting this product, signing in,
-//! and showing which account here belongs to whom there.
+//! What a browser does at Hub and comes back with: connecting this product and signing in.
 
 use std::sync::Arc;
 
 use axum::{
     Extension, Json, Router,
     extract::State,
-    http::{HeaderMap, HeaderValue, Method, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{post, put},
+    routing::{get, post},
 };
-use openidconnect::{PkceCodeChallenge, PkceCodeVerifier, url::form_urlencoded};
+use openidconnect::{
+    PkceCodeChallenge, PkceCodeVerifier, core::CoreJsonWebKeySet, url::form_urlencoded,
+};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types};
 
 use super::{
     Connection,
+    access::{find_known, save_link},
+    address,
     openid::{self, Secrets, Who},
-    outgoing::{Caller, Failure, check_address},
-    settings,
+    outgoing::{Caller, Failure},
+    shown,
 };
 use crate::{
-    accounts::{self, Permissions},
+    accounts::{self, Permissions, more_than_you_have},
     audit,
     auth::{self, Actor},
     error::ApiError,
     http::Body,
-    password, people,
+    people,
     sign_in::{self, Account, Login, RETURN_PATH, SignIn},
 };
 
@@ -37,33 +40,23 @@ const MOST_FLOWS: i64 = 10_000;
 const START_PAGE: &str = "/";
 const SETTINGS_PAGE: &str = "/sign-in-settings";
 
-pub(super) fn routes() -> Router<PgPool> {
-    Router::new().route("/hub/link", put(link))
-}
-
-/// For someone who is not signed in here yet.
 pub(super) fn public_routes() -> Router<PgPool> {
     Router::new()
+        .route("/hub/state", get(state))
+        .route("/hub/connect", post(connect))
         .route("/hub/sign-in", post(start))
         .route("/hub/finish", post(finish))
         .route("/hub/claim-account", post(claim_account))
         .route("/hub/new-account", post(new_account))
-        .route("/sign-in-links/hub", post(use_link))
-        .route("/setup/hub", post(set_up))
+        .route("/sign-in-links/use", post(use_link))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 enum Kind {
     SignIn,
-    /// An administrator connects this product.
+    /// Someone connects this product.
     Connect,
-    /// The same, for a product without accounts.
-    SetUp,
-    /// Someone who is signed in here shows who they are there.
-    Link,
-    /// Someone with an invitation, or another link, shows who they are there.
-    Invitation,
     /// Signed in there, and not known here yet.
     Unknown,
 }
@@ -71,27 +64,23 @@ enum Kind {
 #[derive(sqlx::FromRow)]
 struct Flow {
     kind: Kind,
-    issuer: String,
+    hub_id: Option<String>,
     verifier: String,
     nonce: String,
     return_to: String,
-    token_id: Option<String>,
-    link_hash: Option<Vec<u8>>,
-    password_hash: Option<String>,
+    person_id: Option<String>,
     who: Option<types::Json<Who>>,
 }
 
 impl Flow {
-    fn new(kind: Kind, issuer: &str) -> Result<Self, ApiError> {
+    fn new(kind: Kind) -> Result<Self, ApiError> {
         Ok(Self {
             kind,
-            issuer: issuer.to_owned(),
+            hub_id: None,
             verifier: auth::new_secret()?,
             nonce: auth::new_secret()?,
             return_to: START_PAGE.to_owned(),
-            token_id: None,
-            link_hash: None,
-            password_hash: None,
+            person_id: None,
             who: None,
         })
     }
@@ -118,21 +107,18 @@ impl Flow {
         .execute(pool)
         .await?;
         sqlx::query(
-            "INSERT INTO sign_in_flows (hash, browser_hash, kind, issuer, verifier, nonce,
-                return_to, token_id, link_hash, password_hash, who, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-                now() + make_interval(mins => $12))",
+            "INSERT INTO sign_in_flows (hash, browser_hash, kind, hub_id, verifier, nonce,
+                return_to, person_id, who, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(mins => $10))",
         )
         .bind(auth::hash(&state))
         .bind(auth::hash(&browser))
         .bind(self.kind)
-        .bind(&self.issuer)
+        .bind(&self.hub_id)
         .bind(&self.verifier)
         .bind(&self.nonce)
         .bind(&self.return_to)
-        .bind(&self.token_id)
-        .bind(&self.link_hash)
-        .bind(&self.password_hash)
+        .bind(&self.person_id)
         .bind(&self.who)
         .bind(FLOW_MINUTES)
         .execute(pool)
@@ -149,8 +135,7 @@ impl Flow {
     ) -> Result<Option<Self>, sqlx::Error> {
         let browser = sign_in.flow(headers).unwrap_or_default();
         sqlx::query_as(
-            "SELECT kind, issuer, verifier, nonce, return_to, token_id, link_hash,
-                password_hash, who
+            "SELECT kind, hub_id, verifier, nonce, return_to, person_id, who
              FROM sign_in_flows
              WHERE hash = $1 AND browser_hash = $2 AND expires_at > now() FOR UPDATE",
         )
@@ -170,7 +155,7 @@ impl Flow {
     ) -> Result<Option<(Who, String)>, sqlx::Error> {
         let flow = Self::find(connection, sign_in, headers, state).await?;
         Ok(flow
-            .filter(|flow| flow.kind == Kind::Unknown && flow.issuer == hub.address)
+            .filter(|flow| flow.kind == Kind::Unknown && flow.hub_id.as_ref() == Some(&hub.hub_id))
             .and_then(|flow| Some((flow.who?.0, flow.return_to))))
     }
 
@@ -214,41 +199,25 @@ fn flow_over(sign_in: &SignIn) -> Response {
     .into_response()
 }
 
-/// Answers with the address in Hub where the browser must go.
-async fn send_there(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    headers: &HeaderMap,
-    hub: &Connection,
-    flow: Flow,
-) -> Result<Response, ApiError> {
-    let (url, cookie) = sign_in_url(pool, sign_in, headers, hub, flow).await?;
-    Ok(redirect(&url, cookie))
-}
-
-async fn sign_in_url(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    headers: &HeaderMap,
-    hub: &Connection,
-    flow: Flow,
-) -> Result<(String, HeaderValue), ApiError> {
-    let redirect_uri = format!("{}{RETURN_PATH}", sign_in.address(headers)?);
-    let (state, cookie) = flow.save(pool, sign_in, headers).await?;
-    let secrets = Secrets {
-        state,
-        nonce: &flow.nonce,
-        verifier: &flow.verifier,
-    };
-    let url = openid::sign_in_url(hub, redirect_uri, secrets)
-        .await
-        .map_err(Failure::into_error)?;
-    Ok((url, cookie))
-}
-
 fn redirect(url: &str, cookie: HeaderValue) -> Response {
     let body = Json(json!({ "redirect": url }));
     ([(header::SET_COOKIE, cookie)], body).into_response()
+}
+
+/// What someone who is not signed in sees: whether they can sign in, or connect this
+/// product first.
+async fn state(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+) -> Result<Json<Value>, ApiError> {
+    let state = if super::is_connected(&pool).await? {
+        "connected"
+    } else if sign_in::setup_needed(&pool).await? {
+        "new"
+    } else {
+        "has_accounts"
+    };
+    Ok(Json(json!({ "hub": shown(&sign_in)?, "state": state })))
 }
 
 // Starting.
@@ -271,131 +240,101 @@ async fn start(
     let hub = Connection::require(&pool).await?;
     let flow = Flow {
         return_to,
-        ..Flow::new(Kind::SignIn, &hub.address)?
+        hub_id: Some(hub.hub_id.clone()),
+        ..Flow::new(Kind::SignIn)?
     };
-    send_there(&pool, &sign_in, &headers, &hub, flow).await
+    let redirect_uri = format!("{}{RETURN_PATH}", sign_in.address(&headers)?);
+    let (state, cookie) = flow.save(&pool, &sign_in, &headers).await?;
+    let secrets = Secrets {
+        state,
+        nonce: &flow.nonce,
+        verifier: &flow.verifier,
+    };
+    let url = openid::sign_in_url(address(&sign_in)?, &hub, redirect_uri, secrets)
+        .await
+        .map_err(Failure::into_error)?;
+    Ok(redirect(&url, cookie))
 }
 
-/// Someone who is signed in here connects their own account.
-async fn link(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    actor: Actor,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    actor.require_session("Only a person who is signed in can connect their account")?;
-    let hub = Connection::require(&pool).await?;
-    let flow = Flow {
-        token_id: Some(actor.token_id),
-        ..Flow::new(Kind::Link, &hub.address)?
-    };
-    send_there(&pool, &sign_in, &headers, &hub, flow).await
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Connect {
+    /// Of someone with all permissions, from before Hub. For who has no session.
+    key: Option<String>,
+    password: Option<String>,
 }
 
-/// The page in Hub where an administrator there approves this product. What comes back
-/// is a code, which the servers exchange for the secret of this product.
-async fn ask_approval(
+/// Who connects this product. Nobody for a new one, because then only the administrator of
+/// Hub decides. The inner error is the answer after too many tries.
+async fn who_connects(
     pool: &PgPool,
     sign_in: &SignIn,
     headers: &HeaderMap,
-    flow: Flow,
-) -> Result<Response, ApiError> {
-    let address = sign_in.address(headers)?;
-    if address == flow.issuer {
-        return Err(ApiError::invalid(
-            "That is the address of this product itself",
-            "Use the address of Polder Hub",
-        ));
+    asked: Connect,
+    is_connected: bool,
+) -> Result<Result<Option<String>, Response>, ApiError> {
+    if !is_connected && sign_in::setup_needed(pool).await? {
+        return Ok(Ok(None));
     }
+    if let (Some(key), Some(password), false) = (asked.key, asked.password, is_connected) {
+        let login = Login::new(key.trim(), password);
+        let checked = match sign_in::check_password(pool, sign_in, headers, login).await? {
+            Ok(checked) => checked,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if checked.account.permissions.is_some() {
+            return Err(more_than_you_have());
+        }
+        return Ok(Ok(Some(checked.account.person_id)));
+    }
+    let secret = sign_in.session(headers).unwrap_or_default();
+    let actor = auth::find_session(pool, sign_in.product, secret).await?;
+    let (_, manager) = accounts::begin(pool, &actor, sign_in.product).await?;
+    manager.require_all()?;
+    Ok(Ok(Some(manager.person_id)))
+}
+
+/// Sends the browser to the page in Hub where an administrator there approves this product.
+/// What comes back is a code, which the servers exchange for the secret of this product.
+async fn connect(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    headers: HeaderMap,
+    Body(asked): Body<Connect>,
+) -> Result<Response, ApiError> {
+    sign_in.check_same_origin(&headers)?;
+    let is_connected = super::is_connected(&pool).await?;
+    let person_id = match who_connects(&pool, &sign_in, &headers, asked, is_connected).await? {
+        Ok(person_id) => person_id,
+        Err(refusal) => return Ok(refusal),
+    };
+    let hub_address = address(&sign_in)?;
+    let own_address = sign_in.address(&headers)?;
     // Says at once when there is no Hub, instead of in the middle of it.
-    openid::discover(&flow.issuer)
+    openid::discover(hub_address, None)
         .await
         .map_err(Failure::into_error)?;
-    let (state, cookie) = flow.save(pool, sign_in, headers).await?;
+    let page = if is_connected {
+        SETTINGS_PAGE
+    } else {
+        START_PAGE
+    };
+    let flow = Flow {
+        person_id,
+        return_to: page.to_owned(),
+        ..Flow::new(Kind::Connect)?
+    };
+    let (state, cookie) = flow.save(&pool, &sign_in, &headers).await?;
     let verifier = PkceCodeVerifier::new(flow.verifier);
     let challenge = PkceCodeChallenge::from_code_verifier_sha256(&verifier);
     let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("name", sign_in.product.name)
-        .append_pair("address", &address)
+        .append_pair("address", &own_address)
         .append_pair("state", &state)
         .append_pair("challenge", challenge.as_str())
         .finish();
-    let url = format!("{}/connect?{query}", flow.issuer);
+    let url = format!("{hub_address}/connect?{query}");
     Ok(redirect(&url, cookie))
-}
-
-/// For [`settings::connect`], after it checked who asks.
-pub(super) async fn connect(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    headers: &HeaderMap,
-    address: &str,
-    token_id: String,
-) -> Result<Response, ApiError> {
-    let flow = Flow {
-        token_id: Some(token_id),
-        return_to: SETTINGS_PAGE.to_owned(),
-        ..Flow::new(Kind::Connect, address)?
-    };
-    ask_approval(pool, sign_in, headers, flow).await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NewSetup {
-    code: String,
-    address: String,
-    /// For an address that is not encrypted.
-    #[serde(default)]
-    accept_http: bool,
-    /// For this product itself, to get in when Hub does not work.
-    password: String,
-}
-
-/// The first account of this product is the person who approves it in Hub.
-async fn set_up(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    headers: HeaderMap,
-    Body(new): Body<NewSetup>,
-) -> Result<Response, ApiError> {
-    sign_in.check_same_origin(&headers)?;
-    if let Some(refusal) = sign_in::check_setup(&pool, &sign_in, &new.code).await? {
-        return Ok(refusal);
-    }
-    let address = check_address(&new.address, new.accept_http)?;
-    password::check_length(&new.password)?;
-    let flow = Flow {
-        password_hash: Some(password::hash(new.password).await?),
-        ..Flow::new(Kind::SetUp, &address)?
-    };
-    ask_approval(&pool, &sign_in, &headers, flow).await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Secret {
-    secret: String,
-}
-
-/// Someone with an invitation, or with a link for an account that exists.
-async fn use_link(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    headers: HeaderMap,
-    Body(Secret { secret }): Body<Secret>,
-) -> Result<Response, ApiError> {
-    sign_in.check_same_origin(&headers)?;
-    let hash = auth::hash(&secret);
-    if accounts::find_link(&pool, &hash).await?.is_none() {
-        return accounts::not_valid(&sign_in);
-    }
-    let hub = Connection::require(&pool).await?;
-    let flow = Flow {
-        link_hash: Some(hash),
-        ..Flow::new(Kind::Invitation, &hub.address)?
-    };
-    send_there(&pool, &sign_in, &headers, &hub, flow).await
 }
 
 // Coming back.
@@ -426,51 +365,35 @@ async fn finish(
     Flow::delete(&mut transaction, &asked.state).await?;
     transaction.commit().await?;
 
-    // What a session started, only that same session can finish.
-    let actor = match &flow.token_id {
-        None => None,
-        Some(token_id) => {
-            let secret = sign_in.session(&headers).unwrap_or_default();
-            let actor = auth::find_session(&pool, sign_in.product, secret).await?;
-            if actor.token_id != *token_id {
-                return Ok(flow_over(&sign_in));
-            }
-            Some(actor)
-        }
-    };
-    if matches!(flow.kind, Kind::Connect | Kind::SetUp) {
-        return finish_connecting(&pool, &sign_in, &headers, flow, actor, &asked.code).await;
+    if flow.kind == Kind::Connect {
+        return finish_connecting(&pool, &sign_in, &headers, flow, &asked.code).await;
     }
     let hub = Connection::require(&pool).await?;
     // Someone may have connected another one while the browser was away.
-    if hub.address != flow.issuer {
+    if flow.hub_id.as_ref() != Some(&hub.hub_id) {
         return Ok(flow_over(&sign_in));
     }
     let redirect_uri = format!("{}{RETURN_PATH}", sign_in.address(&headers)?);
-    let who = openid::who_is(&hub, redirect_uri, &flow.nonce, &flow.verifier, &asked.code)
-        .await
-        .map_err(Failure::into_error)?;
-    let page = &flow.return_to;
-    match (flow.kind, actor, &flow.link_hash) {
-        (Kind::Link, Some(actor), _) => {
-            link_own(&pool, &sign_in, &actor, &who).await?;
-            let body = json!({ "result": "linked", "return_to": page });
-            Ok(Json(body).into_response())
-        }
-        (Kind::Invitation, _, Some(link)) => {
-            let Some((actor, secret)) = accept_link(&pool, &sign_in, &who, link).await? else {
-                return accounts::not_valid(&sign_in);
-            };
-            signed_in(&pool, &sign_in, &actor, &secret, page).await
-        }
-        (Kind::SignIn, ..) => sign_in_as(&pool, &sign_in, &headers, &hub, who, page).await,
-        _ => Ok(flow_over(&sign_in)),
-    }
+    let hub_address = address(&sign_in)?;
+    let (nonce, verifier) = (&flow.nonce, &flow.verifier);
+    let who = openid::who_is(
+        hub_address,
+        &hub,
+        redirect_uri,
+        nonce,
+        verifier,
+        &asked.code,
+    )
+    .await
+    .map_err(Failure::into_error)?;
+    sign_in_as(&pool, &sign_in, &headers, &hub, who, &flow.return_to).await
 }
 
 /// What Hub gives for the code.
 #[derive(Deserialize)]
 struct Approved {
+    hub_id: String,
+    keys: CoreJsonWebKeySet,
     client_id: String,
     client_secret: String,
     workspace: String,
@@ -485,17 +408,17 @@ struct Approver {
     name: String,
 }
 
-/// The same browser is signed in here, or has the setup code, and just approved this in
-/// Hub. So that is one human, and both accounts are linked.
+/// The same browser started this, with all permissions here or in a product without anybody,
+/// and just approved it in Hub. So that is one human.
 async fn finish_connecting(
     pool: &PgPool,
     sign_in: &SignIn,
     headers: &HeaderMap,
     flow: Flow,
-    actor: Option<Actor>,
     code: &str,
 ) -> Result<Response, ApiError> {
-    let caller = Caller::new(&flow.issuer).map_err(Failure::into_error)?;
+    let hub_address = address(sign_in)?;
+    let caller = Caller::new(hub_address).map_err(Failure::into_error)?;
     let body = json!({
         "code": code,
         "verifier": flow.verifier,
@@ -505,61 +428,138 @@ async fn finish_connecting(
         .call(Method::POST, "/v1/connect", None, &body)
         .await
         .map_err(Failure::into_error)?;
-    let hub = Connection {
-        address: flow.issuer.clone(),
-        client_id: approved.client_id,
-        client_secret: approved.client_secret,
-        everyone_permissions: None,
-        is_confirmed: false,
-    };
     let who = Who {
-        issuer: flow.issuer,
         subject: approved.person.subject,
         name: approved.person.name,
         login: approved.person.key,
     };
-    let started = match (actor, flow.password_hash) {
-        (Some(actor), _) => {
-            let (mut transaction, manager) = accounts::begin(pool, &actor, sign_in.product).await?;
-            manager.require_all()?;
-            settings::save(&mut transaction, &actor, &hub).await?;
-            save_link(&mut transaction, &manager.person_id, &who).await?;
-            transaction.commit().await?;
-            None
-        }
-        (None, Some(password_hash)) => {
-            let mut transaction = pool.begin().await?;
-            let first = sign_in::FirstAccount {
-                workspace: &approved.workspace,
-                key: &who.login,
-                name: &who.name,
-                password_hash: &password_hash,
-            };
-            let (person_id, actor, secret) = first.save(&mut transaction, sign_in).await?;
-            settings::save(&mut transaction, &actor, &hub).await?;
-            save_link(&mut transaction, &person_id, &who).await?;
-            transaction.commit().await?;
-            Some(secret)
-        }
-        (None, None) => return Ok(flow_over(sign_in)),
+    let mut transaction = pool.begin().await?;
+    let found = match &flow.person_id {
+        Some(person_id) => find_administrator(&mut transaction, person_id).await?,
+        None => make_administrator(&mut transaction, &approved.workspace, &who).await?,
     };
-    // Signing in with it once shows that it works. When it does not, the product stays
-    // connected and everybody keeps their password.
-    let try_out = Flow {
-        return_to: flow.return_to.clone(),
-        ..Flow::new(Kind::SignIn, &hub.address)?
+    let Some((account, key)) = found else {
+        return Ok(flow_over(sign_in));
     };
-    let next = sign_in_url(pool, sign_in, headers, &hub, try_out).await;
-    let (url, cookie) = next.map_or((None, None), |(url, cookie)| (Some(url), Some(cookie)));
-    let body = json!({ "result": "connected", "return_to": flow.return_to, "redirect": url });
-    let mut response = Json(body).into_response();
-    if let Some(cookie) = cookie {
-        response.headers_mut().append(header::SET_COOKIE, cookie);
+    // People of another Hub do not get in by themselves.
+    sqlx::query(
+        "INSERT INTO hub_connection (hub_id, keys, client_id, client_secret, workspace_id)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (only_one) DO UPDATE
+         SET hub_id = excluded.hub_id, keys = excluded.keys, client_id = excluded.client_id,
+             client_secret = excluded.client_secret, workspace_id = excluded.workspace_id,
+             connected_at = now(),
+             everyone_permissions = CASE WHEN hub_connection.hub_id = excluded.hub_id
+                THEN hub_connection.everyone_permissions END",
+    )
+    .bind(&approved.hub_id)
+    .bind(types::Json(&approved.keys))
+    .bind(&approved.client_id)
+    .bind(&approved.client_secret)
+    .bind(&account.workspace_id)
+    .execute(&mut *transaction)
+    .await?;
+    let is_linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM linked_people WHERE person_id = $1 AND hub_id = $2)",
+    )
+    .bind(&account.person_id)
+    .bind(&approved.hub_id)
+    .fetch_one(&mut *transaction)
+    .await?;
+    if !is_linked {
+        save_link(&mut transaction, &approved.hub_id, &account.person_id, &who).await?;
     }
-    if let Some(secret) = started {
-        sign_in.add_session_cookies(&mut response, &secret)?;
+    let (actor, secret) = sign_in::start_session(&mut transaction, sign_in, account, &key).await?;
+    let details = json!({ "as": who.login });
+    audit::record(
+        &mut transaction,
+        &actor,
+        "hub.connected",
+        hub_address,
+        details,
+    )
+    .await?;
+    transaction.commit().await?;
+    signed_in(pool, sign_in, &actor, &secret, "connected", &flow.return_to).await
+}
+
+/// Someone who could connect this product when they started, and still can.
+async fn find_administrator(
+    connection: &mut PgConnection,
+    person_id: &str,
+) -> Result<Option<(Account, String)>, sqlx::Error> {
+    let workspace_id: String = sqlx::query_scalar("SELECT workspace_id FROM people WHERE id = $1")
+        .bind(person_id)
+        .fetch_one(&mut *connection)
+        .await?;
+    accounts::lock(connection, &workspace_id).await?;
+    let key: Option<String> = sqlx::query_scalar(
+        "SELECT p.key FROM people p JOIN local_accounts a ON a.person_id = p.id
+         WHERE p.id = $1 AND a.permissions IS NULL",
+    )
+    .bind(person_id)
+    .fetch_optional(connection)
+    .await?;
+    let account = Account {
+        person_id: person_id.to_owned(),
+        workspace_id,
+        permissions: None,
+    };
+    Ok(key.map(|key| (account, key)))
+}
+
+/// The first person of a new product, with all permissions. Nothing when someone else was
+/// first.
+async fn make_administrator(
+    connection: &mut PgConnection,
+    workspace: &str,
+    who: &Who,
+) -> Result<Option<(Account, String)>, ApiError> {
+    // Of two people who do this at once, the second waits here.
+    sqlx::query("LOCK TABLE hub_connection IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *connection)
+        .await?;
+    let is_new: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM hub_connection)
+            AND NOT EXISTS (SELECT 1 FROM local_accounts)",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    if !is_new {
+        return Ok(None);
     }
-    Ok(response)
+    // The command `token` can have made one already.
+    let mut found: Vec<String> = sqlx::query_scalar("SELECT id FROM workspaces LIMIT 2")
+        .fetch_all(&mut *connection)
+        .await?;
+    let workspace_id = match found.pop().filter(|_| found.is_empty()) {
+        Some(only) => only,
+        None => people::ensure_workspace(connection, workspace.trim()).await?,
+    };
+    let (person_id, key) = add_account(connection, &workspace_id, who, &None).await?;
+    let account = Account {
+        person_id,
+        workspace_id,
+        permissions: None,
+    };
+    Ok(Some((account, key)))
+}
+
+/// Someone new here, who may be somebody else than a person with the same key.
+async fn add_account(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    who: &Who,
+    permissions: &Permissions,
+) -> Result<(String, String), ApiError> {
+    let (person_id, key) =
+        people::add_with_free_key(connection, workspace_id, &who.login, &who.name).await?;
+    sqlx::query("INSERT INTO local_accounts (person_id, permissions) VALUES ($1, $2)")
+        .bind(&person_id)
+        .bind(permissions)
+        .execute(connection)
+        .await?;
+    Ok((person_id, key))
 }
 
 /// Always a new session, so that nobody can prepare one for someone else.
@@ -568,87 +568,21 @@ async fn signed_in(
     sign_in: &SignIn,
     actor: &Actor,
     secret: &str,
+    result: &str,
     return_to: &str,
 ) -> Result<Response, ApiError> {
     let session = sign_in::session_body(pool, sign_in, actor).await?;
-    let body = json!({ "result": "signed_in", "return_to": return_to, "session": session });
+    let body = json!({ "result": result, "return_to": return_to, "session": session });
     let mut response = Json(body).into_response();
     sign_in.add_session_cookies(&mut response, secret)?;
     Ok(response)
-}
-
-#[derive(sqlx::FromRow)]
-struct Known {
-    person_id: String,
-    workspace_id: String,
-    key: String,
-    is_removed: bool,
-    has_account: bool,
-    permissions: Permissions,
-}
-
-/// Looks only at who someone is there. A key, name or email that is the same proves
-/// nothing, because someone there can choose those.
-async fn find_known(
-    connection: &mut PgConnection,
-    who: &Who,
-) -> Result<Option<Known>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT p.id AS person_id, p.workspace_id, p.key, l.removed_at IS NOT NULL AS is_removed,
-            a.person_id IS NOT NULL AS has_account, a.permissions
-         FROM linked_people l
-         JOIN people p ON p.id = l.person_id
-         LEFT JOIN local_accounts a ON a.person_id = p.id
-         WHERE l.issuer = $1 AND l.subject = $2",
-    )
-    .bind(&who.issuer)
-    .bind(&who.subject)
-    .fetch_optional(connection)
-    .await
-}
-
-/// The caller knows that this is the same human. Refuses someone from there who is
-/// another person here already.
-async fn save_link(
-    connection: &mut PgConnection,
-    person_id: &str,
-    who: &Who,
-) -> Result<(), ApiError> {
-    let known = find_known(connection, who).await?;
-    if known.is_some_and(|known| known.person_id != person_id) {
-        return Err(ApiError::conflict(
-            "already_linked",
-            format!("{} belongs to another person here", who.name),
-            "Sign in to Polder Hub as yourself and try again",
-        ));
-    }
-    sqlx::query(
-        "INSERT INTO linked_people (person_id, issuer, subject) VALUES ($1, $2, $3)
-         ON CONFLICT (person_id) DO UPDATE
-         SET issuer = excluded.issuer, subject = excluded.subject, removed_at = NULL",
-    )
-    .bind(person_id)
-    .bind(&who.issuer)
-    .bind(&who.subject)
-    .execute(connection)
-    .await?;
-    Ok(())
-}
-
-/// Someone signed in with Hub, so it works. From now on only administrators can still
-/// use a password.
-async fn confirm(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE hub_connection SET confirmed_at = now() WHERE confirmed_at IS NULL")
-        .execute(connection)
-        .await?;
-    Ok(())
 }
 
 fn no_access() -> ApiError {
     ApiError::forbidden(
         "no_access",
         "You have no access to this product",
-        "Ask someone who manages accounts here for an invitation",
+        "Ask someone who manages accounts here to give you access",
     )
 }
 
@@ -661,43 +595,38 @@ async fn sign_in_as(
     return_to: &str,
 ) -> Result<Response, ApiError> {
     let mut transaction = pool.begin().await?;
-    if let Some(known) = find_known(&mut transaction, &who).await? {
-        accounts::lock(&mut transaction, &known.workspace_id).await?;
-        // Again, now that nobody else can change it.
-        let known = find_known(&mut transaction, &who).await?;
-        let known = known.filter(|known| known.has_account && !known.is_removed);
+    accounts::lock(&mut transaction, &hub.workspace_id).await?;
+    if let Some(known) = find_known(&mut transaction, &hub.hub_id, &who.subject).await? {
+        let known = Some(known).filter(|known| known.has_account);
         let known = known.ok_or_else(no_access)?;
         let account = Account {
             person_id: known.person_id,
-            workspace_id: known.workspace_id,
+            workspace_id: hub.workspace_id.clone(),
             permissions: known.permissions,
         };
         let (actor, secret) =
             sign_in::start_session(&mut transaction, sign_in, account, &known.key).await?;
-        confirm(&mut transaction).await?;
         transaction.commit().await?;
-        return signed_in(pool, sign_in, &actor, &secret, return_to).await;
+        return signed_in(pool, sign_in, &actor, &secret, "signed_in", return_to).await;
     }
     transaction.commit().await?;
     // Perhaps they had an account before Hub was connected.
     let can_claim: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM local_accounts a
-         WHERE a.password_hash IS NOT NULL AND NOT EXISTS
-            (SELECT 1 FROM linked_people l WHERE l.person_id = a.person_id AND l.issuer = $1))",
+        "SELECT EXISTS (SELECT 1 FROM local_accounts WHERE password_hash IS NOT NULL)",
     )
-    .bind(&hub.address)
     .fetch_one(pool)
     .await?;
     let can_join = hub.everyone_permissions.is_some();
     if can_join && !can_claim {
-        let (actor, secret) = add_person(pool, sign_in, &who).await?;
-        return signed_in(pool, sign_in, &actor, &secret, return_to).await;
+        let (actor, secret) = add_person(pool, sign_in, &hub.hub_id, &who).await?;
+        return signed_in(pool, sign_in, &actor, &secret, "signed_in", return_to).await;
     }
     let person = json!({ "name": who.name, "login": who.login });
     let flow = Flow {
         return_to: return_to.to_owned(),
         who: Some(types::Json(who)),
-        ..Flow::new(Kind::Unknown, &hub.address)?
+        hub_id: Some(hub.hub_id.clone()),
+        ..Flow::new(Kind::Unknown)?
     };
     let (state, cookie) = flow.save(pool, sign_in, headers).await?;
     let body = json!({
@@ -705,7 +634,7 @@ async fn sign_in_as(
         "return_to": return_to,
         "state": state,
         "person": person,
-        "with": hub.shown(),
+        "hub": shown(sign_in)?,
         "can_claim": can_claim,
         "can_join": can_join,
     });
@@ -717,98 +646,32 @@ async fn sign_in_as(
 async fn add_person(
     pool: &PgPool,
     sign_in: &SignIn,
+    hub_id: &str,
     who: &Who,
 ) -> Result<(Actor, String), ApiError> {
     let mut transaction = pool.begin().await?;
-    let workspace_id: String = sqlx::query_scalar(
-        "SELECT p.workspace_id FROM local_accounts a JOIN people p ON p.id = a.person_id
-         ORDER BY a.created_at LIMIT 1",
-    )
-    .fetch_one(&mut *transaction)
-    .await?;
-    accounts::lock(&mut transaction, &workspace_id).await?;
     let hub = Connection::require(&mut *transaction).await?;
-    let permissions = hub
-        .everyone_permissions
-        .filter(|_| hub.address == who.issuer)
-        .ok_or_else(no_access)?;
-    if find_known(&mut transaction, who).await?.is_some() {
+    accounts::lock(&mut transaction, &hub.workspace_id).await?;
+    // Again, now that nobody else can change it.
+    let hub = Connection::require(&mut *transaction).await?;
+    let is_known = find_known(&mut transaction, &hub.hub_id, &who.subject).await?;
+    if is_known.is_some() || hub.hub_id != hub_id || hub.everyone_permissions.is_none() {
         return Err(no_access());
     }
-    let (person_id, key) =
-        people::add_with_free_key(&mut transaction, &workspace_id, &who.login, &who.name).await?;
-    sqlx::query("INSERT INTO local_accounts (person_id, permissions) VALUES ($1, $2)")
-        .bind(&person_id)
-        .bind(&permissions)
-        .execute(&mut *transaction)
-        .await?;
-    save_link(&mut transaction, &person_id, who).await?;
-    let details = json!({ "permissions": permissions, "with": who.issuer });
+    let permissions = hub.everyone_permissions;
+    let workspace_id = hub.workspace_id;
+    let (person_id, key) = add_account(&mut transaction, &workspace_id, who, &permissions).await?;
+    save_link(&mut transaction, &hub.hub_id, &person_id, who).await?;
+    let details = json!({ "permissions": permissions, "as": who.login });
     let account = Account {
         person_id,
         workspace_id,
-        permissions: Some(permissions),
+        permissions,
     };
     let started = sign_in::start_session(&mut transaction, sign_in, account, &key).await?;
     audit::record(&mut transaction, &started.0, "account.made", &key, details).await?;
     transaction.commit().await?;
     Ok(started)
-}
-
-async fn link_own(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    actor: &Actor,
-    who: &Who,
-) -> Result<(), ApiError> {
-    let (mut transaction, manager) = accounts::begin(pool, actor, sign_in.product).await?;
-    save_link(&mut transaction, &manager.person_id, who).await?;
-    confirm(&mut transaction).await?;
-    let details = json!({ "with": who.issuer, "as": who.login });
-    let person = actor.person()?;
-    audit::record(&mut transaction, actor, "account.linked", person, details).await?;
-    transaction.commit().await?;
-    Ok(())
-}
-
-/// Returns nothing when the link was used or withdrawn in the meantime.
-async fn accept_link(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    who: &Who,
-    hash: &[u8],
-) -> Result<Option<(Actor, String)>, ApiError> {
-    let Some(link) = accounts::find_link(pool, hash).await? else {
-        return Ok(None);
-    };
-    let mut transaction = pool.begin().await?;
-    accounts::lock(&mut transaction, &link.workspace_id).await?;
-    let Some((person_id, asked)) = accounts::take_link(&mut transaction, hash).await? else {
-        return Ok(None);
-    };
-    let saved =
-        accounts::save_account(&mut transaction, &person_id, link.is_reset, &asked, None).await?;
-    let Some(permissions) = saved else {
-        return Ok(None);
-    };
-    save_link(&mut transaction, &person_id, who).await?;
-    confirm(&mut transaction).await?;
-    accounts::end_sessions(&mut transaction, &link.workspace_id, &link.key, None).await?;
-    let account = Account {
-        person_id,
-        workspace_id: link.workspace_id,
-        permissions,
-    };
-    let started = sign_in::start_session(&mut transaction, sign_in, account, &link.key).await?;
-    let action = if link.is_reset {
-        "account.linked"
-    } else {
-        "account.made"
-    };
-    let details = json!({ "with": who.issuer, "as": who.login });
-    audit::record(&mut transaction, &started.0, action, &link.key, details).await?;
-    transaction.commit().await?;
-    Ok(Some(started))
 }
 
 // Someone who signed in there and is not known here.
@@ -851,11 +714,11 @@ async fn claim_account(
     // Once an account is connected, its old password opens nothing anymore.
     let is_free: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM local_accounts WHERE person_id = $1 AND password_hash = $2)
-            AND NOT EXISTS (SELECT 1 FROM linked_people WHERE person_id = $1 AND issuer = $3)",
+            AND NOT EXISTS (SELECT 1 FROM linked_people WHERE person_id = $1 AND hub_id = $3)",
     )
     .bind(&checked.account.person_id)
     .bind(&checked.password_hash)
-    .bind(&who.issuer)
+    .bind(&hub.hub_id)
     .fetch_one(&mut *transaction)
     .await?;
     if !is_free {
@@ -866,10 +729,16 @@ async fn claim_account(
         ));
     }
     Flow::delete(&mut transaction, &asked.state).await?;
-    save_link(&mut transaction, &checked.account.person_id, &who).await?;
+    save_link(
+        &mut transaction,
+        &hub.hub_id,
+        &checked.account.person_id,
+        &who,
+    )
+    .await?;
     let (actor, secret) =
         sign_in::start_session(&mut transaction, &sign_in, checked.account, &checked.key).await?;
-    let details = json!({ "with": who.issuer, "as": who.login });
+    let details = json!({ "as": who.login });
     audit::record(
         &mut transaction,
         &actor,
@@ -879,7 +748,7 @@ async fn claim_account(
     )
     .await?;
     transaction.commit().await?;
-    signed_in(&pool, &sign_in, &actor, &secret, &return_to).await
+    signed_in(&pool, &sign_in, &actor, &secret, "signed_in", &return_to).await
 }
 
 #[derive(Deserialize)]
@@ -905,8 +774,59 @@ async fn new_account(
     };
     Flow::delete(&mut transaction, &asked.state).await?;
     transaction.commit().await?;
-    let (actor, secret) = add_person(&pool, &sign_in, &who).await?;
-    signed_in(&pool, &sign_in, &actor, &secret, &return_to).await
+    let (actor, secret) = add_person(&pool, &sign_in, &hub.hub_id, &who).await?;
+    signed_in(&pool, &sign_in, &actor, &secret, "signed_in", &return_to).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UseLink {
+    secret: String,
+}
+
+/// The link that the command `sign-in` printed, for when Hub is lost.
+async fn use_link(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    headers: HeaderMap,
+    Body(asked): Body<UseLink>,
+) -> Result<Response, ApiError> {
+    sign_in.check_same_origin(&headers)?;
+    let mut transaction = pool.begin().await?;
+    // Of two uses at once, only one finds it.
+    let person_id: Option<String> = sqlx::query_scalar(
+        "DELETE FROM sign_in_links WHERE hash = $1 AND expires_at > now() RETURNING person_id",
+    )
+    .bind(auth::hash(&asked.secret))
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let found = match person_id {
+        Some(person_id) => find_administrator(&mut transaction, &person_id).await?,
+        None => None,
+    };
+    let Some((account, key)) = found else {
+        // One answer for every link that does not work, so that it tells nothing.
+        return sign_in.count_wrong(b"link").map_or_else(
+            || {
+                Err(ApiError::not_found(
+                    "This link does not work",
+                    "It may be used or too old. Make a new one with the command sign-in.",
+                ))
+            },
+            Ok,
+        );
+    };
+    let (actor, secret) = sign_in::start_session(&mut transaction, &sign_in, account, &key).await?;
+    audit::record(
+        &mut transaction,
+        &actor,
+        "sign_in_link.used",
+        &key,
+        json!({}),
+    )
+    .await?;
+    transaction.commit().await?;
+    sign_in::signed_in(&pool, &sign_in, StatusCode::OK, &actor, &secret).await
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ export function ProductsPage() {
           items.length === 0 ? (
             <EmptyState title="No product is connected yet">
               {isAdmin
-                ? 'Open “Sign-in settings” in a product, in the menu under your initials, and fill in the address of this Hub.'
+                ? 'Open a product in a browser and choose “Connect to Polder Hub”.'
                 : 'An administrator can connect one.'}
             </EmptyState>
           ) : (
@@ -118,12 +118,8 @@ function RemoveDialog(props: { product: Product; onClose: () => void; onRemoved:
       <div className="pl-stack">
         {error !== undefined && <ErrorState error={error} />}
         <p>
-          Nobody can sign in to {product.name} with Polder Hub anymore. Only its administrators still get in, with the
-          password that they have there.
-        </p>
-        <p>
-          Does {product.name} still run? Then disconnect it there instead, in “Sign-in settings”. That brings back the
-          passwords of everybody, and removes it here too.
+          Nobody can sign in to {product.name} with Polder Hub anymore. Open sessions keep working, and whoever runs the
+          server can still get in with the sign-in command.
         </p>
         <div className="pl-actions">
           <Button variant="secondary" autoFocus onClick={props.onClose}>

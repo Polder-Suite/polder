@@ -5,6 +5,27 @@ use sqlx::PgConnection;
 
 use crate::auth::Actor;
 
+/// For what nobody who is signed in did: the command line, or the server by itself.
+pub(crate) async fn record_server(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    action: &str,
+    target: &str,
+    details: Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO audit_log (workspace_id, actor_kind, action, target, details)
+         VALUES ($1, 'server', $2, $3, $4)",
+    )
+    .bind(workspace_id)
+    .bind(action)
+    .bind(target)
+    .bind(details)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// Call this in the same transaction as the change.
 pub async fn record(
     connection: &mut PgConnection,

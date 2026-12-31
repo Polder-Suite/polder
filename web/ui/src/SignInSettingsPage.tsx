@@ -6,27 +6,24 @@ import { Banner } from './components/display';
 import { Checkbox, Select } from './components/fields';
 import { ErrorState, Loaded, PageHeader } from './components/states';
 import { Time } from './components/Time';
-import { browser, HUB, isNotEncrypted, type Redirect } from './hub';
+import { browser, HUB, type HubLink, type Redirect } from './hub';
 import { MOST, READ } from './permissions';
 import { useSession } from './session';
 import { useSubmit } from './shell/Gate';
-import { HubAddress } from './shell/HubAddress';
 import { useData } from './useData';
 
 /** The body of `GET /v1/hub`. */
 interface Settings {
+  hub: HubLink;
   connection: Connection | null;
   not_linked: string[];
-  without_password: string[];
+  old_passwords: string[];
 }
 
 interface Connection {
-  address: string;
-  /** What everybody in Hub may do here. Null when they need an invitation. */
-  everyone_permissions: string[] | null;
   connected_at: string;
-  /** Empty until someone signed in with it. */
-  confirmed_at: string | null;
+  /** What everybody in Hub may do here. Null when they need to be given access. */
+  everyone_permissions: string[] | null;
 }
 
 /** How people sign in to this product. */
@@ -36,11 +33,17 @@ export function SignInSettingsPage() {
     <>
       <PageHeader title="Sign-in">How people sign in to this product.</PageHeader>
       <Loaded data={settings}>
-        {({ connection, ...people }) =>
+        {({ hub, connection, not_linked: notLinked, old_passwords: oldPasswords }) =>
           connection ? (
-            <Connected connection={connection} {...people} onChanged={() => void settings.refetch()} />
+            <Connected
+              hub={hub}
+              connection={connection}
+              notLinked={notLinked}
+              oldPasswords={oldPasswords}
+              onChanged={() => void settings.refetch()}
+            />
           ) : (
-            <NotConnected />
+            <NotConnected hub={hub} />
           )
         }
       </Loaded>
@@ -48,37 +51,24 @@ export function SignInSettingsPage() {
   );
 }
 
-function NotConnected() {
-  const [address, setAddress] = useState('');
-  const [accepted, setAccepted] = useState(false);
+function NotConnected({ hub }: { hub: HubLink }) {
   const { busy, error, onSubmit } = useSubmit(async () => {
-    const body = { address: address.trim(), accept_http: accepted };
-    browser.go((await api.put<Redirect>('/v1/hub/connect', body)).redirect);
+    browser.go((await api.post<Redirect>('/v1/hub/connect', {})).redirect);
   });
   return (
     <section className="pl-panel pl-stack pl-narrow">
-      <p>People sign in with a password that belongs to this product.</p>
-      <h2>Connect {HUB}</h2>
+      <Banner tone="warning" title={`Not connected to ${HUB} yet.`}>
+        Until you connect, nobody can sign in. People who are signed in stay signed in.
+      </Banner>
       <p>
-        {HUB} is a separate program that keeps one account per person for all your Polder products. Everybody signs in
-        there once. What someone may do stays a setting of each product.
+        Everybody signs in with {HUB} at <a href={hub.address}>{hub.address}</a>. Approve this product there as an
+        administrator of {HUB}.
       </p>
-      <p>
-        You go to {HUB} to approve this. You need to be an administrator there. Your account here is then linked to your
-        account there.
-      </p>
-      {error !== undefined && !isNotEncrypted(error) && <ErrorState error={error} />}
+      {error !== undefined && <ErrorState error={error} />}
       <form className="pl-stack" onSubmit={onSubmit}>
-        <HubAddress
-          value={address}
-          onChange={setAddress}
-          notEncrypted={isNotEncrypted(error) || accepted}
-          accepted={accepted}
-          onAccept={setAccepted}
-        />
         <div className="pl-actions">
           <Button type="submit" busy={busy}>
-            Continue in {HUB}
+            Connect to {HUB}
           </Button>
         </div>
       </form>
@@ -87,36 +77,36 @@ function NotConnected() {
 }
 
 function Connected({
+  hub,
   connection,
-  not_linked: notLinked,
-  without_password: withoutPassword,
+  notLinked,
+  oldPasswords,
   onChanged,
-}: Omit<Settings, 'connection'> & { connection: Connection; onChanged: () => void }) {
-  const [leaving, setLeaving] = useState(false);
+}: {
+  hub: HubLink;
+  connection: Connection;
+  notLinked: string[];
+  oldPasswords: string[];
+  onChanged: () => void;
+}) {
+  const [removing, setRemoving] = useState(false);
   return (
     <>
       <section className="pl-panel pl-stack pl-narrow">
         <h2>{HUB}</h2>
         <p>
-          Connected to <a href={connection.address}>{connection.address}</a> since <Time value={connection.connected_at} />.
+          Connected to <a href={hub.address}>{hub.address}</a> since <Time value={connection.connected_at} />.
         </p>
-        {connection.confirmed_at ? (
-          <p>
-            Everybody signs in there. Only people with all permissions can also use their password here, for when {HUB}{' '}
-            does not work.
-          </p>
-        ) : (
-          <Banner tone="warning" title="Nobody signed in with it yet.">
-            Until someone does, passwords keep working for everybody. Sign out and choose “Sign in with {HUB}” to try it.
-          </Banner>
-        )}
+        <p>
+          Everybody signs in through {HUB}. What someone may do stays a setting of this product, on the People page.
+        </p>
       </section>
       {notLinked.length > 0 && (
         <section className="pl-panel pl-stack pl-narrow">
-          <h2>Not linked yet</h2>
+          <h2>Not in {HUB} yet</h2>
           <p>
-            These people sign in at {HUB} and then show once, with their password here, which account is theirs. They need
-            an account in {HUB} for that.
+            These people have an account here from before {HUB}. They can sign in at {HUB} and link their account once,
+            or you can link them on the People page.
           </p>
           <ul>
             {notLinked.map((name, index) => (
@@ -126,17 +116,33 @@ function Connected({
         </section>
       )}
       <Everyone connection={connection} onChanged={onChanged} />
-      <section className="pl-panel pl-stack pl-narrow">
-        <h2>Disconnect</h2>
-        <p>Everybody then signs in with a password here again.</p>
-        <div>
-          <Button variant="danger" onClick={() => setLeaving(true)}>
-            Disconnect {HUB}
-          </Button>
-        </div>
-      </section>
-      <Dialog open={leaving} title={`Disconnect ${HUB}`} onClose={() => setLeaving(false)}>
-        <Disconnect withoutPassword={withoutPassword} onClose={() => setLeaving(false)} />
+      {oldPasswords.length > 0 && (
+        <section className="pl-panel pl-stack pl-narrow">
+          <h2>Old passwords</h2>
+          <p>
+            These accounts still have a password from before {HUB}. It can only be used once, to link the account after
+            signing in at {HUB}.
+          </p>
+          <ul>
+            {oldPasswords.map((name, index) => (
+              <li key={index}>{name}</li>
+            ))}
+          </ul>
+          <div>
+            <Button variant="danger" onClick={() => setRemoving(true)}>
+              Remove old passwords
+            </Button>
+          </div>
+        </section>
+      )}
+      <Dialog open={removing} title="Remove old passwords" onClose={() => setRemoving(false)}>
+        <RemoveOldPasswords
+          onClose={() => setRemoving(false)}
+          onRemoved={() => {
+            setRemoving(false);
+            onChanged();
+          }}
+        />
       </Dialog>
     </>
   );
@@ -159,14 +165,10 @@ function Everyone({ connection, onChanged }: { connection: Connection; onChanged
     <section className="pl-panel pl-stack pl-narrow">
       <h2>Who gets in</h2>
       {error !== undefined && <ErrorState error={error} />}
-      <form
-        className="pl-stack"
-        onSubmit={onSubmit}
-        onChange={() => setSaved(false)}
-      >
+      <form className="pl-stack" onSubmit={onSubmit} onChange={() => setSaved(false)}>
         <Checkbox
           label={`Everybody in ${HUB} gets in`}
-          hint="Someone new gets an account here at their first sign-in. Without this, people need an invitation."
+          hint="Someone new gets an account here at their first sign-in. Without this, give people access on the People page."
           checked={on}
           onChange={(event) => setOn(event.target.checked)}
         />
@@ -195,32 +197,24 @@ function Everyone({ connection, onChanged }: { connection: Connection; onChanged
   );
 }
 
-function Disconnect({ withoutPassword, onClose }: { withoutPassword: string[]; onClose: () => void }) {
+function RemoveOldPasswords({ onClose, onRemoved }: { onClose: () => void; onRemoved: () => void }) {
   const { busy, error, onSubmit } = useSubmit(async () => {
-    await api.delete('/v1/hub');
-    // The menu and the sign-in page change too.
-    window.location.reload();
+    await api.delete('/v1/hub/old-passwords');
+    onRemoved();
   });
   return (
     <form className="pl-stack" onSubmit={onSubmit}>
       {error !== undefined && <ErrorState error={error} />}
-      <p>Passwords that people had here work again. Accounts and permissions stay. People who are signed in stay signed in.</p>
-      {withoutPassword.length > 0 && (
-        <>
-          <p>These people have no password here. Make a link for each of them on the People page:</p>
-          <ul>
-            {withoutPassword.map((name, index) => (
-              <li key={index}>{name}</li>
-            ))}
-          </ul>
-        </>
-      )}
+      <p>
+        Old passwords are deleted. People who did not link their account yet can only get in after an administrator gives
+        them access on the People page.
+      </p>
       <div className="pl-actions">
         <Button variant="secondary" autoFocus onClick={onClose}>
           Cancel
         </Button>
         <Button type="submit" variant="danger" busy={busy}>
-          Disconnect
+          Remove old passwords
         </Button>
       </div>
     </form>

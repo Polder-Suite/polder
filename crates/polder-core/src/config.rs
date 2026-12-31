@@ -28,6 +28,12 @@ pub enum ConfigError {
          such as https://polder.acme.example"
     )]
     InvalidAddress(&'static str),
+    #[error(
+        "HUB_URL is not set. People sign in to every product with Polder Hub. Start Hub \
+         first, and set HUB_URL to the address where people open it, such as \
+         https://hub.acme.example"
+    )]
+    MissingHub,
 }
 
 impl Config {

@@ -5,13 +5,14 @@ export { Link, navigate, usePath, useSearch, matchPath, type Route, type Params,
 export { useSession, type Session, type SessionValue } from './session';
 export { useProductUrl, type InstalledProduct } from './products';
 export { usePeople, suggestKey, KEY_PATTERN, type Person } from './people';
-export { PeoplePage } from './PeoplePage';
+export { PeopleList, PeoplePage } from './PeoplePage';
 export { ALL, type Choice } from './permissions';
-export { browser, isNotEncrypted, type Redirect } from './hub';
-export { Gate } from './shell/Gate';
+export { browser, HUB, isNotEncrypted, type Redirect } from './hub';
+export { useLinkSecret } from './useLinkSecret';
+export { Gate, useSubmit, type DoorProps } from './shell/Gate';
 export { startApp } from './startApp';
-export { PolderApp } from './shell/PolderApp';
-export type { LayoutProps, NavItem } from './shell/Layout';
+export { PolderApp, type AppProps } from './shell/PolderApp';
+export type { AccountPage, NavItem } from './shell/Layout';
 export { useTheme, type Theme } from './theme';
 
 export { Icon, type IconName, type IconProps } from './components/Icon';
@@ -37,6 +38,7 @@ export {
   type TabsProps,
   type BannerProps,
 } from './components/display';
+export { ShownOnce } from './components/ShownOnce';
 export { Dialog, type DialogProps } from './components/Dialog';
 export { PageHeader, EmptyState, LoadingState, ErrorState, Loaded } from './components/states';
 export { AlertRow, type AlertRowProps } from './components/AlertRow';

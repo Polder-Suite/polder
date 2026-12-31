@@ -5,7 +5,7 @@
 
 # Polder Suite
 
-Polder Suite is a set of tools for teams that build and run software. You host it yourself. Each product works alone or together with the others.
+Polder Suite is a set of tools for teams that build and run software. You host it yourself. Polder Hub holds the logins for your installation, and every product works without the other products.
 
 > [!WARNING]
 > This is an early version. On-call decides who must be paged and shows it on screen, but it does not send messages or make calls yet. Do not rely on it for real alerts.
@@ -14,6 +14,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 | Product | What it does | Status |
 | --- | --- | --- |
+| **Polder Hub** | Holds accounts, passwords and invitations for the whole installation | Runs |
 | <img src="assets/on-call.svg" width="20" height="20" alt=""> **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
 | <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
 | <img src="assets/work.svg" width="20" height="20" alt=""> **Work** | Tasks, bugs and sprints | Runs |
@@ -22,7 +23,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 ## How it works
 
-- **One program and one Postgres database per product.** There is no central service.
+- **One program and one Postgres database per product, plus Polder Hub.** Hub handles signing in; alerts, workers, API tokens and open sessions keep working while Hub is down.
 - **Everything goes through a public API.** The screens use the same calls as your own scripts.
 - **AI agents can help through MCP.** An agent acts for a person, and cannot do things such as declare a serious incident or change a schedule.
 - **Every change is logged,** with who made it.
@@ -40,10 +41,11 @@ There is no installer yet, so you run it from the source. You need:
 
 ```
 just setup
+just run hub
 just run on-call
 ```
 
-Open the address that the program prints. It asks for the setup code from the same output, and then you make your account. `just run catalog` starts Catalog, `just run work` starts Work and `just run docs` starts Docs in the same way.
+Open the address that Hub prints first. It asks for the setup code from the same output, and then you make your account. After that, open the address of On-call and choose "Connect to Polder Hub" to approve it in Hub. `just run catalog` starts Catalog, `just run work` starts Work and `just run docs` starts Docs in the same way.
 
 ## Development
 
@@ -58,9 +60,9 @@ While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGE
 
 ### Open the screens
 
-`just run on-call`, `just run catalog`, `just run work` or `just run docs` builds the screens and starts the product. Open the address from `LISTEN_ADDR`, `CATALOG_LISTEN_ADDR`, `WORK_LISTEN_ADDR` or `DOCS_LISTEN_ADDR` in `.env`. The first time, the screens ask for the setup code that the program prints in its log, and you make your account.
+Start Hub first with `just run hub`, then start the products you want with `just run on-call`, `just run catalog`, `just run work` or `just run docs`. Open the address from `HUB_LISTEN_ADDR`, `LISTEN_ADDR`, `CATALOG_LISTEN_ADDR`, `WORK_LISTEN_ADDR` or `DOCS_LISTEN_ADDR` in `.env`. The first time, Hub asks for the setup code that it prints in its log, and you make your account. Products have no setup code of their own: on first visit, choose "Connect to Polder Hub" and approve the product in Hub.
 
-Other people get in through an invitation. Add someone on the People page, choose "Invite", and pass on the link that you get. It works once, for 7 days.
+Other people get an account in Hub through an invitation. Add someone on the People page in Hub, choose "Invite", and pass on the link that you get. It works once, for 7 days. Then give them access on the People page of each product they need.
 
 To work on the screens, keep the product running and start a development server that reloads on every change:
 
@@ -69,7 +71,19 @@ cd web
 bun run --filter @polder/on-call dev
 ```
 
-It opens on port 5173, 5174 for `catalog`, 5175 for `work` or 5176 for `docs`, and sends API calls to the running product. The code is in `web/`: `ui` is shared, `on-call`, `catalog`, `work` and `docs` are the four apps.
+It opens on port 5173, 5174 for `catalog`, 5175 for `work` or 5176 for `docs`, and sends API calls to the running product. The code is in `web/`: `ui` is shared, `hub`, `on-call`, `catalog`, `work` and `docs` are the apps.
+
+### Running Polder Hub
+
+Every product requires `HUB_URL`, pointing to the public address of Polder Hub (for example `https://hub.acme.example`). `just run` fills this in from `.env`. Products refuse to start without it.
+
+Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). If Hub is moved to a new public address, update `HUB_URL` on each product and `HUB_PUBLIC_URL` on Hub; people stay linked because products recognize Hub by its installation id as well as its current issuer address.
+
+If Hub is ever lost, an operator can print a single-use sign-in link on the server for an existing administrator of a product:
+
+```
+just run on-call sign-in noor
+```
 
 ### Behind a proxy
 
@@ -86,13 +100,14 @@ It is a scheme and a host, with a port if there is one, and no path. Every produ
 The name at the top left opens a menu with your products, and what comes later. Tell each program where they are:
 
 ```
+HUB_URL=https://hub.acme.example
 ON_CALL_URL=https://on-call.acme.example
 CATALOG_URL=https://catalog.acme.example
 WORK_URL=https://work.acme.example
 DOCS_URL=https://docs.acme.example
 ```
 
-All are optional and have the same form as `PUBLIC_URL`. A program ignores its own address, so you can give the same list to each. They are only for links: the servers do not contact each other, and you sign in to each product separately. With an address for Catalog, On-call also links the services in alerts and incidents to it.
+`HUB_URL` is required for products and has the same form as `PUBLIC_URL`. The product addresses are optional and ignore the address of the product that answers, so you can give the same list to each. They are only for links in the product switcher: the servers do not contact each other (only Hub is called for signing in and listing people). With an address for Catalog, On-call also links the services in alerts and incidents to it.
 
 `just run` fills these in from `.env`. Set one yourself to use another address, or leave it empty to hide that product.
 
@@ -100,7 +115,7 @@ All are optional and have the same form as `PUBLIC_URL`. A program ignores its o
 
 Make a token on the API tokens page, in the menu under your initials. You see it once, and can revoke it there.
 
-You can also make one on the command line, before anyone has an account. This creates the workspace and the person too, and the token never expires:
+You can also make one on the command line:
 
 ```
 just run on-call token acme person noor all
@@ -108,13 +123,14 @@ just run on-call token acme person noor all
 
 Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp`.
 
-A token like this is also the way back in when the only person with an account forgot the password. Make one for that person and ask for a link:
+In Hub, a token like this is also the way back in when the only person with an account forgot the password. Make one in Hub and ask for a link:
 
 ```
-curl -X PUT http://{address}/v1/people/noor/sign-in-link -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{}"
+just run hub token acme person noor all
+curl -X PUT http://{hub-address}/v1/people/noor/sign-in-link -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{}"
 ```
 
-Then open `http://{address}/set-password#{secret}` with the secret from the answer.
+Then open `http://{hub-address}/set-password#{secret}` with the secret from the answer.
 
 ### Without Docker
 

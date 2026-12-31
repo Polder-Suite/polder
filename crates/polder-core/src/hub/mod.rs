@@ -1,25 +1,27 @@
 //! Signing in with Polder Hub, over OpenID Connect.
 //!
-//! Hub decides who someone is. What they may do stays in this product. Without Hub
-//! everything here does nothing, and people sign in with a password.
+//! Hub decides who someone is. What they may do stays in this product. Sessions, tokens
+//! and workers never wait for Hub: only signing in, connecting and giving access do.
 
+mod access;
 mod flow;
 mod openid;
 mod outgoing;
-mod settings;
 
 use axum::{Router, http::Method};
+use openidconnect::core::CoreJsonWebKeySet;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{PgExecutor, PgPool, types};
 
-use self::outgoing::Caller;
-use crate::error::ApiError;
+use self::outgoing::{Caller, Failure};
+use crate::{config::is_protected, error::ApiError, sign_in::SignIn};
 
 const NAME: &str = "Polder Hub";
 
 /// Need a session or a token.
 pub(crate) fn routes() -> Router<PgPool> {
-    settings::routes().merge(flow::routes())
+    access::routes()
 }
 
 /// For someone who is not signed in yet.
@@ -27,21 +29,71 @@ pub(crate) fn public_routes() -> Router<PgPool> {
     flow::public_routes()
 }
 
+pub(crate) async fn is_connected(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM hub_connection)")
+        .fetch_one(pool)
+        .await
+}
+
+/// Says in the log what whoever starts the server must know.
+pub(crate) async fn prepare(
+    pool: &PgPool,
+    sign_in: &SignIn,
+    own_address: &str,
+) -> Result<(), sqlx::Error> {
+    let hub = sign_in.hub_url().unwrap_or_default();
+    if !is_protected(hub) {
+        tracing::warn!(
+            "HUB_URL is {hub}, which is not encrypted. Someone on the network between can \
+             read and change who signs in. Use https, or only a network that you trust."
+        );
+    }
+    if !is_connected(pool).await? {
+        tracing::warn!("Open {own_address} to connect this product to Polder Hub at {hub}");
+    }
+    Ok(())
+}
+
+/// From `HUB_URL`. Every server has one, only a test can leave it out.
+fn address(sign_in: &SignIn) -> Result<&str, ApiError> {
+    sign_in
+        .hub_url()
+        .ok_or_else(|| ApiError::internal("HUB_URL is not set"))
+}
+
+/// Safe to show to everybody, also before they sign in.
+fn shown(sign_in: &SignIn) -> Result<Value, ApiError> {
+    Ok(json!({ "name": NAME, "address": address(sign_in)? }))
+}
+
 #[derive(Clone, sqlx::FromRow)]
-pub(crate) struct Connection {
-    pub address: String,
+struct Connection {
+    hub_id: String,
+    keys: types::Json<CoreJsonWebKeySet>,
     client_id: String,
     client_secret: String,
+    workspace_id: String,
     everyone_permissions: Option<Vec<String>>,
-    /// Someone signed in with it, so only administrators still use a password.
-    pub is_confirmed: bool,
+}
+
+/// Someone in Hub, as Hub tells it to this product.
+#[derive(Deserialize, Serialize)]
+struct HubPerson {
+    subject: String,
+    key: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct HubPeople {
+    hub_id: String,
+    people: Vec<HubPerson>,
 }
 
 impl Connection {
-    pub(crate) async fn find(database: impl PgExecutor<'_>) -> Result<Option<Self>, sqlx::Error> {
+    async fn find(database: impl PgExecutor<'_>) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT address, client_id, client_secret, everyone_permissions,
-                confirmed_at IS NOT NULL AS is_confirmed
+            "SELECT hub_id, keys, client_id, client_secret, workspace_id, everyone_permissions
              FROM hub_connection",
         )
         .fetch_optional(database)
@@ -51,30 +103,25 @@ impl Connection {
     async fn require(database: impl PgExecutor<'_>) -> Result<Self, ApiError> {
         Self::find(database).await?.ok_or_else(|| {
             ApiError::conflict(
-                "no_hub",
-                "This product is not connected to Polder Hub",
-                "Sign in with your key and password",
+                "not_connected",
+                "This product is not connected to Polder Hub yet",
+                "Open this product in a browser and connect it",
             )
         })
     }
 
-    /// Safe to show to everybody, also before they sign in.
-    pub(crate) fn shown(&self) -> Value {
-        json!({ "name": NAME, "address": self.address })
-    }
-
-    /// Tells Hub that this product stopped using it. When that fails, an administrator
-    /// can remove the product there.
-    async fn say_goodbye(&self) {
+    /// Everybody in Hub, also people without access here.
+    async fn people(&self, address: &str) -> Result<Vec<HubPerson>, Failure> {
+        // Another Hub must not get the secret of this product.
+        openid::discover(address, Some(&self.hub_id)).await?;
         let secret = Some(self.client_secret.as_str());
-        let result = async {
-            let caller = Caller::new(&self.address)?;
-            caller
-                .call::<Value>(Method::DELETE, "/v1/connect", secret, &json!({}))
-                .await
-        };
-        if let Err(error) = result.await {
-            tracing::warn!(%error, "Could not tell Polder Hub that it is disconnected");
+        let found: HubPeople = Caller::new(address)?
+            .call(Method::GET, "/v1/connect/people", secret, &json!({}))
+            .await?;
+        if found.hub_id == self.hub_id {
+            Ok(found.people)
+        } else {
+            Err(Failure::AnotherHub)
         }
     }
 }

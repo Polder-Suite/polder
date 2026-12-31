@@ -177,6 +177,7 @@ a.pl-key { color: var(--action-ink); }
 .pl-menu__panel--products [role="menuitem"] > div { flex: 1; min-width: 0; }
 .pl-menu__panel--products strong { display: block; }
 .pl-menu__panel--products small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.pl-menu__line { margin: var(--space-1) 0; border-top: 1px solid var(--border); }
 .pl-menu__later { margin-top: var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border); }
 .pl-menu__later > small { padding: 0 var(--space-2); font-weight: 600; }
 .pl-menu__panel--products .pl-menu__later [role="menuitem"] { color: var(--ink-muted); cursor: default; }

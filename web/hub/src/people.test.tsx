@@ -1,10 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { PeoplePage } from './PeoplePage';
-import { mockApi, TEST_SESSION, WithSession, type Reply } from './testing';
+import { mockApi, TEST_SESSION, WithSession, type Reply } from '@polder/ui/testing';
+import { HubPeoplePage } from './routes';
 
-const MANAGER = { ...TEST_SESSION, permissions: ['people:read', 'people:write', 'accounts:write'] };
+const MANAGER = { ...TEST_SESSION, permissions: ['products:use', 'people:read', 'people:write', 'accounts:write'] };
 const person = (key: string, name: string, sign_in: string, link_expires_at: string | null = null) => ({
   id: `per_${key}`,
   key,
@@ -12,6 +12,7 @@ const person = (key: string, name: string, sign_in: string, link_expires_at: str
   email: null,
   sign_in,
   link_expires_at,
+  linked: false,
 });
 const EXPIRES = '2027-01-08T12:00:00Z';
 const LINK = { body: { secret: 'polder_abc', expires_at: EXPIRES } };
@@ -23,20 +24,20 @@ function show(people: () => unknown[], routes: Record<string, Reply>, session = 
   });
   render(
     <WithSession session={session}>
-      <PeoplePage />
+      <HubPeoplePage />
     </WithSession>,
   );
   return calls;
 }
 
-describe('Sign-in of people', () => {
+describe('Sign-in of people in Hub', () => {
   it('shows who can sign in, and only offers changes to who may make them', async () => {
     const people = [
       person('noor', 'Noor Bakker', 'active'),
       person('eva', 'Eva Smit', 'invited', EXPIRES),
       person('tom', 'Tom Vos', 'none'),
     ];
-    show(() => people, {}, { ...MANAGER, permissions: ['people:read', 'people:write'] });
+    show(() => people, {}, { ...MANAGER, permissions: ['products:use', 'people:read', 'people:write'] });
     await screen.findByRole('row', { name: /Noor Bakker.*Can sign in/ });
     screen.getByRole('row', { name: /Eva Smit.*Invited/ });
     screen.getByRole('row', { name: /Tom Vos.*No sign-in/ });
@@ -51,12 +52,12 @@ describe('Sign-in of people', () => {
     await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
     // Not for yourself.
     expect(screen.queryByRole('button', { name: 'Manage sign-in Noor Bakker' })).toBeNull();
-    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Only look');
+    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Sign in to products');
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     const link = await screen.findByLabelText<HTMLInputElement>('Link');
     expect(link.value).toBe(`${window.location.origin}/set-password#polder_abc`);
     expect(document.activeElement).toBe(link);
-    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['people:read'] });
+    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['products:use'] });
 
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
     await screen.findByText('Copied.');
@@ -65,17 +66,14 @@ describe('Sign-in of people', () => {
     expect(screen.queryByDisplayValue(/polder_abc/)).toBeNull();
   });
 
-  it.each([
-    ['Everything except accounts', ['people:read', 'people:write']],
-    ['Everything, also accounts', ['all']],
-  ])('sends the permissions of %s', async (choice, permissions) => {
+  it('can invite an administrator of Hub', async () => {
     const user = userEvent.setup();
     const calls = show(() => [person('eva', 'Eva Smit', 'none')], { 'PUT /v1/people/eva/sign-in-link': LINK });
     await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
-    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), choice);
+    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Also manage Hub: people and products');
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     await screen.findByLabelText('Link');
-    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions });
+    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['all'] });
   });
 
   it('withdraws an open invitation', async () => {
@@ -97,23 +95,5 @@ describe('Sign-in of people', () => {
     await user.click(screen.getByRole('button', { name: 'Make password link' }));
     await screen.findByLabelText('Link');
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({});
-  });
-
-  it('removes a sign-in after a confirmation, and explains a refusal', async () => {
-    const user = userEvent.setup();
-    const calls = show(() => [person('eva', 'Eva Smit', 'active')], {
-      'DELETE /v1/people/eva/sign-in': {
-        status: 403,
-        body: { code: 'more_than_you_have', title: 'This needs more', fix: 'Ask someone else' },
-      },
-    });
-    await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
-    await user.click(screen.getByRole('button', { name: 'Remove sign-in' }));
-    screen.getByRole('heading', { name: 'Remove the sign-in of Eva Smit' });
-    // The safe choice has the focus.
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
-    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
-    await user.click(screen.getByRole('button', { name: 'Remove sign-in' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('This needs more');
   });
 });

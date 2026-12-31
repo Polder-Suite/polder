@@ -52,83 +52,104 @@ Every request has one actor: a person, an agent or a service. The audit log alwa
 
 ### Login
 
-There is no core service that every product needs. Login, permissions and the audit log are a shared Rust library, built into each product.
+Polder Hub holds the logins for the whole installation. It is our own small Rust program (`polder-hub`), and it does not include Rauthy. Login verification, sessions, permissions and the audit log are built into `polder-core`, shared by every product.
 
 | Setup | How people log in |
 | --- | --- |
-| One product | Local accounts with a passkey or password, or the company’s own login |
-| Several products | The same company login for all of them, such as Entra ID, Google or Keycloak |
-| Several products, no company login | Polder Hub, an optional small app that provides one login for all |
+| Every installation | Polder Hub (required), using OpenID Connect code flow with PKCE |
+| Later | Outside identity managers (GitHub, Google, Microsoft) configured once in Polder Hub |
 
-- **Each product checks a login token itself.** Once someone is signed in, On-call keeps working when Hub or the company login is down.
-- **A person is recognized by the login provider and their id there,** not by email address alone, because addresses change and get reused.
+- **Each product requires `HUB_URL`.** Without it, a product refuses to start.
+- **Once signed in, products do not wait for Hub.** Alerts, escalations, workers, API tokens and open sessions keep working when Hub is down.
+- **A person is recognized by Hub's installation id and subject,** never by key, name or email alone. The issuer is still checked strictly against the current `HUB_URL`, so Hub can move to a new address without breaking links while a different Hub at the same address is refused.
+- **Permissions stay in each product.** Hub knows only who people are and which products they have been seen in.
+- **Upgrading an existing product:** a product with accounts from before Hub asks an existing administrator to prove their old key and password once when connecting to Hub. Other unlinked people can claim their existing account with their old password once after signing in at Hub, until an administrator removes the old hashes.
 - **Connected products get their own token,** with only the permissions that connection needs. When one asks something for a person, it passes along who that is.
 
-Added while building:
+Calls on every product:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/setup` | Says whether the first account still has to be made |
-| `POST /v1/setup` | Makes the first account, with a code from the server log, and signs in |
+| `GET /v1/hub/state` | Says whether the product is `new`, `has_accounts` or `connected`, and returns Hub's address |
+| `POST /v1/hub/connect` | Starts connecting the product to Hub (with old key and password if `has_accounts`) |
+| `POST /v1/hub/sign-in` | Starts signing in through Hub with PKCE and state |
+| `POST /v1/hub/finish` | Exchanges the authorization code with Hub and signs in, or returns `unknown` |
+| `POST /v1/hub/claim-account` | Claims an existing pre-Hub account using its old password once |
+| `POST /v1/hub/new-account` | Creates a new account when everybody in Hub is allowed in |
+| `GET /v1/hub` | Shows Hub settings, unlinked accounts and remaining old passwords |
+| `PUT /v1/hub/everyone` | Sets default permissions for everybody in Hub, or `null` to require explicit access |
+| `DELETE /v1/hub/old-passwords` | Deletes all remaining pre-Hub password hashes |
+| `GET /v1/hub/people` | Lists people in Hub (subject, key, name) and whether they have access here |
+| `PUT /v1/hub/people/{subject}` | Gives a Hub person access here, or updates their permissions |
+| `DELETE /v1/people/{key}/sign-in` | Takes away a person's access here, ending their sessions and personal/agent tokens |
+| `POST /v1/sign-in-links/use` | Uses a single-use emergency link printed on the server when Hub is lost |
 | `GET /v1/session` | Shows who is signed in, in which workspace and with which permissions, and the products of this installation |
-| `POST /v1/session` | Signs in with a password |
 | `DELETE /v1/session` | Signs out |
-| `PUT /v1/session/password` | Changes your own password. Needs the current one, and ends your other sessions. |
-| `PUT /v1/people/{key}/sign-in-link` | Makes a link to choose a password, and returns its secret once |
-| `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open link |
-| `DELETE /v1/people/{key}/sign-in` | Removes the account, its sessions, the personal and agent tokens, and the links for and by this person |
-| `POST /v1/sign-in-links/look-up` | Shows which person and workspace a link is for. Needs no token. |
-| `POST /v1/sign-in-links/use` | Saves the password and signs in. Needs no token. |
 | `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets |
 | `PUT /v1/tokens` | Makes a token and returns its secret once. Works only in a browser session. |
 | `DELETE /v1/tokens/{id}` | Revokes a token at once, also for MCP |
 
-- **Every product has these calls.** Only passwords work for now. Passkeys and the company login come later.
-- **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product’s own pages can make changes with it. All of `/v1` accepts a session or a token.
+Calls on Polder Hub:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/setup` | Says whether Hub's first account still has to be made |
+| `POST /v1/setup` | Makes Hub's first account, with a code from the server log, and signs in |
+| `POST /v1/session` | Signs in to Hub with a password |
+| `PUT /v1/session/password` | Changes your own password in Hub. Needs the current one, and ends your other sessions. |
+| `PUT /v1/people/{key}/sign-in-link` | Makes a link to choose a password, and returns its secret once |
+| `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open link |
+| `POST /v1/sign-in-links/look-up` | Shows which person and workspace a link is for. Needs no token. |
+| `POST /v1/sign-in-links/use` | Saves the password and signs in. Needs no token. |
+| `GET /v1/products` | Lists connected products |
+| `PUT /v1/products/approve` | Approves a product connection (administrators only) |
+| `GET /v1/products/people` | Lists which products each person has been seen in |
+| `DELETE /v1/products/{id}` | Removes a connected product |
+| `POST /v1/connect` | Exchanges a one-time approval code for product credentials |
+| `GET /v1/connect/people` | Returns the minimal list of people (subject, key, name) to a connected product |
+| `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
+| `PUT /v1/oauth/authorize` | Issues an authorization code for a connected product |
+| `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
+| `GET /v1/oauth/keys` | Returns Hub's public signing keys (JWKS) |
+
+- **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
-- **The first person makes an account at setup, others through a link.** Nothing is sent: whoever makes the link passes on `/set-password#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
-- **An invitation needs `permissions`:** `["all"]`, which includes those of later versions, or a list of names. For someone with an account the same call makes a link for a new password. It takes no permissions, and using it ends all sessions of that person.
-- **Links and accounts need `accounts:write`,** because whoever makes a link can sign in as that person. Nobody can give permissions they do not have, or make a link for or remove someone who has more. Someone with all permissions always stays. `people:write` is not enough, and agents and services are refused.
-- **A personal token with `accounts:write` works too,** but never does more than the account of its person, and nothing without one. It is the way back in when the only account forgot its password. Changing your own password works only in a browser.
-- **A session follows the account.** It has the permissions that the account has now.
-- **Making a link is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending it again makes a new link.
-- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the workspace. You make the first two only for yourself, because a token for someone else would let you act as them. Making a service token needs `accounts:write`. No token gets a permission that its maker does not have.
-- **A token expires after 90 days,** or after `expires_in_days` from 1 to 365. Only `"never"` makes one that does not expire. The names of working tokens are unique per person, and among services.
-- **A personal or agent token never does more than the account of its person,** also when the account changes later. When the person has no account, as with tokens from the command line, the token has the permissions it was made with. That limit starts when the person accepts an invitation.
-- **Removing someone’s sign-in revokes their personal and agent tokens,** also those from the command line. Service tokens keep working, also when that person made them: `made_by` in the list shows which to check. Tokens of people who never had an account stay as they are.
-- **In a browser you see and revoke your own tokens.** With `accounts:write` you see all of them, and revoke those that can do no more than you. A token sees and revokes only itself, unless it is a personal token that may manage accounts. A new password ends sessions, but not tokens.
-- **Making a token is a `PUT`,** for the same reason as making a link. Sending it again answers `name_taken`, so a lost answer never leaves a second token behind. Revoke the first one and make a new one.
+- **Only Hub has passwords and invitations.** Whoever makes a link passes on `/set-password#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
+- **Managing Hub accounts needs `accounts:write`.** Nobody can give permissions they do not have, or make a link for someone who has more. `people:write` is not enough, and agents and services are refused.
+- **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
+- **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
+- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the workspace. A personal or agent token never does more than the account of its person. Taking away someone's access revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
-- **`GET /v1/people` shows `sign_in`:** `active`, `invited` or `none`, with the end of an open link in `link_expires_at`.
+- **`GET /v1/people` shows `sign_in`:** `active`, `invited` or `none`, with `linked` on products and `link_expires_at` when an invitation or reset link is open.
 - **Ten wrong passwords for one person** stop new tries for up to 15 minutes. A browser where that person signed in before has its own count, so someone else cannot lock them out there.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
-- **`products` in the session is only for links.** Each has a `key`, `name`, `description` and `url`, which is `null` for the product that answers. The other addresses come from `ON_CALL_URL`, `CATALOG_URL` and `WORK_URL`, and a product without one is left out. The servers do not call each other, and each product has its own sign-in. Products that come later are only a fixed list in the screens.
+- **`products` in the session is for links in the product switcher.** Each has a `key`, `name`, `description` and `url`, which is `null` for the product that answers. Polder Hub uses `HUB_URL`; the products use `ON_CALL_URL`, `CATALOG_URL`, `WORK_URL` and `DOCS_URL`.
 - **`not_ready` with a 503** means the server is starting or cannot reach Postgres. Every call can answer this.
 
 ### Where users are kept
 
-The login provider decides who someone is. Each product keeps its own small list of the people who use it.
+Polder Hub decides who someone is. Each product keeps its own small list of the people who use it.
 
 | Data | Kept in |
 | --- | --- |
-| Password, passkey, two-factor | The login provider: the company login, Polder Hub, or the product itself when it runs alone |
-| Name, email, photo | A copy in each product, refreshed at login |
+| Password, invitations, connected products | Polder Hub |
+| Name, key | Polder Hub, copied into each product when access is given or linked |
+| Email | Each product (optional) |
 | Roles and permissions | Each product, for itself |
 | Phone numbers and notification choices | On-call only |
 | Teams | Catalog when connected, otherwise each product |
 
-- **A product adds someone at their first login,** or earlier through an invitation or SCIM.
-- **When someone leaves,** the login provider blocks new logins and SCIM switches off their account in every product. On-call then warns about shifts that are left empty.
-- **Removing a person** replaces their name with “Former colleague” in old timelines, so the history stays readable.
+- **A product keeps people who are not in Hub,** such as someone who is only on a schedule.
+- **Blocking and outside identity managers** are planned in Polder Hub (see below).
+- **Removing a person** replaces their name with "Former colleague" in old timelines, so the history stays readable.
 
 ### Identity provider
 
-Polder Hub uses [Rauthy](https://github.com/sebadob/rauthy) for login. It is written in Rust, licensed under Apache 2.0, supports passkeys and runs on Postgres.
+Polder Hub is our own small, required program written in Rust. It does not include Rauthy.
 
-- **Rauthy knows people, Hub knows workspaces.** Which company someone belongs to, and who invited them, stays in Polder’s own tables.
-- **Products only speak OpenID Connect,** so a company can use Entra ID, Google or Keycloak without Hub.
-- **Polder gives every person its own id** and links it to the account at the login provider. Switching providers then changes the link and not the person.
-- **Zitadel is the fallback** if the hosted version needs separate login settings per company. It has organizations built in and is licensed under AGPL 3.0.
+- **Hub knows people and which products are connected.** It signs OpenID Connect ID tokens with Ed25519 keys stored in Postgres so keys survive container restarts.
+- **Products speak OpenID Connect (authorization code flow with PKCE)** and check ID tokens against Hub's stored public keys and installation id.
+- **Outside identity managers** (GitHub first, later Google and Microsoft) are planned as sign-in methods inside Hub, so teams configure them once instead of per product.
 
 ### Asking and telling
 

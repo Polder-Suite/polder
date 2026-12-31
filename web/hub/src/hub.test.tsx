@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browser, PolderApp } from '@polder/ui';
 import { mockApi, TEST_SESSION, type Reply } from '@polder/ui/testing';
-import { gates, nav, routes } from './routes';
+import { HubDoor } from './pages/HubDoor';
+import { account, entrances, gates, nav, routes } from './routes';
 
 const ADMIN = { ...TEST_SESSION, permissions: ['products:use', 'people:read', 'people:write', 'accounts:write'] };
 const PERSON = { ...TEST_SESSION, permissions: ['products:use'] };
@@ -27,7 +28,18 @@ beforeEach(() => {
 function show(address: string, session: Reply, others: Record<string, Reply> = {}) {
   window.history.replaceState(null, '', address);
   const calls = mockApi({ 'GET /v1/setup': { body: { needed: false } }, 'GET /v1/session': session, ...others });
-  render(<PolderApp product="hub" productName="Hub" nav={nav} routes={routes} gates={gates} />);
+  render(
+    <PolderApp
+      product="hub"
+      productName="Hub"
+      nav={nav}
+      routes={routes}
+      account={account}
+      door={HubDoor}
+      entrances={entrances}
+      gates={gates}
+    />,
+  );
   return calls;
 }
 
@@ -99,7 +111,7 @@ describe('the products', () => {
       'DELETE /v1/products/prd_1': { status: 204 },
     });
     await user.click(await screen.findByRole('button', { name: 'Remove Polder Work' }));
-    screen.getByText(/Only its administrators still get in/);
+    screen.getByText(/sign-in command/);
     await user.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(calls.some((call) => call.method === 'DELETE')).toBe(true));
   });

@@ -32,12 +32,21 @@ use crate::{
 
 const TOKEN_MINUTES: i64 = 5;
 
+pub(crate) async fn installation(pool: &PgPool) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM installation")
+        .fetch_one(pool)
+        .await
+}
+
 pub(crate) async fn discover(
+    State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let issuer = sign_in.address(&headers)?;
     Ok(Json(json!({
+        // The address can change, and another Hub can get the same one. This tells them apart.
+        "polder_hub_id": installation(&pool).await?,
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/authorize"),
         "token_endpoint": format!("{issuer}/v1/oauth/token"),

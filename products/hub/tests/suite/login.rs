@@ -1,16 +1,13 @@
-#![allow(clippy::unwrap_used)]
-
-mod common;
-#[path = "common/site.rs"]
-mod site;
+//! The first account, and signing in with a password.
 
 use axum::http::StatusCode;
-use common::PRODUCT;
-use polder_core::{auth::ActorKind, sign_in::SignIn};
-use polder_testing::{send, token};
+use polder_core::sign_in::SignIn;
+use polder_hub::PRODUCT;
+use polder_testing::send;
 use serde_json::{Value, json};
-use site::{PASSWORD, SAME_SITE, Site, cookies};
 use sqlx::PgPool;
+
+use crate::site::{PASSWORD, SAME_SITE, Site, cookies};
 
 impl Site {
     async fn count(&self, table: &'static str) -> i64 {
@@ -28,21 +25,20 @@ impl Site {
 async fn setup_works_once(pool: PgPool) {
     let site = Site::new(pool).await;
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
-    assert_eq!(needed.body, json!({ "needed": true, "sign_in_with": null }));
+    assert_eq!(needed.body, json!({ "needed": true }));
 
     let answer = site.set_up().await;
     let session = json!({
-        "product": "Polder Test",
+        "product": "Polder Hub",
         "workspace": { "name": "acme" },
         "person": { "key": "noor", "name": "Noor de Vries" },
-        "permissions": ["people:read", "people:write", "accounts:write"],
+        "permissions": PRODUCT.permissions,
         "products": [],
-        "sign_in": { "with": null, "linked": false, "password": "set" },
     });
     assert_eq!(answer.body, session);
     for cookie in answer.headers.get_all("set-cookie") {
         let cookie = cookie.to_str().unwrap();
-        assert!(cookie.starts_with("polder-test"));
+        assert!(cookie.starts_with("polder-hub"));
         assert!(cookie.contains("; Path=/; "));
         assert!(cookie.ends_with("; HttpOnly; SameSite=Strict"));
     }
@@ -51,10 +47,7 @@ async fn setup_works_once(pool: PgPool) {
     assert_eq!(again.body, session);
 
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
-    assert_eq!(
-        needed.body,
-        json!({ "needed": false, "sign_in_with": null })
-    );
+    assert_eq!(needed.body, json!({ "needed": false }));
     let answer = site.send("POST", "/v1/setup", "", site.account()).await;
     assert_eq!(answer.status, StatusCode::CONFLICT);
     assert_eq!(answer.body["code"], "already_set_up");
@@ -212,115 +205,6 @@ async fn a_person_in_two_workspaces_names_the_workspace(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_session_ends_by_itself_and_by_signing_out(pool: PgPool) {
-    let site = Site::new(pool).await;
-    let first = cookies(&site.set_up().await);
-    let second = cookies(&site.log_in("", PASSWORD).await);
-    let status = async |cookie: &str| {
-        let answer = site.send("GET", "/v1/session", cookie, Value::Null).await;
-        answer.status
-    };
-
-    let answer = site
-        .send("DELETE", "/v1/session", &first, Value::Null)
-        .await;
-    assert_eq!(answer.status, StatusCode::NO_CONTENT);
-    let cleared = answer.headers["set-cookie"].to_str().unwrap();
-    assert!(cleared.starts_with("polder-test=; Path=/; Max-Age=0;"));
-    assert_eq!(status(&first).await, StatusCode::UNAUTHORIZED);
-    assert_eq!(status(&second).await, StatusCode::OK);
-
-    let lasts_30_days: bool = sqlx::query_scalar(
-        "SELECT expires_at BETWEEN now() + interval '29 days' AND now() + interval '30 days'
-         FROM tokens WHERE revoked_at IS NULL",
-    )
-    .fetch_one(&site.pool)
-    .await
-    .unwrap();
-    assert!(lasts_30_days);
-    sqlx::query("UPDATE tokens SET expires_at = now() - interval '1 second'")
-        .execute(&site.pool)
-        .await
-        .unwrap();
-    assert_eq!(status(&second).await, StatusCode::UNAUTHORIZED);
-}
-
-#[sqlx::test(migrations = false)]
-async fn only_our_own_pages_can_make_changes_with_the_cookie(pool: PgPool) {
-    let site = Site::new(pool).await;
-    let cookie = cookies(&site.set_up().await);
-    let cookie = ("cookie", cookie.as_str());
-    let host = ("host", "polder.test:4100");
-    let put = async |headers: &[(&str, &str)]| {
-        let body = json!({ "name": "Eva" });
-        send(&site.router, "PUT", "/v1/people/eva", headers, body).await
-    };
-    for headers in [
-        vec![cookie],
-        vec![cookie, ("sec-fetch-site", "cross-site")],
-        vec![cookie, ("sec-fetch-site", "same-site")],
-        vec![cookie, host, ("origin", "https://evil.example")],
-        // Another port is another origin, also when the cookie is sent there.
-        vec![cookie, host, ("origin", "http://polder.test:4101")],
-        vec![cookie, host, ("origin", "null")],
-        vec![cookie, ("origin", "null")],
-    ] {
-        let answer = put(&headers).await;
-        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{headers:?}");
-        assert_eq!(answer.body["code"], "cross_site");
-    }
-    let answer = put(&[cookie, host, ("origin", "http://polder.test:4100")]).await;
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-
-    // Login and setup have no cookie yet, but the same rule.
-    let login = json!({ "key": "noor", "password": PASSWORD });
-    for (path, body) in [("/v1/session", login), ("/v1/setup", site.account())] {
-        let headers = [("sec-fetch-site", "cross-site")];
-        let answer = send(&site.router, "POST", path, &headers, body).await;
-        assert_eq!(answer.body["code"], "cross_site", "{path}");
-    }
-}
-
-#[sqlx::test(migrations = false)]
-async fn tokens_and_sessions_do_not_mix(pool: PgPool) {
-    let site = Site::new(pool).await;
-    let cookie = cookies(&site.set_up().await);
-    let secret = cookie.split(['=', ';']).nth(1).unwrap();
-    let (workspace,): (String,) = sqlx::query_as("SELECT id FROM workspaces")
-        .fetch_one(&site.pool)
-        .await
-        .unwrap();
-    let service = token(&site.pool, &workspace, ActorKind::Service, None, &[]).await;
-    let bearer = |token: &str| format!("Bearer {token}");
-
-    // MCP takes no cookie.
-    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
-    let answer = site.send("POST", "/mcp", &cookie, ping.clone()).await;
-    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
-    let as_token = bearer(secret);
-    let headers = [("authorization", as_token.as_str())];
-    let answer = send(&site.router, "POST", "/mcp", &headers, ping).await;
-    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
-
-    // A token in the cookie does nothing.
-    let planted = format!("polder-test={service}");
-    let answer = site.send("GET", "/v1/session", &planted, Value::Null).await;
-    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
-
-    // The header wins, also when it is wrong, and needs no same origin.
-    let as_token = bearer(&service);
-    let headers = [("cookie", cookie.as_str()), ("authorization", &as_token)];
-    let answer = send(&site.router, "GET", "/v1/session", &headers, Value::Null).await;
-    assert_eq!(answer.body["person"], Value::Null);
-    assert_eq!(answer.body["permissions"], json!([]));
-    let answer = send(&site.router, "DELETE", "/v1/session", &headers, Value::Null).await;
-    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
-    let headers = [("cookie", cookie.as_str()), ("authorization", "Bearer x")];
-    let answer = send(&site.router, "GET", "/v1/session", &headers, Value::Null).await;
-    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
-}
-
-#[sqlx::test(migrations = false)]
 async fn guessing_a_password_stops_and_does_not_lock_out_a_known_browser(pool: PgPool) {
     let site = Site::new(pool).await;
     let known = cookies(&site.set_up().await);
@@ -355,7 +239,7 @@ async fn guessing_a_password_stops_and_does_not_lock_out_a_known_browser(pool: P
     assert!((1..=900).contains(&wait));
 
     assert_eq!(site.log_in(&known, PASSWORD).await.status, StatusCode::OK);
-    let made_up = site.log_in("polder-test-known=polder_1", PASSWORD).await;
+    let made_up = site.log_in("polder-hub-known=polder_1", PASSWORD).await;
     assert_eq!(made_up.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
@@ -364,7 +248,7 @@ async fn behind_https_the_cookie_is_secure(pool: PgPool) {
     let site = Site::at(pool, Some("https://test.acme.example")).await;
     let answer = site.set_up().await;
     let cookie = answer.headers["set-cookie"].to_str().unwrap();
-    assert!(cookie.starts_with("__Host-polder-test="));
+    assert!(cookie.starts_with("__Host-polder-hub="));
     assert!(cookie.ends_with("; Secure"));
     let session = site
         .send("GET", "/v1/session", &cookies(&answer), Value::Null)

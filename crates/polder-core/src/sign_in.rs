@@ -1,4 +1,7 @@
-//! First-time setup, signing in with a password, and browser sessions.
+//! Browser sessions, and what guards the way to one.
+//!
+//! People sign in with Polder Hub, see [`crate::hub`]. Only Hub itself has passwords and
+//! a first account.
 
 use std::{
     sync::{Arc, OnceLock},
@@ -10,7 +13,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,12 +24,10 @@ use crate::{
     auth::{self, Actor, ActorKind, NewToken},
     config,
     error::ApiError,
-    http::{Body, check_key, check_name},
-    hub::Connection,
     limiter::Limiter,
-    password, people,
+    password,
     server::Product,
-    suite::InstalledProduct,
+    suite::{self, InstalledProduct},
 };
 
 /// The page of a product that Polder Hub sends people back to.
@@ -43,7 +44,7 @@ pub struct SignIn {
     /// For the menu in the screens.
     products: Vec<InstalledProduct>,
     setup_code: OnceLock<String>,
-    pub(crate) limiter: Limiter,
+    pub limiter: Limiter,
 }
 
 impl SignIn {
@@ -66,7 +67,12 @@ impl SignIn {
         })
     }
 
-    /// Makes the setup code when nobody can sign in yet. Call it when the
+    /// Where people sign in, from `HUB_URL`.
+    pub(crate) fn hub_url(&self) -> Option<&str> {
+        suite::hub_url(&self.products)
+    }
+
+    /// Only for Hub. Makes the setup code when nobody can sign in yet. Call it when the
     /// tables are ready, until then setup answers that the server is starting.
     pub async fn prepare_setup(&self, pool: &PgPool) -> Result<Option<&str>, sqlx::Error> {
         if !setup_needed(pool).await? {
@@ -74,6 +80,13 @@ impl SignIn {
         }
         let code = new_setup_code()?;
         Ok(Some(self.setup_code.get_or_init(|| code)))
+    }
+
+    /// Whether someone typed the setup code. Nothing when there is none yet.
+    pub fn is_setup_code(&self, typed: &str) -> Option<bool> {
+        let code = self.setup_code.get()?;
+        // Comparing hashes takes the same time however much of the code is right.
+        Some(auth::hash(&plain_code(typed)) == auth::hash(&plain_code(code)))
     }
 
     /// Where this product is for a browser, and for the other servers.
@@ -138,7 +151,7 @@ impl SignIn {
     /// A browser sends the cookie along with requests that other sites make, so
     /// a change must come from our own pages. Every browser sends one of these
     /// headers with a change, and a page cannot set them.
-    pub(crate) fn check_same_origin(&self, headers: &HeaderMap) -> Result<(), ApiError> {
+    pub fn check_same_origin(&self, headers: &HeaderMap) -> Result<(), ApiError> {
         let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
         let is_same = match (text("sec-fetch-site"), text("origin")) {
             (Some(site), _) => site == "same-origin",
@@ -212,159 +225,24 @@ impl SignIn {
 }
 
 /// See [`SignIn::guess_key`].
-pub(crate) fn browser_guess_key(session_id: &str) -> Vec<u8> {
+pub fn browser_guess_key(session_id: &str) -> Vec<u8> {
     auth::hash(&format!("browser {session_id}"))
-}
-
-/// Setup and login need no token.
-pub(crate) fn public_routes() -> Router<PgPool> {
-    Router::new()
-        .route("/setup", get(get_setup).post(set_up))
-        .route("/session", post(log_in))
 }
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new().route("/session", get(get_session).delete(log_out))
 }
 
-async fn setup_needed(pool: &PgPool) -> Result<bool, sqlx::Error> {
+/// Whether there is no account at all.
+pub async fn setup_needed(pool: &PgPool) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM local_accounts)")
         .fetch_one(pool)
         .await
 }
 
-async fn get_setup(State(pool): State<PgPool>) -> Result<Json<Value>, ApiError> {
-    let hub = Connection::find(&pool).await?;
-    Ok(Json(json!({
-        "needed": setup_needed(&pool).await?,
-        "sign_in_with": hub.as_ref().map(Connection::shown),
-    })))
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NewAccount {
-    code: String,
-    workspace: String,
-    key: String,
-    name: String,
-    password: String,
-}
-
-/// Refuses when this is not the first account. The answer inside is the one for a wrong
-/// code.
-pub(crate) async fn check_setup(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    typed: &str,
-) -> Result<Option<Response>, ApiError> {
-    if !setup_needed(pool).await? {
-        return Err(already_set_up());
-    }
-    let code = sign_in.setup_code.get().ok_or_else(ApiError::not_ready)?;
-    // Comparing hashes takes the same time however much of the code is right.
-    if auth::hash(&plain_code(typed)) == auth::hash(&plain_code(code)) {
-        return Ok(None);
-    }
-    match sign_in.count_wrong(b"setup") {
-        Some(refusal) => Ok(Some(refusal)),
-        None => Err(ApiError::forbidden(
-            "wrong_code",
-            "The setup code is not right",
-            "Copy the code from the log of the server. Every start makes a new one.",
-        )),
-    }
-}
-
-async fn set_up(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    headers: HeaderMap,
-    Body(new): Body<NewAccount>,
-) -> Result<Response, ApiError> {
-    sign_in.check_same_origin(&headers)?;
-    if let Some(refusal) = check_setup(&pool, &sign_in, &new.code).await? {
-        return Ok(refusal);
-    }
-    password::check_length(&new.password)?;
-    let mut first = FirstAccount {
-        workspace: &new.workspace,
-        key: &new.key,
-        name: &new.name,
-        password_hash: "",
-    };
-    first.check()?;
-    let password_hash = password::hash(new.password).await?;
-    first.password_hash = &password_hash;
-    let mut transaction = pool.begin().await?;
-    let (_, actor, secret) = first.save(&mut transaction, &sign_in).await?;
-    transaction.commit().await?;
-    signed_in(&pool, &sign_in, StatusCode::CREATED, &actor, &secret).await
-}
-
-pub(crate) struct FirstAccount<'a> {
-    pub workspace: &'a str,
-    pub key: &'a str,
-    pub name: &'a str,
-    pub password_hash: &'a str,
-}
-
-impl FirstAccount<'_> {
-    fn check(&self) -> Result<(), ApiError> {
-        check_name("workspace", self.workspace)?;
-        check_name("name", self.name)?;
-        check_key("person", self.key)
-    }
-
-    /// Gives this person all permissions and a session. Returns the id of the person too.
-    pub(crate) async fn save(
-        &self,
-        connection: &mut PgConnection,
-        sign_in: &SignIn,
-    ) -> Result<(String, Actor, String), ApiError> {
-        self.check()?;
-        let (workspace, name) = (self.workspace.trim(), self.name.trim());
-        // Of two people who do this at once, the second waits here and is refused.
-        sqlx::query("LOCK TABLE local_accounts IN SHARE ROW EXCLUSIVE MODE")
-            .execute(&mut *connection)
-            .await?;
-        let done: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM local_accounts)")
-            .fetch_one(&mut *connection)
-            .await?;
-        if done {
-            return Err(already_set_up());
-        }
-        // Both can exist already, because the `token` command makes them too.
-        let workspace_id = people::ensure_workspace(connection, workspace).await?;
-        people::ensure_person(connection, &workspace_id, self.key).await?;
-        let person_id: String = sqlx::query_scalar(
-            "UPDATE people SET name = $3 WHERE workspace_id = $1 AND key = $2 RETURNING id",
-        )
-        .bind(&workspace_id)
-        .bind(self.key)
-        .bind(name)
-        .fetch_one(&mut *connection)
-        .await?;
-        sqlx::query("INSERT INTO local_accounts (person_id, password_hash) VALUES ($1, $2)")
-            .bind(&person_id)
-            .bind(self.password_hash)
-            .execute(&mut *connection)
-            .await?;
-        let account = Account {
-            person_id: person_id.clone(),
-            workspace_id,
-            permissions: None,
-        };
-        let (actor, secret) = start_session(connection, sign_in, account, self.key).await?;
-        let details = json!({ "workspace": workspace, "name": name });
-        audit::record(connection, &actor, "setup.done", self.key, details).await?;
-        Ok((person_id, actor, secret))
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Login {
+pub struct Login {
     /// The name. Only needed when this person exists in several workspaces.
     workspace: Option<String>,
     key: String,
@@ -372,7 +250,7 @@ pub(crate) struct Login {
 }
 
 impl Login {
-    pub(crate) fn new(key: &str, password: String) -> Self {
+    pub fn new(key: &str, password: String) -> Self {
         Self {
             workspace: None,
             key: key.to_owned(),
@@ -382,7 +260,7 @@ impl Login {
 }
 
 #[derive(sqlx::FromRow)]
-pub(crate) struct Account {
+pub struct Account {
     pub person_id: String,
     pub workspace_id: String,
     pub permissions: Option<Vec<String>>,
@@ -390,7 +268,7 @@ pub(crate) struct Account {
 
 /// An account of which someone knows the password.
 #[derive(sqlx::FromRow)]
-pub(crate) struct Checked {
+pub struct Checked {
     #[sqlx(flatten)]
     pub account: Account,
     pub key: String,
@@ -398,7 +276,7 @@ pub(crate) struct Checked {
 }
 
 /// The inner error is the answer after too many tries.
-pub(crate) async fn check_password(
+pub async fn check_password(
     pool: &PgPool,
     sign_in: &SignIn,
     headers: &HeaderMap,
@@ -434,49 +312,8 @@ pub(crate) async fn check_password(
     Ok(Ok(found))
 }
 
-async fn log_in(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    headers: HeaderMap,
-    Body(login): Body<Login>,
-) -> Result<Response, ApiError> {
-    sign_in.check_same_origin(&headers)?;
-    let found = match check_password(&pool, &sign_in, &headers, login).await? {
-        Ok(found) => found,
-        Err(refusal) => return Ok(refusal),
-    };
-    // Only said after the right password, so that it tells a stranger nothing.
-    let hub = Connection::find(&pool).await?;
-    if hub.is_some_and(|hub| hub.is_confirmed) && found.account.permissions.is_some() {
-        return Err(ApiError::forbidden(
-            "use_hub",
-            "You sign in with Polder Hub here",
-            "Only people with all permissions can still use a password",
-        ));
-    }
-
-    let mut transaction = pool.begin().await?;
-    // The password may have changed since it was checked. A change that comes
-    // later waits for this, and then ends the new session too.
-    let is_current = sqlx::query(
-        "SELECT 1 FROM local_accounts WHERE person_id = $1 AND password_hash = $2 FOR SHARE",
-    )
-    .bind(&found.account.person_id)
-    .bind(&found.password_hash)
-    .fetch_optional(&mut *transaction)
-    .await?
-    .is_some();
-    if !is_current {
-        return Err(wrong_login());
-    }
-    let (actor, secret) =
-        start_session(&mut transaction, &sign_in, found.account, &found.key).await?;
-    transaction.commit().await?;
-    signed_in(&pool, &sign_in, StatusCode::OK, &actor, &secret).await
-}
-
 /// The caller holds a lock on the account.
-pub(crate) async fn start_session(
+pub async fn start_session(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     account: Account,
@@ -506,7 +343,7 @@ pub(crate) async fn start_session(
     Ok((actor, secret))
 }
 
-pub(crate) async fn signed_in(
+pub async fn signed_in(
     pool: &PgPool,
     sign_in: &SignIn,
     status: StatusCode,
@@ -519,58 +356,28 @@ pub(crate) async fn signed_in(
     Ok(response)
 }
 
-#[derive(sqlx::FromRow)]
-struct Shown {
-    workspace: String,
-    name: Option<String>,
-    has_password: bool,
-    has_all: bool,
-    is_linked: bool,
-}
-
 pub(crate) async fn session_body(
     pool: &PgPool,
     sign_in: &SignIn,
     actor: &Actor,
 ) -> Result<Value, sqlx::Error> {
-    let hub = Connection::find(pool).await?;
-    let shown: Shown = sqlx::query_as(
-        "SELECT w.name AS workspace, p.name, a.password_hash IS NOT NULL AS has_password,
-            a.person_id IS NOT NULL AND a.permissions IS NULL AS has_all,
-            l.person_id IS NOT NULL AS is_linked
-         FROM workspaces w
+    let (workspace, name): (String, Option<String>) = sqlx::query_as(
+        "SELECT w.name, p.name FROM workspaces w
          LEFT JOIN people p ON p.workspace_id = w.id AND p.key = $2
-         LEFT JOIN local_accounts a ON a.person_id = p.id
-         LEFT JOIN linked_people l ON l.person_id = p.id AND l.issuer = $3
-            AND l.removed_at IS NULL
          WHERE w.id = $1",
     )
     .bind(&actor.workspace_id)
     .bind(&actor.person_key)
-    .bind(hub.as_ref().map(|hub| &hub.address))
     .fetch_one(pool)
     .await?;
-    let password = match &hub {
-        Some(hub) if hub.is_confirmed && !shown.has_all => "not_used",
-        _ if shown.has_password => "set",
-        _ => "none",
-    };
     // The token of a service has no person.
-    let person = shown
-        .name
-        .map(|name| json!({ "key": actor.person_key, "name": name }));
+    let person = name.map(|name| json!({ "key": actor.person_key, "name": name }));
     Ok(json!({
         "product": sign_in.product.name,
-        "workspace": { "name": shown.workspace },
+        "workspace": { "name": workspace },
         "person": person,
         "permissions": actor.permissions,
         "products": sign_in.products,
-        "sign_in": {
-            "with": hub.as_ref().map(Connection::shown),
-            "linked": shown.is_linked,
-            // `not_used` for someone who only signs in with Hub.
-            "password": password,
-        },
     }))
 }
 
@@ -637,7 +444,7 @@ fn plain_code(code: &str) -> String {
         .collect()
 }
 
-fn wrong_login() -> ApiError {
+pub fn wrong_login() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
         "wrong_login",
@@ -646,15 +453,7 @@ fn wrong_login() -> ApiError {
     )
 }
 
-fn already_set_up() -> ApiError {
-    ApiError::conflict(
-        "already_set_up",
-        "The first account already exists",
-        "Sign in with that account",
-    )
-}
-
-pub(crate) fn too_many_tries(wait: std::time::Duration) -> Response {
+pub fn too_many_tries(wait: std::time::Duration) -> Response {
     let seconds = wait.as_secs() + 1;
     let error = ApiError::new(
         StatusCode::TOO_MANY_REQUESTS,

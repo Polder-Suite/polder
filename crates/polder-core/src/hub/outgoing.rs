@@ -1,8 +1,7 @@
 //! Calls to Hub.
 //!
-//! An administrator typed its address, so a call must not become a way to look around
-//! in the network of the server. It only goes to that address, follows no redirects,
-//! stops after a few seconds and gives every failure the same message.
+//! A call only goes to the address in `HUB_URL`, follows no redirects and stops after a few
+//! seconds. Every failure gets the same message, so that it tells nothing about what is there.
 
 use std::{pin::Pin, sync::OnceLock, time::Duration};
 
@@ -11,10 +10,10 @@ use openidconnect::{AsyncHttpClient, url::Url};
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::NAME;
-use crate::{config, error::ApiError};
+use crate::error::ApiError;
 
-/// Real answers are far smaller.
-const MOST_BYTES: usize = 1024 * 1024;
+/// Enough for a list of tens of thousands of people.
+const MOST_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Failure {
@@ -22,6 +21,8 @@ pub(super) enum Failure {
     Unreachable(#[source] reqwest::Error),
     #[error("it refused this product")]
     Refused,
+    #[error("another Hub is at this address than the one this product is connected to")]
+    AnotherHub,
     #[error("{0}")]
     Unexpected(String),
 }
@@ -35,12 +36,28 @@ impl Failure {
     /// cause goes to the log.
     pub(super) fn into_error(self) -> ApiError {
         tracing::warn!(cause = ?self, "Could not use Polder Hub");
+        if matches!(self, Self::AnotherHub) {
+            return ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "another_hub",
+                "This is another Polder Hub than the one this product is connected to",
+                "Ask whoever runs the server. They can check HUB_URL, or get in with the \
+                 command sign-in and connect this product again.",
+            );
+        }
+        if matches!(self, Self::Refused) {
+            return ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "hub_refused",
+                format!("{NAME} does not know this product anymore"),
+                "Ask someone with all permissions to connect this product again",
+            );
+        }
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "hub_unavailable",
             format!("{NAME} did not give the expected answer"),
-            "Check that Hub runs and that this is the address people open it at. \
-             The log of this server says what went wrong.",
+            "Try again later. The log of this server says what went wrong.",
         )
     }
 }
@@ -59,24 +76,6 @@ fn client() -> Result<&'static reqwest::Client, Failure> {
         })
         .as_ref()
         .ok_or_else(|| Failure::unexpected("this server cannot make calls"))
-}
-
-/// What an administrator typed, written like a browser does.
-pub(super) fn check_address(typed: &str, accept_http: bool) -> Result<String, ApiError> {
-    let address = config::origin(typed.trim()).ok_or_else(|| {
-        ApiError::invalid(
-            "That is not the address of Polder Hub",
-            "Use the address in the browser without a path, such as https://hub.acme.example",
-        )
-    })?;
-    if accept_http || config::is_protected(&address) {
-        return Ok(address);
-    }
-    Err(ApiError::conflict(
-        "not_encrypted",
-        "The connection to that address is not encrypted",
-        "Use https. On a network that you trust you can send \"accept_http\": true.",
-    ))
 }
 
 /// Calls to one Hub, and to nothing else.
@@ -168,40 +167,6 @@ impl<'c> AsyncHttpClient<'c> for Caller {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_address_is_encrypted_or_on_this_computer() {
-        for (typed, expected) in [
-            (
-                "https://Hub.acme.example/",
-                Some("https://hub.acme.example"),
-            ),
-            ("http://localhost:8080", Some("http://localhost:8080")),
-            ("http://127.8.8.8", Some("http://127.8.8.8")),
-            ("http://[::1]:8080", Some("http://[::1]:8080")),
-            ("http://hub.acme.example", None),
-            ("http://10.0.0.5:8080", None),
-            ("http://localhost.evil.example", None),
-            ("http://127.0.0.1.evil.example", None),
-        ] {
-            let address = check_address(typed, false);
-            assert_eq!(address.ok().as_deref(), expected, "{typed}");
-        }
-        let plain = "http://10.0.0.5:8080";
-        let error = check_address(plain, false).unwrap_err();
-        assert_eq!(error.code, "not_encrypted");
-        assert_eq!(check_address(plain, true).unwrap(), plain);
-        for typed in [
-            "hub.acme.example",
-            "file:///etc/passwd",
-            "https://me:secret@acme.example",
-            "https://acme.example/hub",
-            "https://acme.example?a=b",
-        ] {
-            let error = check_address(typed, true).unwrap_err();
-            assert_eq!(error.code, "invalid_request", "{typed}");
-        }
-    }
 
     #[test]
     fn calls_only_the_approved_address() {

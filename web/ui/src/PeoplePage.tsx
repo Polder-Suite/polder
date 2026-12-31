@@ -1,41 +1,87 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { AccessDialog } from './AccessDialog';
 import { api } from './api';
 import { Button } from './components/Button';
 import { Dialog } from './components/Dialog';
 import { Avatar, StatusTag } from './components/display';
 import { TextField } from './components/fields';
-import { Loaded, EmptyState, ErrorState, PageHeader } from './components/states';
+import { EmptyState, ErrorState, Loaded, PageHeader } from './components/states';
 import { KEY_PATTERN, suggestKey, usePeople, type Person } from './people';
-import { ALL, MOST, READ, type Choice } from './permissions';
 import { useSession } from './session';
-import { SignInDialog } from './SignInDialog';
 
-/** `choices` are what an invitation can give, with the usual one first. */
-export function PeoplePage({ choices = [MOST, READ, ALL] }: { choices?: Choice[] }) {
+/** The people of a product. Who can sign in comes from Hub. */
+export function PeoplePage() {
+  const { can } = useSession();
+  return (
+    <PeopleList
+      columns={[{ title: 'Access', render: (person) => <AccessTag person={person} /> }]}
+      manage={(person) => (person.sign_in === 'active' ? 'Change access' : 'Give access')}
+      dialog={(person, dialog) => <AccessDialog person={person} {...dialog} />}
+      add={can('accounts:write') ? { label: 'Give access', dialog: (dialog) => <AccessDialog {...dialog} /> } : undefined}
+    >
+      Everyone in your workspace, also people who never sign in. For example someone who is only on a schedule.
+    </PeopleList>
+  );
+}
+
+function AccessTag({ person }: { person: Person }) {
+  if (person.sign_in !== 'active') return <StatusTag>No access</StatusTag>;
+  if (person.linked) return <StatusTag tone="success">Has access</StatusTag>;
+  return <StatusTag tone="warning">Not in Polder Hub yet</StatusTag>;
+}
+
+interface DialogActions {
+  onClose: () => void;
+  onChanged: () => void;
+}
+
+/** A table to add and edit people, for a product and for Hub. */
+export function PeopleList({
+  children,
+  columns,
+  manage,
+  dialog,
+  add,
+}: {
+  children: ReactNode;
+  columns: { title: string; render: (person: Person) => ReactNode }[];
+  /** The name of the button for who manages accounts. */
+  manage: (person: Person) => string | null;
+  dialog: (person: Person, actions: DialogActions) => ReactNode;
+  /** One more way to add people. */
+  add?: { label: string; dialog: (actions: DialogActions) => ReactNode };
+}) {
   const people = usePeople();
-  const { can, person: me } = useSession();
+  const { can } = useSession();
   const canWrite = can('people:write');
   const canManage = can('accounts:write');
   // `null` is closed and `'new'` adds someone.
   const [editing, setEditing] = useState<Person | 'new' | null>(null);
   const [managing, setManaging] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   // The newest version, so that the dialog follows what changed.
   const managed = people.data?.find((person) => person.key === managing);
-  const add = canWrite && (
-    <Button icon="plus" onClick={() => setEditing('new')}>
-      Add person
-    </Button>
+  const onChanged = () => void people.refetch();
+  const actions = (canWrite || add) && (
+    <>
+      {canWrite && (
+        <Button icon="plus" variant={add ? 'secondary' : 'primary'} onClick={() => setEditing('new')}>
+          Add person
+        </Button>
+      )}
+      {add && <Button onClick={() => setAdding(true)}>{add.label}</Button>}
+    </>
   );
 
   return (
     <>
-      <PageHeader title="People" actions={add}>
-        Everyone in your workspace.
+      <PageHeader title="People" actions={actions}>
+        {children}
       </PageHeader>
       <Loaded data={people}>
         {(items) =>
           items.length === 0 ? (
-            <EmptyState title="There are no people yet" action={add} />
+            <EmptyState title="There are no people yet" action={actions} />
           ) : (
             <div className="pl-scroll">
               <table className="pl-table">
@@ -44,7 +90,11 @@ export function PeoplePage({ choices = [MOST, READ, ALL] }: { choices?: Choice[]
                     <th scope="col">Name</th>
                     <th scope="col">Key</th>
                     <th scope="col">Email</th>
-                    <th scope="col">Sign-in</th>
+                    {columns.map(({ title }) => (
+                      <th scope="col" key={title}>
+                        {title}
+                      </th>
+                    ))}
                     {(canWrite || canManage) && (
                       <th scope="col">
                         <span className="pl-hidden">Actions</span>
@@ -63,9 +113,9 @@ export function PeoplePage({ choices = [MOST, READ, ALL] }: { choices?: Choice[]
                       </th>
                       <td className="pl-key">{person.key}</td>
                       <td>{person.email ?? <span className="pl-muted">None</span>}</td>
-                      <td>
-                        <SignInTag person={person} />
-                      </td>
+                      {columns.map(({ title, render }) => (
+                        <td key={title}>{render(person)}</td>
+                      ))}
                       {(canWrite || canManage) && (
                         <td>
                           <div className="pl-table__actions">
@@ -74,10 +124,9 @@ export function PeoplePage({ choices = [MOST, READ, ALL] }: { choices?: Choice[]
                                 Edit<span className="pl-hidden"> {person.name}</span>
                               </Button>
                             )}
-                            {/* Your own password is in the menu at the top. */}
-                            {canManage && person.key !== me.key && (
+                            {canManage && manage(person) && (
                               <Button variant="quiet" onClick={() => setManaging(person.key)}>
-                                {person.sign_in === 'none' ? 'Invite' : 'Manage sign-in'}
+                                {manage(person)}
                                 <span className="pl-hidden"> {person.name}</span>
                               </Button>
                             )}
@@ -104,29 +153,15 @@ export function PeoplePage({ choices = [MOST, READ, ALL] }: { choices?: Choice[]
             onCancel={() => setEditing(null)}
             onSaved={() => {
               setEditing(null);
-              void people.refetch();
+              onChanged();
             }}
           />
         )}
       </Dialog>
-      {managed && (
-        <SignInDialog
-          key={managed.key}
-          person={managed}
-          choices={choices}
-          onClose={() => setManaging(null)}
-          onChanged={() => void people.refetch()}
-        />
-      )}
+      {managed && dialog(managed, { onClose: () => setManaging(null), onChanged })}
+      {adding && add?.dialog({ onClose: () => setAdding(false), onChanged })}
     </>
   );
-}
-
-function SignInTag({ person }: { person: Person }) {
-  if (person.linked) return <StatusTag tone="success">Signs in with Polder Hub</StatusTag>;
-  if (person.sign_in === 'active') return <StatusTag tone="success">Can sign in</StatusTag>;
-  if (person.sign_in === 'invited') return <StatusTag tone="warning">Invited</StatusTag>;
-  return <StatusTag>No sign-in</StatusTag>;
 }
 
 function PersonForm({

@@ -1,4 +1,4 @@
-# One image per product. Choose it with PRODUCT: on-call, catalog, work or docs.
+# One image per product. Choose it with PRODUCT: on-call, catalog, work, docs or hub.
 #   docker build --build-arg PRODUCT=on-call --tag polder-on-call .
 
 FROM oven/bun:1.5.0-slim AS web
@@ -19,11 +19,13 @@ COPY xtask/ xtask/
 COPY --from=web /src/web/ web/
 # All products in one step, so that the images share this work.
 RUN cargo build --release --locked \
-    --package polder-on-call --package polder-catalog --package polder-work --package polder-docs
+    --package polder-on-call --package polder-catalog --package polder-work --package polder-docs \
+    --package polder-hub
 
 FROM debian:trixie-slim
+# A product calls Polder Hub over https, and checks it with these certificates.
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends tini \
+    && apt-get install --yes --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 ARG PRODUCT
 COPY --from=build /src/target/release/polder-${PRODUCT:?} /usr/local/bin/polder

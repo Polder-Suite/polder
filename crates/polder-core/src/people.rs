@@ -36,11 +36,12 @@ struct ListedPerson {
     #[serde(flatten)]
     #[sqlx(flatten)]
     person: Person,
-    /// `active` can sign in, `invited` has an open invitation, or `none`.
+    /// `active` has an account here, `invited` has an open invitation of Hub, or `none`.
     sign_in: String,
     /// Of an open invitation, or an open link for a new password.
     link_expires_at: Option<DateTime<Utc>>,
-    /// Signs in with Polder Hub.
+    /// Is known in Polder Hub. Someone with an account who is not still has to show once
+    /// who they are there.
     linked: bool,
 }
 
@@ -58,9 +59,8 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
             CASE WHEN a.person_id IS NOT NULL THEN 'active'
                  WHEN l.person_id IS NOT NULL THEN 'invited'
                  ELSE 'none' END AS sign_in,
-            a.person_id IS NOT NULL AND EXISTS (SELECT 1 FROM linked_people i
-                JOIN hub_connection h ON h.address = i.issuer
-                WHERE i.person_id = p.id AND i.removed_at IS NULL) AS linked
+            EXISTS (SELECT 1 FROM linked_people i JOIN hub_connection h ON h.hub_id = i.hub_id
+                WHERE i.person_id = p.id) AS linked
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
@@ -104,7 +104,7 @@ async fn put(
 }
 
 /// Returns the id of the workspace, and makes it when it is new.
-pub(crate) async fn ensure_workspace(
+pub async fn ensure_workspace(
     connection: &mut PgConnection,
     name: &str,
 ) -> Result<String, sqlx::Error> {
@@ -120,7 +120,7 @@ pub(crate) async fn ensure_workspace(
 }
 
 /// Someone new gets the key as a name.
-pub(crate) async fn ensure_person(
+pub async fn ensure_person(
     connection: &mut PgConnection,
     workspace_id: &str,
     key: &str,

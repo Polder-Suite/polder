@@ -48,7 +48,7 @@ export const TEST_SESSION: Session = {
   person: { key: 'noor', name: 'Noor Bakker' },
   permissions: ['people:read', 'people:write'],
   products: [],
-  sign_in: { with: null, linked: false, password: 'set' },
+  connected_to_hub: true,
 };
 
 /** Gives a page the session that the shell would give it. */

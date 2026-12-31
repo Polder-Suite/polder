@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
-#[path = "common/people.rs"]
-mod people;
 #[path = "common/site.rs"]
 mod site;
 
@@ -10,11 +8,10 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::PRODUCT;
-use people::assert_code;
 use polder_core::auth::ActorKind;
 use polder_testing::{Answer, send};
 use serde_json::{Value, json};
-use site::{PASSWORD, SAME_SITE, Site};
+use site::{SAME_SITE, Site, assert_code};
 use sqlx::PgPool;
 
 impl Site {
@@ -92,8 +89,8 @@ fn names(tokens: &[Value]) -> Vec<&str> {
 
 #[sqlx::test(migrations = false)]
 async fn a_token_is_made_listed_used_and_revoked(pool: PgPool) {
-    let (site, noor) = Site::with_people(pool).await;
-    let eva = site.join(&noor, "eva", &["people:read"]).await;
+    let (site, _) = Site::with_people(pool).await;
+    let eva = site.join("eva", &["people:read"]).await;
     let body = json!({
         "name": " Nightly report ",
         "kind": "agent",
@@ -229,17 +226,15 @@ async fn a_new_token_says_what_is_wrong_with_it(pool: PgPool) {
     let again = site.make(&noor, good.clone()).await;
     assert_code(&again, StatusCode::CONFLICT, "name_taken");
     // The same name for someone else is fine.
-    let eva = site.join(&noor, "eva", &["people:read"]).await;
+    let eva = site.join("eva", &["people:read"]).await;
     assert_eq!(site.make(&eva, good).await.status, StatusCode::CREATED);
 }
 
 #[sqlx::test(migrations = false)]
 async fn nobody_makes_a_token_with_more_than_they_have(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let eva = site.join(&noor, "eva", &["people:read"]).await;
-    let tom = site
-        .join(&noor, "tom", &["people:read", "accounts:write"])
-        .await;
+    let eva = site.join("eva", &["people:read"]).await;
+    let tom = site.join("tom", &["people:read", "accounts:write"]).await;
     let body =
         |kind: &str, names: Value| json!({ "name": "x", "kind": kind, "permissions": names });
 
@@ -302,7 +297,7 @@ async fn only_a_browser_makes_tokens(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn everyone_sees_their_own_and_managers_see_all(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let eva = site.join(&noor, "eva", &["people:read"]).await;
+    let eva = site.join("eva", &["people:read"]).await;
     let (_, script) = site.made(&eva, "script", "person", &["people:read"]).await;
     let (_, agent) = site.made(&eva, "agent", "agent", &["people:read"]).await;
     let (_, service) = site.made(&noor, "ci", "service", PRODUCT.permissions).await;
@@ -345,10 +340,8 @@ async fn everyone_sees_their_own_and_managers_see_all(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn revoking_what_is_not_yours_needs_permission(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let eva = site.join(&noor, "eva", &["people:read"]).await;
-    let tom = site
-        .join(&noor, "tom", &["people:read", "accounts:write"])
-        .await;
+    let eva = site.join("eva", &["people:read"]).await;
+    let tom = site.join("tom", &["people:read", "accounts:write"]).await;
     let (evas, evas_secret) = site.made(&eva, "script", "person", &["people:read"]).await;
     let (toms, _) = site.made(&tom, "script", "person", &["people:read"]).await;
     let (ci, _) = site.made(&noor, "ci", "service", &["people:read"]).await;
@@ -422,14 +415,14 @@ async fn a_token_revokes_itself_and_nothing_else(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_token_follows_the_account_of_its_person(pool: PgPool) {
-    let (site, noor) = Site::with_people(pool).await;
+    let (site, _) = Site::with_people(pool).await;
     let both = ["people:read", "people:write"];
     // From the command line, for someone without an account.
     let old = site.token(ActorKind::Person, Some("eva"), &both).await;
     let service = site.token(ActorKind::Service, None, &both).await;
     assert_eq!(site.permissions_of(&old).await, json!(both));
 
-    let eva = site.join(&noor, "eva", &["people:read"]).await;
+    let eva = site.join("eva", &["people:read"]).await;
     assert_eq!(site.permissions_of(&old).await, json!(["people:read"]));
     let write = json!({ "name": "Tom" });
     let answer = site
@@ -457,7 +450,7 @@ async fn a_token_follows_the_account_of_its_person(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn removing_a_person_ends_their_tokens_and_no_others(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let eva = site.join(&noor, "eva", &["all"]).await;
+    let eva = site.join("eva", &["all"]).await;
     let (_, script) = site.made(&eva, "script", "person", &["people:read"]).await;
     let (_, agent) = site.made(&eva, "agent", "agent", &["people:read"]).await;
     let (_, service) = site.made(&eva, "ci", "service", &["people:read"]).await;
@@ -495,7 +488,7 @@ async fn removing_a_person_ends_their_tokens_and_no_others(pool: PgPool) {
     assert_eq!(details, json!({ "tokens_revoked": 3 }));
 
     // Coming back does not turn them on again.
-    site.join(&noor, "eva", &["all"]).await;
+    site.join("eva", &["all"]).await;
     assert_eq!(site.works(&script).await, STOPPED);
 }
 
@@ -503,7 +496,7 @@ async fn removing_a_person_ends_their_tokens_and_no_others(pool: PgPool) {
 async fn a_token_made_during_a_removal_does_not_survive_it(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
     for round in 0..5 {
-        let eva = site.join(&noor, "eva", &["people:read"]).await;
+        let eva = site.join("eva", &["people:read"]).await;
         let body = json!({
             "name": format!("late {round}"), "kind": "person", "permissions": ["people:read"]
         });
@@ -599,7 +592,6 @@ async fn no_secret_is_stored_and_the_audit_log_knows_every_token(pool: PgPool) {
     .unwrap();
     assert!(everything.contains(id));
     assert!(!everything.contains(secret.trim_start_matches("polder_")));
-    assert!(!everything.contains(PASSWORD));
 
     let log: Vec<(String, String, String, Value)> = sqlx::query_as(
         "SELECT person_key, action, target, details FROM audit_log

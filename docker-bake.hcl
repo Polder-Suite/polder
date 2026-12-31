@@ -16,7 +16,7 @@ group "default" {
 target "product" {
   name = product
   matrix = {
-    product = ["on-call", "catalog", "work", "docs"]
+    product = ["on-call", "catalog", "work", "docs", "hub"]
   }
   args = {
     PRODUCT = product

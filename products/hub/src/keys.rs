@@ -26,7 +26,7 @@ impl Stored {
     }
 }
 
-/// Makes the first one when there is none. The newest comes first.
+/// Makes one when there is none.
 async fn all(pool: &PgPool) -> Result<Vec<Stored>, ApiError> {
     let mut connection = pool.acquire().await?;
     let found = read(&mut connection).await?;
@@ -54,7 +54,7 @@ async fn all(pool: &PgPool) -> Result<Vec<Stored>, ApiError> {
 }
 
 async fn read(connection: &mut PgConnection) -> Result<Vec<Stored>, sqlx::Error> {
-    sqlx::query_as("SELECT id, private_key FROM signing_keys ORDER BY created_at DESC, id DESC")
+    sqlx::query_as("SELECT id, private_key FROM signing_keys ORDER BY created_at, id")
         .fetch_all(connection)
         .await
 }

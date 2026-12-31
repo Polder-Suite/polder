@@ -8,7 +8,8 @@ use axum::{
     http::{HeaderMap, Request, StatusCode, header},
 };
 use polder_core::{
-    auth::{ActorKind, NewToken, create_token},
+    auth::{self, ActorKind, NewToken, create_token},
+    id,
     server::Product,
     sign_in::SignIn,
 };
@@ -193,4 +194,24 @@ pub async fn token(
     };
     let mut connection = pool.acquire().await.unwrap();
     create_token(&mut connection, new).await.unwrap()
+}
+
+/// Signs someone in without Hub. Returns the secret for the cookie.
+pub async fn session(pool: &PgPool, person_id: &str) -> String {
+    let secret = auth::new_secret().unwrap();
+    let made = sqlx::query(
+        "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions,
+            is_session, expires_at)
+         SELECT $1, workspace_id, 'Browser session', $2, 'person', key, '{}', true,
+            now() + interval '30 days'
+         FROM people WHERE id = $3",
+    )
+    .bind(id::new("tok"))
+    .bind(auth::hash(&secret))
+    .bind(person_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(made.rows_affected(), 1);
+    secret
 }

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, migrate::Migrator};
 
 use crate::{
-    accounts,
+    accounts, audit,
     auth::{self, Actor, ActorKind, NewToken, create_token},
     config::Config,
     database, error, http, hub, idempotency, logging,
@@ -38,9 +38,16 @@ pub struct Product {
     pub web: web::Files,
 }
 
+impl Product {
+    /// Hub is where people sign in, so it does that by itself.
+    pub fn is_hub(&self) -> bool {
+        self.command == "polder-hub"
+    }
+}
+
 /// Puts the product's own API under `/v1`, next to the shared parts.
 ///
-/// [`base`] with what only a product has: MCP and signing in with Polder Hub.
+/// [`base`] with what every product except Hub has: MCP and signing in with Polder Hub.
 pub fn router<T>(pool: PgPool, sign_in: Arc<SignIn>, api: Router<PgPool>, tools: T) -> Router
 where
     T: ToolServer + Clone + 'static,
@@ -49,11 +56,11 @@ where
         .route("/mcp", post(mcp_request::<T>).layer(Extension(tools)))
         // A page must not reach MCP, so a session does not work there.
         .route_layer(from_fn_with_state(pool.clone(), auth::authenticate_token));
-    let api = api.merge(hub::routes());
+    let api = api.merge(accounts::routes()).merge(hub::routes());
     base(pool, sign_in, api, hub::public_routes(), mcp)
 }
 
-/// People, sign-in, accounts and tokens. `api` needs a session or a token, `public` checks
+/// People, sessions and tokens. `api` needs a session or a token, `public` checks
 /// for itself who asks, and `outside` is not under `/v1`.
 pub fn base(
     pool: PgPool,
@@ -65,7 +72,6 @@ pub fn base(
     let api = api
         .merge(people::routes())
         .merge(sign_in::routes())
-        .merge(accounts::routes())
         .merge(tokens::routes())
         .route_layer(from_fn_with_state(pool.clone(), idempotency::replay))
         .route_layer(from_fn_with_state(
@@ -73,8 +79,6 @@ pub fn base(
             auth::authenticate,
         ))
         // Everything above needs a session or a token.
-        .merge(sign_in::public_routes())
-        .merge(accounts::public_routes())
         .merge(public)
         .layer(Extension(sign_in.clone()));
     let web = sign_in.product.web;
@@ -119,25 +123,34 @@ where
     logging::init();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if !matches!(arguments.as_slice(), [] | ["token", _, _, _, _]) {
+    if !matches!(
+        arguments.as_slice(),
+        [] | ["token", _, _, _, _] | ["sign-in", _]
+    ) {
         bail!("{}", usage(product));
     }
     let config = Config::from_env()?;
     let pool = database::pool(config.database.clone());
-    if let ["token", workspace, kind, name, permissions] = arguments.as_slice() {
+    let address = match &config.public_url {
+        Some(url) => url.clone(),
+        None => format!("http://{}", config.listen_addr),
+    };
+    if !arguments.is_empty() {
         database::create_if_missing(&config.database).await?;
         database::migrate(&pool, (product.migrations)()).await?;
-        let token = make_token(product, &pool, workspace, kind, name, permissions).await?;
-        println!("{token}");
+        let made = match arguments.as_slice() {
+            ["token", workspace, kind, name, permissions] => {
+                make_token(product, &pool, workspace, kind, name, permissions).await?
+            }
+            [_, key] => make_sign_in_link(product, &pool, &address, key).await?,
+            _ => bail!("{}", usage(product)),
+        };
+        println!("{made}");
         return Ok(());
     }
 
     let products = suite::from_env(product.command)?;
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
-    let address = match &config.public_url {
-        Some(url) => url.clone(),
-        None => format!("http://{}", listener.local_addr()?),
-    };
     tracing::info!("{} listens on {address}", product.name);
     let sign_in = SignIn::with_products(product, config.public_url, products);
     let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
@@ -153,10 +166,16 @@ where
         database::migrate(&pool, (product.migrations)())
             .await
             .context("could not update the tables")?;
-        // On purpose in the log: only who runs the server can read it, and the
-        // code is worthless after setup.
-        if let Some(code) = sign_in.prepare_setup(&pool).await? {
-            tracing::warn!("Nobody can sign in yet. Open {address} and use the setup code {code}");
+        if product.is_hub() {
+            // On purpose in the log: only who runs the server can read it, and the
+            // code is worthless after setup.
+            if let Some(code) = sign_in.prepare_setup(&pool).await? {
+                tracing::warn!(
+                    "Nobody can sign in yet. Open {address} and use the setup code {code}"
+                );
+            }
+        } else {
+            hub::prepare(&pool, &sign_in, &address).await?;
         }
         worker.await;
         Ok(())
@@ -168,6 +187,9 @@ where
     }
 }
 
+/// Long enough to open it, and it opens everything.
+const LINK_MINUTES: i32 = 10;
+
 fn usage(product: &Product) -> String {
     format!(
         "usage:
@@ -177,7 +199,11 @@ fn usage(product: &Product) -> String {
       kind         person, agent or service
       name         the key of a person, or a name for the service
       permissions  all, or some of these separated by commas:
-                   {permissions}",
+                   {permissions}
+  {command} sign-in <person>
+      Prints a link that signs in someone with all permissions, once and within
+      {LINK_MINUTES} minutes. For when that is not possible in another way.
+      person       the key of the person",
         command = product.command,
         permissions = product.permissions.join(",")
     )
@@ -230,4 +256,62 @@ async fn make_token(
     let token = create_token(&mut transaction, new).await?;
     transaction.commit().await?;
     Ok(token)
+}
+
+/// The way in for whoever runs the server, for when Hub is lost. In Hub itself it is a link
+/// to choose a new password.
+pub async fn make_sign_in_link(
+    product: &Product,
+    pool: &PgPool,
+    address: &str,
+    key: &str,
+) -> anyhow::Result<String> {
+    let mut transaction = pool.begin().await?;
+    let administrators: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT p.key, p.id, p.workspace_id FROM people p
+         JOIN local_accounts a ON a.person_id = p.id
+         WHERE a.permissions IS NULL ORDER BY p.key",
+    )
+    .fetch_all(&mut *transaction)
+    .await?;
+    let mut found = administrators.iter().filter(|(other, ..)| other == key);
+    let (Some((_, person_id, workspace_id)), None) = (found.next(), found.next()) else {
+        let keys: Vec<&str> = administrators
+            .iter()
+            .map(|(key, ..)| key.as_str())
+            .collect();
+        bail!(
+            "there is no person {key:?} with all permissions. Use one of these: {}",
+            keys.join(", ")
+        );
+    };
+    let secret = auth::new_secret()?;
+    sqlx::query(
+        "INSERT INTO sign_in_links (person_id, hash, is_reset, expires_at)
+         VALUES ($1, $2, true, now() + make_interval(mins => $3))
+         ON CONFLICT (person_id) DO UPDATE
+         SET hash = excluded.hash, is_reset = true, permissions = NULL, made_by = NULL,
+             expires_at = excluded.expires_at",
+    )
+    .bind(person_id)
+    .bind(auth::hash(&secret))
+    .bind(LINK_MINUTES)
+    .execute(&mut *transaction)
+    .await?;
+    audit::record_server(
+        &mut transaction,
+        workspace_id,
+        "sign_in_link.made",
+        key,
+        json!({ "minutes": LINK_MINUTES }),
+    )
+    .await?;
+    transaction.commit().await?;
+    let page = if product.is_hub() {
+        "set-password"
+    } else {
+        "sign-in-link"
+    };
+    // After the # it never reaches the log of a server or a proxy.
+    Ok(format!("{address}/{page}#{secret}"))
 }

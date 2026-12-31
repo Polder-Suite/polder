@@ -1,9 +1,12 @@
-//! The products of this installation, only for links in the screens. A product works the
-//! same without any of these, and does not call them.
+//! The products of this installation, for links in the screens, and Polder Hub, where
+//! people sign in. A product works the same without the other products and does not call
+//! them.
 
 use serde::Serialize;
 
 use crate::config::{ConfigError, origin};
+
+const HUB: &str = "hub";
 
 struct Known {
     key: &'static str,
@@ -14,7 +17,7 @@ struct Known {
 }
 
 /// In the order of the menu.
-const KNOWN: [Known; 4] = [
+const KNOWN: [Known; 5] = [
     Known {
         key: "on-call",
         name: "On-call",
@@ -39,6 +42,12 @@ const KNOWN: [Known; 4] = [
         description: "Pages and runbooks",
         variable: "DOCS_URL",
     },
+    Known {
+        key: HUB,
+        name: "Polder Hub",
+        description: "Your account and the people",
+        variable: "HUB_URL",
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,7 +59,8 @@ pub struct InstalledProduct {
     url: Option<String>,
 }
 
-/// The product with this command, and the others that have an address.
+/// The product with this command, and the others that have an address. Only Hub works
+/// without Hub.
 pub fn from_env(command: &str) -> Result<Vec<InstalledProduct>, ConfigError> {
     from_lookup(command, |name| std::env::var(name).ok())
 }
@@ -69,6 +79,7 @@ pub fn from_lookup(
         } else {
             match lookup(known.variable).filter(|url| !url.is_empty()) {
                 Some(url) => Some(origin(&url).ok_or(ConfigError::InvalidAddress(known.variable))?),
+                None if known.key == HUB => return Err(ConfigError::MissingHub),
                 None => continue,
             }
         };
@@ -82,18 +93,27 @@ pub fn from_lookup(
     Ok(products)
 }
 
+/// Where people sign in. Hub itself has none.
+pub(crate) fn hub_url(products: &[InstalledProduct]) -> Option<&str> {
+    let hub = products.iter().find(|product| product.key == HUB)?;
+    hub.url.as_deref()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn load(command: &str, set: &[(&str, &str)]) -> Result<Vec<(String, String)>, ConfigError> {
+        let hub = ("HUB_URL", "https://hub.acme.example");
         let products = from_lookup(command, |name| {
             set.iter()
+                .chain([&hub])
                 .find(|(found, _)| *found == name)
                 .map(|(_, value)| (*value).to_owned())
         })?;
         Ok(products
             .into_iter()
+            .filter(|product| product.key != HUB)
             .map(|product| (product.key.to_owned(), product.url.unwrap_or_default()))
             .collect())
     }
@@ -110,6 +130,22 @@ mod tests {
             load("polder-on-call", &empty),
             Ok(vec![listed("on-call", "")])
         );
+    }
+
+    #[test]
+    fn a_product_needs_hub_and_hub_does_not() {
+        for empty in [None, Some(String::new())] {
+            let error = from_lookup("polder-work", |_| empty.clone()).unwrap_err();
+            assert_eq!(error, ConfigError::MissingHub);
+            assert!(error.to_string().starts_with("HUB_URL is not set. "));
+        }
+        let products = from_lookup("polder-work", |name| {
+            (name == "HUB_URL").then(|| "http://Hub.example:80/".to_owned())
+        });
+        assert_eq!(hub_url(&products.unwrap()), Some("http://hub.example"));
+        let products = from_lookup("polder-hub", |_| None).unwrap();
+        assert_eq!(products.len(), 1);
+        assert_eq!(hub_url(&products), None);
     }
 
     #[test]

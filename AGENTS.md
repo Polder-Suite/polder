@@ -1,6 +1,6 @@
 # Polder Suite: rules for coding agents
 
-Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Each product works alone or with the others: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services, teams, dependencies and changes. Work has projects, items, boards and cycles. Docs has spaces, pages, suggestions and search.
+Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Polder Hub holds the logins for the whole installation. Each product works without the other products: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services, teams, dependencies and changes. Work has projects, items, boards and cycles. Docs has spaces, pages, suggestions and search.
 
 ## Layout
 
@@ -24,7 +24,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `just setup`: run once per clone or worktree. Needs Docker, or an existing Postgres in `POLDER_DEV_POSTGRES` (see `README.md`). Creates a database and picks a port for every product, written to `.env`. Run it again after a new product was added. Safe to run again.
 - `just check`: formatting and lints.
 - `just test`: all tests. Needs `just setup` first.
-- `just run on-call`, `just run catalog`, `just run work` or `just run docs`: start a product on its address in `.env`. `just run catalog token ...` makes a token.
+- `just run hub`, `just run on-call`, `just run catalog`, `just run work` or `just run docs`: start Hub or a product on its address in `.env`. `just run catalog token ...` makes a token. Start Hub first so products can connect to it.
 
 `setup`, `check` and `test` print nothing on success. Use `cargo fmt --all` to fix formatting.
 If you run `cargo` directly, load `.env` yourself. Only `just` does it for you.
@@ -40,7 +40,7 @@ If you run `cargo` directly, load `.env` yourself. Only `just` does it for you.
 
 - API and MCP first: everything the screens can do goes through the public API.
 - Backend: Rust, Axum and SQLx. Postgres is the only datastore, for the job queue too.
-- A product must work without the other products and without a central service.
+- A product must work without the other products. It needs Polder Hub for signing in, and nothing else may wait for Hub.
 - Escalation logic is pure functions: no database and no real clock.
 
 ## Code

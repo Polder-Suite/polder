@@ -1,19 +1,17 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, LinkButton } from '../components/Button';
 import { Avatar } from '../components/display';
-import type { Product } from '../components/ProductIcon';
 import { ErrorState } from '../components/states';
-import { SIGN_IN_SETTINGS_PATH } from '../hub';
+import { useProductUrl } from '../products';
 import { useSession } from '../session';
-import { TOKENS_PATH } from '../TokensPage';
-import { PasswordDialog } from './PasswordDialog';
+import type { AccountPage } from './Layout';
 import { ThemeSelect } from './ThemeSelect';
 import { useDismiss } from './useDismiss';
 
-export function PersonMenu({ product }: { product: Product }) {
-  const { person, can, signOut, sign_in: signIn } = useSession();
+export function PersonMenu({ pages }: { pages: AccountPage[] }) {
+  const { person, signOut } = useSession();
+  const hub = useProductUrl('hub');
   const [open, setOpen] = useState(false);
-  const [changing, setChanging] = useState(false);
   const [error, setError] = useState<unknown>();
   const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -41,40 +39,21 @@ export function PersonMenu({ product }: { product: Product }) {
           </div>
           <ThemeSelect />
           {error !== undefined && <ErrorState error={error} />}
-          {signIn.with && (
-            <LinkButton variant="secondary" href={signIn.with.address}>
+          {hub && (
+            <LinkButton variant="secondary" href={hub}>
               Manage your account
             </LinkButton>
           )}
-          {product !== 'hub' && (
-            <LinkButton variant="secondary" href={TOKENS_PATH} onClick={() => setOpen(false)}>
-              API tokens
+          {pages.map(({ label, path }) => (
+            <LinkButton key={path} variant="secondary" href={path} onClick={() => setOpen(false)}>
+              {label}
             </LinkButton>
-          )}
-          {product !== 'hub' && can('accounts:write') && (
-            <LinkButton variant="secondary" href={SIGN_IN_SETTINGS_PATH} onClick={() => setOpen(false)}>
-              Sign-in settings
-            </LinkButton>
-          )}
-          {signIn.password !== 'not_used' && (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                // The menu closes, so the focus must have a place to come back to.
-                button.current?.focus();
-                setOpen(false);
-                setChanging(true);
-              }}
-            >
-              {signIn.password === 'set' ? 'Change password' : 'Choose a password'}
-            </Button>
-          )}
+          ))}
           <Button variant="secondary" onClick={() => signOut().catch(setError)}>
             Sign out
           </Button>
         </div>
       )}
-      <PasswordDialog open={changing} onClose={() => setChanging(false)} />
     </div>
   );
 }

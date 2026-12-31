@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../components/Icon';
 import { ProductIcon, type Product } from '../components/ProductIcon';
+import type { InstalledProduct } from '../products';
 import { Link } from '../router';
 import { useSession } from '../session';
 import { useDismiss } from './useDismiss';
@@ -11,7 +12,7 @@ const UPCOMING: { key: string; icon: Product; name: string; description: string 
   { key: 'docs', icon: 'docs', name: 'Docs', description: 'Pages and runbooks' },
   { key: 'chat', icon: 'chat', name: 'Chat', description: 'Team rooms, and a room for every incident' },
 ];
-const ICONS: Record<string, Product> = { 'on-call': 'oncall', catalog: 'catalog', work: 'work', docs: 'docs', chat: 'chat' };
+const ICONS: Record<string, Product> = { 'on-call': 'oncall', catalog: 'catalog', work: 'work', docs: 'docs', chat: 'chat', hub: 'hub' };
 
 export function ProductMenu({ product, productName }: { product: Product; productName: string }) {
   const { products } = useSession();
@@ -40,6 +41,34 @@ export function ProductMenu({ product, productName }: { product: Product; produc
     else return;
     event.preventDefault();
   }
+
+  const item = ({ key, name, description, url }: InstalledProduct) => (
+  <Link
+    key={key}
+    role="menuitem"
+    tabIndex={-1}
+    href={url ?? '/'}
+    aria-current={url === null ? 'true' : undefined}
+    aria-labelledby={`${id}-${key}`}
+    aria-describedby={`${id}-${key}-about`}
+    onClick={() => {
+      // The focus must have a place to come back to.
+      button.current?.focus();
+      close();
+    }}
+  >
+    <span aria-hidden="true">
+      <ProductIcon product={ICONS[key]} size={28} />
+    </span>
+    <div>
+      <strong id={`${id}-${key}`}>{name}</strong>
+      <small id={`${id}-${key}-about`}>{description}</small>
+    </div>
+    {url === null && <Icon name="check" size={18} />}
+  </Link>
+  );
+
+  const hub = products.find(({ key }) => key === 'hub');
 
   return (
     <div className="pl-top__name">
@@ -75,31 +104,7 @@ export function ProductMenu({ product, productName }: { product: Product; produc
             className="pl-menu__panel pl-menu__panel--products"
             onKeyDown={onKeyDown}
           >
-            {products.map(({ key, name, description, url }) => (
-              <Link
-                key={key}
-                role="menuitem"
-                tabIndex={-1}
-                href={url ?? '/'}
-                aria-current={url === null ? 'true' : undefined}
-                aria-labelledby={`${id}-${key}`}
-                aria-describedby={`${id}-${key}-about`}
-                onClick={() => {
-                  // The focus must have a place to come back to.
-                  button.current?.focus();
-                  close();
-                }}
-              >
-                <span aria-hidden="true">
-                  <ProductIcon product={ICONS[key]} size={28} />
-                </span>
-                <div>
-                  <strong id={`${id}-${key}`}>{name}</strong>
-                  <small id={`${id}-${key}-about`}>{description}</small>
-                </div>
-                {url === null && <Icon name="check" size={18} />}
-              </Link>
-            ))}
+            {products.filter(({ key }) => key !== 'hub').map(item)}
             {upcoming.length > 0 && (
               <div id={`${id}-later`} role="group" aria-labelledby={`${id}-later-title`} className="pl-menu__later">
                 <small id={`${id}-later-title`}>
@@ -123,6 +128,13 @@ export function ProductMenu({ product, productName }: { product: Product; produc
                   </div>
                 ))}
               </div>
+            )}
+            {hub && (
+              <>
+                {/* Not a product: where you sign in to all of them. */}
+                <div role="separator" className="pl-menu__line" />
+                {item(hub)}
+              </>
             )}
           </div>
         )}

@@ -9,7 +9,7 @@ import { Link, matchPath, usePath, type Route } from '../router';
 import { useSession } from '../session';
 import { SignInSettingsPage } from '../SignInSettingsPage';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
-import { LinkNotice } from './LinkNotice';
+import { ConnectNotice } from './ConnectNotice';
 import { PersonMenu } from './PersonMenu';
 import { ProductMenu } from './ProductMenu';
 
@@ -23,20 +23,31 @@ export interface NavItem {
   permission?: string;
 }
 
+export interface AccountPage extends Route {
+  label: string;
+  /** Hides it in the menu for people without it. */
+  permission?: string;
+}
+
 export interface LayoutProps {
   product: Product;
   /** Such as `On-call`. */
   productName: string;
   nav: NavItem[];
   routes: Route[];
-  /** Pages for someone who is signed in, without the menus around them. */
-  gates?: Route[];
+  /** The pages in the menu of the person. */
+  account?: AccountPage[];
 }
 
-/** Pages that every product has, reached through the menu of the person. */
-const SHARED_ROUTES: Route[] = [
-  { path: TOKENS_PATH, render: () => <TokensPage /> },
-  { path: SIGN_IN_SETTINGS_PATH, render: () => <SignInSettingsPage /> },
+/** Every product has these. Hub has its own. */
+const PRODUCT_ACCOUNT: AccountPage[] = [
+  { label: 'API tokens', path: TOKENS_PATH, render: () => <TokensPage /> },
+  {
+    label: 'Sign-in settings',
+    path: SIGN_IN_SETTINGS_PATH,
+    permission: 'accounts:write',
+    render: () => <SignInSettingsPage />,
+  },
 ];
 
 function isCurrent(item: NavItem, path: string) {
@@ -45,11 +56,12 @@ function isCurrent(item: NavItem, path: string) {
   );
 }
 
-export function Layout({ product, productName, nav, routes }: LayoutProps) {
+export function Layout({ product, productName, nav, routes, account = PRODUCT_ACCOUNT }: LayoutProps) {
   const path = usePath();
   const { workspace, can } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
+  const isShown = (item: { permission?: string }) => !item.permission || can(item.permission);
   const shown = useRef(path);
 
   useEffect(() => {
@@ -60,7 +72,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
   }, [path]);
 
   let page = <EmptyState title="This page does not exist">Check the address, or choose a page in the menu.</EmptyState>;
-  for (const route of [...routes, ...(product === 'hub' ? [] : SHARED_ROUTES)]) {
+  for (const route of [...routes, ...account]) {
     const params = matchPath(route.path, path);
     if (params) {
       // A new path starts a new page, so that no state from the old one stays behind.
@@ -85,7 +97,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
           onClick={() => setMenuOpen(!menuOpen)}
         />
         <ProductMenu product={product} productName={productName} />
-        <PersonMenu product={product} />
+        <PersonMenu pages={account.filter(isShown)} />
       </header>
       <div className="pl-body">
         <nav
@@ -101,7 +113,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
               <small>{productName}</small>
             </div>
           </div>
-          {nav.filter((item) => !item.permission || can(item.permission)).map((item) => (
+          {nav.filter(isShown).map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -114,7 +126,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
           ))}
         </nav>
         <main className="pl-main" id="main" ref={main} tabIndex={-1}>
-          <LinkNotice />
+          <ConnectNotice />
           {page}
         </main>
       </div>

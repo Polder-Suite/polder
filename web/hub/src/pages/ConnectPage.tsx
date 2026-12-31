@@ -52,7 +52,7 @@ export function ConnectPage() {
   if (!name || !address) {
     return (
       <Gate product="hub" title="Connect a product">
-        <p>Start from the product itself. Open “Sign-in settings” there, in the menu under your initials.</p>
+        <p>Start from the product itself. Open it in a browser and choose “Connect to Polder Hub”.</p>
         {home}
       </Gate>
     );
