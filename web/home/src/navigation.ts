@@ -29,11 +29,8 @@ export function startBar() {
   update();
 }
 
-/**
- * Links within the page. A part nearby glides into view. For one further away the page fades over,
- * because scrolling there would play everything in between.
- */
-export function startLinks(glideTo: (to: number) => boolean) {
+/** Links within the page fade to their part, because scrolling there would play everything in between. */
+export function startLinks() {
   window.addEventListener('click', (event) => {
     if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
@@ -48,7 +45,7 @@ export function startLinks(glideTo: (to: number) => boolean) {
     part.tabIndex = -1;
     part.focus({ preventScroll: true });
 
-    if (glideTo(to)) return;
+    if (Math.abs(to - window.scrollY) < 2) return;
     const jump = () => window.scrollTo({ top: to, behavior: 'instant' });
     const isCalm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (document.startViewTransition && !isCalm) document.startViewTransition(jump);

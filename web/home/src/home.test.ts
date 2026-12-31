@@ -103,17 +103,18 @@ test('the bar shows where you are, and hides at the top', async () => {
   await vi.waitFor(() => expect(current()).toBeUndefined());
 });
 
-test('a link jumps to its part, unless it can glide there', () => {
+test('a link jumps to its part, and does nothing when you are already there', () => {
   const scrollTo = vi.fn();
   vi.stubGlobal('scrollTo', scrollTo);
-  const glide = vi.fn(() => false);
-  startLinks(glide);
+  startLinks();
   const chat = within(screen.getByRole('navigation', { name: 'Products' })).getByRole('link', { name: /Chat/ });
+  const chatPart = document.getElementById('chat')!;
+  chatPart.getBoundingClientRect = () => new DOMRect(0, 1000, 1000, 1000);
   chat.click();
   expect(scrollTo).toHaveBeenCalledOnce();
   expect(window.location.hash).toBe('#chat');
   expect(document.activeElement?.id).toBe('chat');
-  glide.mockReturnValue(true);
+  chatPart.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 1000);
   chat.click();
   expect(scrollTo).toHaveBeenCalledOnce();
 });

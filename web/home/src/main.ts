@@ -9,4 +9,5 @@ const GITHUB = '';
 showGitHubLinks(GITHUB);
 startPrice();
 startBar();
-startLinks(startGlide());
+startLinks();
+startGlide();
