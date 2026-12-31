@@ -23,12 +23,20 @@ CREATE TABLE hub_connection (
     client_id            text NOT NULL,
     -- Not a hash, because this product must send it.
     client_secret        text NOT NULL,
-    -- Where people from Hub get in.
+    -- The home workspace here: the one that connected this product.
     workspace_id         text NOT NULL REFERENCES workspaces (id),
-    -- With these permissions everybody in Hub gets in. Empty means only people who were
-    -- given access.
-    everyone_permissions text[],
     connected_at         timestamptz NOT NULL DEFAULT now()
+);
+
+-- Which workspace here is which one there. A name that is the same is no proof.
+CREATE TABLE hub_workspaces (
+    hub_id               text NOT NULL,
+    hub_workspace_id     text NOT NULL,
+    workspace_id         text NOT NULL UNIQUE REFERENCES workspaces (id),
+    -- With these permissions everybody of that workspace gets in. Empty means only people
+    -- who were given access.
+    everyone_permissions text[],
+    PRIMARY KEY (hub_id, hub_workspace_id)
 );
 
 -- Which person here is which one there. A key, name or email that is the same is no proof.

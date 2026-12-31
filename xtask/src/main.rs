@@ -122,6 +122,10 @@ fn setup() -> Result<()> {
             env = with_variable(&env, &name, &format!("127.0.0.1:{port}"));
         }
     }
+    // In development anybody may make a workspace in Hub. What is set stays.
+    if variable(&env, "HUB_OPEN_SIGN_UP").is_none() {
+        env = with_variable(&env, "HUB_OPEN_SIGN_UP", "true");
+    }
     fs::write(&env_file, env)
         .map_err(|error| format!("cannot write {}: {error}", env_file.display()))?;
     run_bun(&["install", "--frozen-lockfile"])
@@ -151,6 +155,11 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
         let value = std::env::var(&source)
             .map_err(|_| format!("{source} is not set, run `just setup` first"))?;
         command.env(variable, value);
+    }
+    if name == "hub"
+        && let Ok(value) = std::env::var("HUB_OPEN_SIGN_UP")
+    {
+        command.env("OPEN_SIGN_UP", value);
     }
     for (variable, address) in other_addresses(name, |name| std::env::var(name).ok()) {
         command.env(variable, address);

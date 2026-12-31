@@ -10,15 +10,19 @@ use axum::{
 };
 use chrono::{Duration, Utc};
 use openidconnect::{
-    AccessToken, Audience, EmptyAdditionalClaims, EndUserName, EndUserUsername, IssuerUrl, Nonce,
+    AccessToken, Audience, EndUserName, EndUserUsername, IdToken, IdTokenClaims, IssuerUrl, Nonce,
     StandardClaims, SubjectIdentifier,
-    core::{CoreIdToken, CoreIdTokenClaims, CoreJsonWebKeySet, CoreJwsSigningAlgorithm},
+    core::{
+        CoreGenderClaim, CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm,
+        CoreJwsSigningAlgorithm,
+    },
 };
 use polder_core::{
     audit,
     auth::{self, Actor},
     error::ApiError,
     http::Body,
+    hub::HubClaims,
     sign_in::{RETURN_PATH, SignIn},
 };
 use serde::Deserialize;
@@ -58,7 +62,10 @@ pub(crate) async fn discover(
         "token_endpoint_auth_methods_supported": ["client_secret_post"],
         "code_challenge_methods_supported": ["S256"],
         "scopes_supported": ["openid", "profile"],
-        "claims_supported": ["sub", "name", "preferred_username"],
+        "claims_supported": [
+            "sub", "name", "preferred_username",
+            "polder_workspace_id", "polder_workspace", "polder_admin",
+        ],
     })))
 }
 
@@ -93,10 +100,9 @@ pub(crate) async fn authorize(
     actor.require(crate::USE)?;
     let found: Option<(String, String)> = sqlx::query_as(
         "SELECT name, address FROM products
-             WHERE id = $1 AND workspace_id = $2 AND removed_at IS NULL",
+             WHERE id = $1 AND removed_at IS NULL",
     )
     .bind(&asked.client_id)
-    .bind(&actor.workspace_id)
     .fetch_optional(&pool)
     .await?;
     let (name, address) = found.ok_or_else(|| {
@@ -198,6 +204,18 @@ struct Code {
     is_fresh: bool,
 }
 
+type HubIdToken =
+    IdToken<HubClaims, CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm>;
+
+#[derive(sqlx::FromRow)]
+struct Person {
+    key: String,
+    name: String,
+    workspace_id: String,
+    workspace: String,
+    is_admin: bool,
+}
+
 /// The server of the product exchanges a code for who signed in.
 pub(crate) async fn token(
     State(pool): State<PgPool>,
@@ -248,8 +266,12 @@ pub(crate) async fn token(
     let person = match &code {
         // They may have lost their account in the meantime.
         Some(code) => {
-            sqlx::query_as::<_, (String, String)>(
-                "SELECT p.key, p.name FROM people p JOIN local_accounts a ON a.person_id = p.id
+            sqlx::query_as::<_, Person>(
+                "SELECT p.key, p.name, w.id AS workspace_id, w.name AS workspace,
+                    a.permissions IS NULL AS is_admin
+                 FROM people p
+                 JOIN local_accounts a ON a.person_id = p.id
+                 JOIN workspaces w ON w.id = p.workspace_id
                  WHERE p.id = $1
                    AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)",
             )
@@ -259,7 +281,7 @@ pub(crate) async fn token(
         }
         None => None,
     };
-    let (Some(code), Some((key, name))) = (code, person) else {
+    let (Some(code), Some(person)) = (code, person) else {
         return Ok(sign_in.count_wrong(b"code").unwrap_or_else(|| {
             let title = "The code is used, too old or for something else";
             refuse("invalid_grant", bad, title, "Sign in again")
@@ -277,23 +299,28 @@ pub(crate) async fn token(
 
     let issuer = IssuerUrl::new(sign_in.address(&headers)?).map_err(ApiError::internal)?;
     let who = StandardClaims::new(SubjectIdentifier::new(code.person_id))
-        .set_name(Some(EndUserName::new(name).into()))
-        .set_preferred_username(Some(EndUserUsername::new(key)));
+        .set_name(Some(EndUserName::new(person.name).into()))
+        .set_preferred_username(Some(EndUserUsername::new(person.key)));
+    let workspace = HubClaims {
+        polder_workspace_id: person.workspace_id,
+        polder_workspace: person.workspace,
+        polder_admin: person.is_admin,
+    };
     let now = Utc::now();
-    let claims = CoreIdTokenClaims::new(
+    let claims = IdTokenClaims::<HubClaims, CoreGenderClaim>::new(
         issuer,
         vec![Audience::new(product_id)],
         now + Duration::minutes(TOKEN_MINUTES),
         now,
         who,
-        EmptyAdditionalClaims {},
+        workspace,
     )
     .set_nonce(Some(Nonce::new(code.nonce)));
     // The standard asks for one. It opens nothing here, so it is not even stored.
     let access = AccessToken::new(auth::new_secret()?);
     let key = keys::signing(&pool).await?;
     let algorithm = CoreJwsSigningAlgorithm::EdDsa;
-    let id_token = CoreIdToken::new(claims, &key, algorithm, Some(&access), None)
+    let id_token = HubIdToken::new(claims, &key, algorithm, Some(&access), None)
         .map_err(|_| ApiError::internal("a token cannot be signed"))?;
     Ok(Json(json!({
         "access_token": access.secret(),

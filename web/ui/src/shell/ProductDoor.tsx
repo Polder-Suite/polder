@@ -1,11 +1,11 @@
 /** Signing in to a product, and connecting it the first time. Both happen at Hub. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import { Button } from '../components/Button';
 import { Banner } from '../components/display';
 import { TextField } from '../components/fields';
 import { ErrorState, LoadingState } from '../components/states';
-import { browser, HUB, type HubLink, type Redirect } from '../hub';
+import { browser, HUB, removeSignInHash, SIGN_IN_HASH, type HubLink, type Redirect } from '../hub';
 import { useData } from '../useData';
 import { Gate, useSubmit, type DoorProps } from './Gate';
 
@@ -34,10 +34,16 @@ export function ProductDoor(props: DoorProps) {
 }
 
 function SignInScreen({ product, name, notice }: DoorProps) {
-  const { busy, error, onSubmit } = useSubmit(async () => {
+  const { busy, error, onSubmit, run } = useSubmit(async () => {
     const page = window.location.pathname + window.location.search;
     browser.go((await api.post<Redirect>('/v1/hub/sign-in', { return_to: page })).redirect);
   });
+  // Someone came from Hub. The hash goes first, so that an error or signing out does not start it again.
+  useEffect(() => {
+    if (window.location.hash !== SIGN_IN_HASH) return;
+    removeSignInHash();
+    void run();
+  }, []);
   return (
     <Gate product={product} title={`Sign in to ${name}`}>
       {notice && error === undefined && <Banner>{notice}</Banner>}

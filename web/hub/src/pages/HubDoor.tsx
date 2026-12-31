@@ -1,4 +1,4 @@
-/** First-time setup and password sign-in. Only Polder Hub has these. */
+/** First-time setup, sign-up and password sign-in. Only Polder Hub has these. */
 import { useEffect, useState } from 'react';
 import {
   api,
@@ -8,31 +8,43 @@ import {
   ErrorState,
   Gate,
   KEY_PATTERN,
+  Link,
+  LinkButton,
   LoadingState,
   suggestKey,
   TextField,
+  usePath,
+  useSearch,
   useSubmit,
   type DoorProps,
   type Session,
 } from '@polder/ui';
+import { pageAfter, rememberedWorkspace, rememberWorkspace, SIGN_UP_PATH, signUpLink } from '../signUp';
+
+/** The body of `GET /v1/setup`. */
+interface Setup {
+  needed: boolean;
+  sign_up: boolean;
+}
 
 export function HubDoor(props: DoorProps) {
   const { product, name } = props;
-  const [needed, setNeeded] = useState<boolean>();
+  const [setup, setSetup] = useState<Setup>();
+  const path = usePath();
   const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState(props.notice);
 
   async function load() {
     setError(undefined);
     try {
-      setNeeded((await api.get<{ needed: boolean }>('/v1/setup')).needed);
+      setSetup(await api.get<Setup>('/v1/setup'));
     } catch (caught) {
       setError(caught);
     }
   }
   useEffect(() => void load(), []);
 
-  if (needed === undefined) {
+  if (setup === undefined) {
     return error === undefined ? (
       <LoadingState />
     ) : (
@@ -41,7 +53,7 @@ export function HubDoor(props: DoorProps) {
       </Gate>
     );
   }
-  if (needed) {
+  if (setup.needed) {
     return (
       <SetupScreen
         product={product}
@@ -49,12 +61,131 @@ export function HubDoor(props: DoorProps) {
         onDone={props.onDone}
         onAlreadyDone={() => {
           setNotice('This server is already set up. Sign in.');
-          setNeeded(false);
+          setSetup({ needed: false, sign_up: false });
+          void api.get<Setup>('/v1/setup').then((found) => setSetup({ ...found, needed: false }), () => {});
         }}
       />
     );
   }
-  return <SignInScreen product={product} name={name} notice={notice} onDone={props.onDone} />;
+  if (path === SIGN_UP_PATH) {
+    return (
+      <SignUpScreen
+        product={product}
+        name={name}
+        isOpen={setup.sign_up}
+        onDone={props.onDone}
+        onClosed={() => setSetup({ needed: false, sign_up: false })}
+      />
+    );
+  }
+  return (
+    <SignInScreen product={product} name={name} notice={notice} canSignUp={setup.sign_up} onDone={props.onDone} />
+  );
+}
+
+/** The fields for a new workspace and its first person, for setup and for sign-up. */
+function useAccountFields() {
+  const [workspace, setWorkspace] = useState('');
+  const [name, setName] = useState('');
+  const [typedKey, setKey] = useState<string>();
+  const [password, setPassword] = useState('');
+  const key = typedKey ?? suggestKey(name);
+  const body = () => ({ workspace: workspace.trim(), key, name: name.trim(), password });
+  const fields = (autoFocus: boolean) => (
+    <>
+      <TextField
+        label="Workspace name"
+        hint="Your company or team."
+        value={workspace}
+        onChange={(event) => setWorkspace(event.target.value)}
+        autoComplete="organization"
+        autoFocus={autoFocus}
+        required
+      />
+      <TextField
+        label="Your name"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        autoComplete="name"
+        required
+      />
+      <TextField
+        label="Your key"
+        hint="The name you sign in with. Lowercase letters, digits, hyphens and underscores."
+        value={key}
+        onChange={(event) => setKey(event.target.value)}
+        autoComplete="username"
+        autoCapitalize="none"
+        pattern={KEY_PATTERN}
+        required
+      />
+      <TextField
+        label="Password"
+        hint="At least 12 characters."
+        type="password"
+        value={password}
+        onChange={(event) => setPassword(event.target.value)}
+        autoComplete="new-password"
+        minLength={12}
+        maxLength={200}
+        required
+      />
+    </>
+  );
+  return { fields, body };
+}
+
+function Wait({ error }: { error: unknown }) {
+  const wait = error instanceof ApiError ? error.retryAfter : undefined;
+  return wait === undefined ? null : <p>You can try again in {wait} seconds.</p>;
+}
+
+function SignUpScreen(props: {
+  product: DoorProps['product'];
+  name: string;
+  isOpen: boolean;
+  onDone: (session: Session) => void;
+  onClosed: () => void;
+}) {
+  const next = pageAfter(useSearch());
+  const account = useAccountFields();
+  const { busy, error, onSubmit } = useSubmit(async () => {
+    const body = account.body();
+    try {
+      const session = await api.post<Session>('/v1/sign-up', body);
+      rememberWorkspace(body.workspace);
+      props.onDone(session);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === 'sign_up_closed') return props.onClosed();
+      throw caught;
+    }
+  });
+
+  if (!props.isOpen) {
+    return (
+      <Gate product={props.product} title="Sign-up is closed">
+        <p>This server does not take new workspaces. Ask a colleague to invite you to theirs.</p>
+        <LinkButton variant="secondary" href={next}>
+          Sign in
+        </LinkButton>
+      </Gate>
+    );
+  }
+  return (
+    <Gate product={props.product} title="Create a workspace">
+      {error !== undefined && <ErrorState error={error} />}
+      <Wait error={error} />
+      <form onSubmit={onSubmit}>
+        {account.fields(true)}
+        <Button type="submit" size="large" busy={busy}>
+          Create workspace
+        </Button>
+      </form>
+      <p>
+        Already have an account? <Link href={next}>Sign in</Link>
+      </p>
+    </Gate>
+  );
 }
 
 function SetupScreen(props: {
@@ -64,15 +195,12 @@ function SetupScreen(props: {
   onAlreadyDone: () => void;
 }) {
   const [code, setCode] = useState('');
-  const [workspace, setWorkspace] = useState('');
-  const [name, setName] = useState('');
-  const [typedKey, setKey] = useState<string>();
-  const [password, setPassword] = useState('');
-  const key = typedKey ?? suggestKey(name);
+  const account = useAccountFields();
   const { busy, error, onSubmit } = useSubmit(async () => {
     try {
-      const body = { code: code.trim(), workspace: workspace.trim(), key, name: name.trim(), password };
+      const body = { code: code.trim(), ...account.body() };
       props.onDone(await api.post<Session>('/v1/setup', body));
+      rememberWorkspace(body.workspace);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'already_set_up') return props.onAlreadyDone();
       throw caught;
@@ -92,41 +220,7 @@ function SetupScreen(props: {
           autoFocus
           required
         />
-        <TextField
-          label="Workspace name"
-          hint="Your company or team."
-          value={workspace}
-          onChange={(event) => setWorkspace(event.target.value)}
-          autoComplete="organization"
-          required
-        />
-        <TextField
-          label="Your name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          autoComplete="name"
-          required
-        />
-        <TextField
-          label="Your key"
-          hint="You sign in with this. Lowercase letters, digits, hyphens and underscores."
-          value={key}
-          onChange={(event) => setKey(event.target.value)}
-          autoComplete="username"
-          pattern={KEY_PATTERN}
-          required
-        />
-        <TextField
-          label="Password"
-          hint="At least 12 characters."
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          autoComplete="new-password"
-          minLength={12}
-          maxLength={200}
-          required
-        />
+        {account.fields(false)}
         <Button type="submit" size="large" busy={busy}>
           Create account
         </Button>
@@ -139,22 +233,26 @@ function SignInScreen(props: {
   product: DoorProps['product'];
   name: string;
   notice?: string;
+  canSignUp: boolean;
   onDone: (session: Session) => void;
 }) {
+  const path = usePath();
+  const search = useSearch();
   const [key, setKey] = useState('');
   const [password, setPassword] = useState('');
-  const [workspace, setWorkspace] = useState('');
+  const [workspace, setWorkspace] = useState(rememberedWorkspace);
   const { busy, error, onSubmit } = useSubmit(async () => {
     const body = { key: key.trim(), password, workspace: workspace.trim() || undefined };
-    props.onDone(await api.post<Session>('/v1/session', body));
+    const session = await api.post<Session>('/v1/session', body);
+    rememberWorkspace(workspace.trim());
+    props.onDone(session);
   });
-  const wait = error instanceof ApiError ? error.retryAfter : undefined;
 
   return (
     <Gate product={props.product} title={`Sign in to ${props.name}`}>
       {props.notice && error === undefined && <Banner>{props.notice}</Banner>}
       {error !== undefined && <ErrorState error={error} />}
-      {wait !== undefined && <p>You can try again in {wait} seconds.</p>}
+      <Wait error={error} />
       <form onSubmit={onSubmit}>
         <TextField
           label="Your key"
@@ -174,8 +272,12 @@ function SignInScreen(props: {
           required
         />
         <TextField
-          label="Workspace name (optional)"
-          hint="Only needed when this server has more than one workspace."
+          label={props.canSignUp ? 'Workspace' : 'Workspace name (optional)'}
+          hint={
+            props.canSignUp
+              ? 'The name of your company or team.'
+              : 'Only needed when this server has more than one workspace.'
+          }
           value={workspace}
           onChange={(event) => setWorkspace(event.target.value)}
           autoComplete="organization"
@@ -184,6 +286,11 @@ function SignInScreen(props: {
           Sign in
         </Button>
       </form>
+      {props.canSignUp && (
+        <p>
+          New here? <Link href={signUpLink(path, search)}>Create a workspace</Link>
+        </p>
+      )}
     </Gate>
   );
 }

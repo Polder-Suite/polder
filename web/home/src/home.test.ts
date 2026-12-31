@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import page from '../index.html?raw';
 import { isNewPush, nextStop } from './glide';
 import { startBar, startLinks } from './navigation';
-import { monthlyPrice, showGitHubLinks, startPrice } from './page';
+import { monthlyPrice, showGitHubLinks, showHubLinks, startPrice } from './page';
 
 beforeEach(() => {
   document.body.innerHTML = new DOMParser().parseFromString(page, 'text/html').body.innerHTML;
@@ -28,6 +28,21 @@ test('GitHub links appear with an address', () => {
   const links = screen.getAllByRole('link', { name: /GitHub/ });
   expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(3).fill('https://git.example/polder'));
   expect(screen.getAllByRole('link', { name: 'See the prices' }).length).toBe(1);
+});
+
+test('sign-up stays hidden without a Hub', () => {
+  showHubLinks('');
+  expect(screen.queryByRole('link', { name: 'Create a workspace' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'See what you get' }).classList.contains('main')).toBe(true);
+});
+
+test('sign-up and sign-in go to the Hub', () => {
+  showHubLinks('https://hub.example/');
+  const links = screen.getAllByRole('link', { name: 'Create a workspace' });
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(3).fill('https://hub.example/sign-up'));
+  expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('https://hub.example/');
+  expect(screen.getByRole('link', { name: 'See what you get' }).classList.contains('main')).toBe(false);
 });
 
 test('the products at the top are links to their own part of the page', () => {

@@ -9,6 +9,13 @@ export const SIGNED_IN_PATH = '/signed-in';
 /** The command `sign-in` prints a link to this page, for when Hub is lost. */
 export const SIGN_IN_LINK_PATH = '/sign-in-link';
 
+/** Hub opens a product with this after the address, so that signing in starts by itself. */
+export const SIGN_IN_HASH = '#sign-in';
+
+export function removeSignInHash() {
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+}
+
 /** Where Hub is. */
 export interface HubLink {
   name: string;

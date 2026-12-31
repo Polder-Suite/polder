@@ -18,6 +18,8 @@ interface Settings {
   connection: Connection | null;
   not_linked: string[];
   old_passwords: string[];
+  /** Only the workspace that set up Hub connects this product. Missing means no. */
+  can_connect?: boolean;
 }
 
 interface Connection {
@@ -33,7 +35,7 @@ export function SignInSettingsPage() {
     <>
       <PageHeader title="Sign-in">How people sign in to this product.</PageHeader>
       <Loaded data={settings}>
-        {({ hub, connection, not_linked: notLinked, old_passwords: oldPasswords }) =>
+        {({ hub, connection, not_linked: notLinked, old_passwords: oldPasswords, can_connect: canConnect }) =>
           connection ? (
             <Connected
               hub={hub}
@@ -43,7 +45,7 @@ export function SignInSettingsPage() {
               onChanged={() => void settings.refetch()}
             />
           ) : (
-            <NotConnected hub={hub} />
+            <NotConnected hub={hub} canConnect={canConnect === true} />
           )
         }
       </Loaded>
@@ -51,10 +53,19 @@ export function SignInSettingsPage() {
   );
 }
 
-function NotConnected({ hub }: { hub: HubLink }) {
+function NotConnected({ hub, canConnect }: { hub: HubLink; canConnect: boolean }) {
   const { busy, error, onSubmit } = useSubmit(async () => {
     browser.go((await api.post<Redirect>('/v1/hub/connect', {})).redirect);
   });
+  if (!canConnect) {
+    return (
+      <section className="pl-panel pl-stack pl-narrow">
+        <Banner tone="warning" title={`Not connected to ${HUB} yet.`}>
+          Until it is connected, nobody can sign in. An administrator of the workspace that set up {HUB} can connect it.
+        </Banner>
+      </section>
+    );
+  }
   return (
     <section className="pl-panel pl-stack pl-narrow">
       <Banner tone="warning" title={`Not connected to ${HUB} yet.`}>

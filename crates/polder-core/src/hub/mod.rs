@@ -8,6 +8,8 @@ mod flow;
 mod openid;
 mod outgoing;
 
+pub use openid::HubClaims;
+
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use axum::{Router, http::Method};
@@ -76,8 +78,31 @@ struct Connection {
     keys: types::Json<CoreJsonWebKeySet>,
     client_id: String,
     client_secret: String,
+    /// The home workspace here.
     workspace_id: String,
+}
+
+/// The workspace here for one in Hub.
+#[derive(sqlx::FromRow)]
+struct HubWorkspace {
+    workspace_id: String,
+    /// With these everybody of that workspace gets in.
     everyone_permissions: Option<Vec<String>>,
+}
+
+async fn find_workspace(
+    database: impl PgExecutor<'_>,
+    hub_id: &str,
+    hub_workspace_id: &str,
+) -> Result<Option<HubWorkspace>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT workspace_id, everyone_permissions FROM hub_workspaces
+         WHERE hub_id = $1 AND hub_workspace_id = $2",
+    )
+    .bind(hub_id)
+    .bind(hub_workspace_id)
+    .fetch_optional(database)
+    .await
 }
 
 /// Someone in Hub, as Hub tells it to this product.
@@ -86,6 +111,9 @@ struct HubPerson {
     subject: String,
     key: String,
     name: String,
+    /// Their workspace in Hub. Only used here, so the screens do not get it.
+    #[serde(skip_serializing)]
+    workspace_id: String,
     #[serde(default)]
     blocked: bool,
 }
@@ -99,7 +127,7 @@ struct HubPeople {
 impl Connection {
     async fn find(database: impl PgExecutor<'_>) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT hub_id, keys, client_id, client_secret, workspace_id, everyone_permissions
+            "SELECT hub_id, keys, client_id, client_secret, workspace_id
              FROM hub_connection",
         )
         .fetch_optional(database)
@@ -116,7 +144,7 @@ impl Connection {
         })
     }
 
-    /// Everybody in Hub, also people without access here.
+    /// Everybody in Hub, of all workspaces, also people without access here.
     async fn people(&self, address: &str) -> Result<Vec<HubPerson>, Failure> {
         // Another Hub must not get the secret of this product.
         openid::discover(address, Some(&self.hub_id)).await?;

@@ -14,6 +14,9 @@ pub struct Config {
     /// `PUBLIC_URL`, the address in the browser when it is not `LISTEN_ADDR`,
     /// for example `https://on-call.acme.example`. Written like a browser does.
     pub public_url: Option<String>,
+    /// `OPEN_SIGN_UP`, only for Hub: whether anybody can make a workspace. Off unless it
+    /// is `true`.
+    pub open_sign_up: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -54,6 +57,11 @@ impl Config {
                 .filter(|url| !url.is_empty())
                 .map(|url| origin(&url).ok_or(ConfigError::InvalidAddress("PUBLIC_URL")))
                 .transpose()?,
+            open_sign_up: match lookup("OPEN_SIGN_UP").as_deref() {
+                None | Some("" | "false") => false,
+                Some("true") => true,
+                Some(_) => return Err(ConfigError::Invalid("OPEN_SIGN_UP")),
+            },
         })
     }
 }

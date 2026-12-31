@@ -5,30 +5,39 @@ import {
   Dialog,
   EmptyState,
   ErrorState,
+  LinkButton,
   Loaded,
   PageHeader,
   Time,
   useData,
   useSession,
 } from '@polder/ui';
-import type { Product } from '../products';
+import { listProducts, type Product } from '../products';
 
 /** The products of this Hub, and where you signed in. */
 export function ProductsPage() {
   const { can } = useSession();
-  const isAdmin = can('accounts:write');
-  const products = useData('/v1/products', (signal) => api.all<Product>('/v1/products', { signal }));
+  const products = useData('/v1/products', listProducts);
+  // Only the workspace that set up Hub connects and removes products, for everybody.
+  const canConnect = products.data?.can_connect === true;
   const [removing, setRemoving] = useState<Product>();
   return (
     <>
       <PageHeader title="Products">Where you can sign in with Polder Hub.</PageHeader>
+      {can('people:write') && (
+        <p>
+          <LinkButton variant="secondary" href="/people">
+            Invite colleagues
+          </LinkButton>
+        </p>
+      )}
       <Loaded data={products}>
-        {(items) =>
+        {({ items }) =>
           items.length === 0 ? (
             <EmptyState title="No product is connected yet">
-              {isAdmin
+              {canConnect
                 ? 'Open a product in a browser and choose “Connect to Polder Hub”.'
-                : 'An administrator can connect one.'}
+                : 'An administrator of this server can connect one.'}
             </EmptyState>
           ) : (
             <div className="pl-scroll">
@@ -38,7 +47,10 @@ export function ProductsPage() {
                     <th scope="col">Name</th>
                     <th scope="col">Address</th>
                     <th scope="col">You signed in</th>
-                    {isAdmin && (
+                    <th scope="col">
+                      <span className="pl-hidden">Open</span>
+                    </th>
+                    {canConnect && (
                       <>
                         <th scope="col">Last contact</th>
                         <th scope="col">Approved by</th>
@@ -53,7 +65,7 @@ export function ProductsPage() {
                   {items.map((product) => (
                     <tr key={product.id}>
                       <th scope="row">
-                        <a href={product.address}>{product.name}</a>
+                        {product.name}
                       </th>
                       <td>{product.address}</td>
                       <td>
@@ -63,7 +75,12 @@ export function ProductsPage() {
                           <span className="pl-muted">Not yet</span>
                         )}
                       </td>
-                      {isAdmin && (
+                      <td>
+                        <LinkButton href={`${product.address}/#sign-in`}>
+                          Open<span className="pl-hidden"> {product.name}</span>
+                        </LinkButton>
+                      </td>
+                      {canConnect && (
                         <>
                           <td>{product.last_contact_at && <Time value={product.last_contact_at} />}</td>
                           <td>{product.approved_by}</td>

@@ -16,9 +16,11 @@ import type { ComponentType } from 'react';
 import { AuthorizePage } from './pages/AuthorizePage';
 import { ConnectPage } from './pages/ConnectPage';
 import { InviteDialog } from './pages/InviteDialog';
+import { LeaveSignUp } from './pages/LeaveSignUp';
 import { PASSWORD_PATH, PasswordPage } from './pages/PasswordPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { SET_PASSWORD_PATH, SetPasswordScreen } from './pages/SetPasswordScreen';
+import { SIGN_UP_PATH } from './signUp';
 
 /** What someone may do in Hub itself. Each product decides what they may do there. */
 const CHOICES: Choice[] = [
@@ -93,6 +95,7 @@ export const account: AccountPage[] = [
 export const gates: Route[] = [
   { path: '/authorize', render: () => <AuthorizePage /> },
   { path: '/connect', render: () => <ConnectPage /> },
+  { path: SIGN_UP_PATH, render: () => <LeaveSignUp /> },
 ];
 
 /** Links that sign someone in, whoever is signed in now. */

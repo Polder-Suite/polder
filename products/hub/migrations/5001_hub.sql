@@ -2,8 +2,10 @@
 
 -- Exactly one row. Products know this Hub by its id, also when its address changes.
 CREATE TABLE installation (
-    only_one boolean PRIMARY KEY DEFAULT true CHECK (only_one),
-    id       text NOT NULL DEFAULT 'hub_' || replace(gen_random_uuid()::text, '-', '')
+    only_one          boolean PRIMARY KEY DEFAULT true CHECK (only_one),
+    id                text NOT NULL DEFAULT 'hub_' || replace(gen_random_uuid()::text, '-', ''),
+    -- The workspace of the first setup. Only it connects and removes products.
+    home_workspace_id text REFERENCES workspaces (id)
 );
 INSERT INTO installation DEFAULT VALUES;
 

@@ -20,7 +20,7 @@ use polder_core::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::links::delete_link;
 
@@ -34,11 +34,17 @@ pub(crate) fn routes() -> Router<PgPool> {
 pub(crate) fn public_routes() -> Router<PgPool> {
     Router::new()
         .route("/setup", get(get_setup).post(set_up))
+        .route("/sign-up", post(sign_up))
         .route("/session", post(log_in))
 }
 
-async fn get_setup(State(pool): State<PgPool>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "needed": setup_needed(&pool).await? })))
+async fn get_setup(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+) -> Result<Json<Value>, ApiError> {
+    let needed = setup_needed(&pool).await?;
+    let sign_up = !needed && sign_in.is_sign_up_allowed();
+    Ok(Json(json!({ "needed": needed, "sign_up": sign_up })))
 }
 
 #[derive(Deserialize)]
@@ -90,39 +96,141 @@ async fn set_up(
     if done {
         return Err(already_set_up());
     }
-    // Both can exist already, because the `token` command makes them too.
+    // It can exist already, because the `token` command makes it too.
     let workspace_id = people::ensure_workspace(&mut transaction, workspace).await?;
-    people::ensure_person(&mut transaction, &workspace_id, &new.key).await?;
+    sqlx::query("UPDATE installation SET home_workspace_id = $1")
+        .bind(&workspace_id)
+        .execute(&mut *transaction)
+        .await?;
+    let first = First {
+        workspace_id,
+        workspace,
+        key: &new.key,
+        name,
+        password_hash,
+    };
+    let (actor, secret) =
+        add_administrator(&mut transaction, &sign_in, first, "setup.done").await?;
+    transaction.commit().await?;
+    sign_in::signed_in(&pool, &sign_in, StatusCode::CREATED, &actor, &secret).await
+}
+
+/// The first account of a workspace, with all permissions.
+struct First<'a> {
+    workspace_id: String,
+    workspace: &'a str,
+    key: &'a str,
+    name: &'a str,
+    password_hash: String,
+}
+
+/// Makes the account and signs them in.
+async fn add_administrator(
+    connection: &mut PgConnection,
+    sign_in: &SignIn,
+    first: First<'_>,
+    action: &str,
+) -> Result<(Actor, String), ApiError> {
+    // The person can exist already, because the `token` command makes people too.
+    people::ensure_person(connection, &first.workspace_id, first.key).await?;
     let person_id: String = sqlx::query_scalar(
         "UPDATE people SET name = $3 WHERE workspace_id = $1 AND key = $2 RETURNING id",
     )
-    .bind(&workspace_id)
-    .bind(&new.key)
-    .bind(name)
-    .fetch_one(&mut *transaction)
+    .bind(&first.workspace_id)
+    .bind(first.key)
+    .bind(first.name)
+    .fetch_one(&mut *connection)
     .await?;
     sqlx::query("INSERT INTO local_accounts (person_id, password_hash) VALUES ($1, $2)")
         .bind(&person_id)
-        .bind(&password_hash)
-        .execute(&mut *transaction)
+        .bind(&first.password_hash)
+        .execute(&mut *connection)
         .await?;
     let account = Account {
         person_id,
-        workspace_id,
+        workspace_id: first.workspace_id,
         permissions: None,
     };
+    let (actor, secret) = sign_in::start_session(connection, sign_in, account, first.key).await?;
+    let details = json!({ "workspace": first.workspace, "name": first.name });
+    audit::record(connection, &actor, action, first.key, details).await?;
+    Ok((actor, secret))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignUp {
+    workspace: String,
+    key: String,
+    name: String,
+    password: String,
+}
+
+/// A new person with a workspace of their own, when the server allows that.
+async fn sign_up(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    headers: HeaderMap,
+    Body(new): Body<SignUp>,
+) -> Result<Response, ApiError> {
+    sign_in.check_same_origin(&headers)?;
+    if !sign_in.is_sign_up_allowed() || setup_needed(&pool).await? {
+        return Err(ApiError::forbidden(
+            "sign_up_closed",
+            "Making a new workspace is not possible on this Hub",
+            "Ask someone who has an account to invite you",
+        ));
+    }
+    let workspace = check_name("workspace", &new.workspace)?;
+    let name = check_name("name", &new.name)?;
+    check_key("person", &new.key)?;
+    password::check_length(&new.password)?;
+    // There is no address to count by, so this is one count for everybody. Also a try that
+    // works counts, which limits how many workspaces can be made.
+    if let Err(wait) = sign_in.limiter.try_now(b"sign-up", Instant::now()) {
+        return Ok(sign_in::too_many_tries(wait));
+    }
+    // Before the password is hashed, which is a lot of work.
+    let mut connection = pool.acquire().await?;
+    check_free(&mut connection, workspace).await?;
+    drop(connection);
+    let password_hash = password::hash(new.password).await?;
+
+    let mut transaction = pool.begin().await?;
+    // Of two sign-ups with one name, the second waits here and is refused.
+    sqlx::query("LOCK TABLE workspaces IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *transaction)
+        .await?;
+    check_free(&mut transaction, workspace).await?;
+    let workspace_id = people::ensure_workspace(&mut transaction, workspace).await?;
+    let first = First {
+        workspace_id,
+        workspace,
+        key: &new.key,
+        name,
+        password_hash,
+    };
     let (actor, secret) =
-        sign_in::start_session(&mut transaction, &sign_in, account, &new.key).await?;
-    audit::record(
-        &mut transaction,
-        &actor,
-        "setup.done",
-        &new.key,
-        json!({ "workspace": workspace, "name": name }),
-    )
-    .await?;
+        add_administrator(&mut transaction, &sign_in, first, "signup.done").await?;
     transaction.commit().await?;
     sign_in::signed_in(&pool, &sign_in, StatusCode::CREATED, &actor, &secret).await
+}
+
+async fn check_free(connection: &mut PgConnection, workspace: &str) -> Result<(), ApiError> {
+    let is_taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workspaces WHERE lower(btrim(name)) = lower($1))",
+    )
+    .bind(workspace)
+    .fetch_one(connection)
+    .await?;
+    if is_taken {
+        return Err(ApiError::conflict(
+            "workspace_taken",
+            "There is a workspace with this name already",
+            "Choose another name, or ask someone there to invite you",
+        ));
+    }
+    Ok(())
 }
 
 async fn log_in(

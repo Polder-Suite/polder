@@ -46,6 +46,10 @@ pub(crate) async fn list(
     actor: Actor,
 ) -> Result<Json<Value>, ApiError> {
     actor.require(crate::USE)?;
+    let is_home = home(&pool).await?.as_ref() == Some(&actor.workspace_id);
+    let can_connect = is_home && is_administrator(&pool, &actor).await?;
+    // Every workspace sees the products, and only the home one who looks after them.
+    let shows_more = is_home && actor.require("accounts:write").is_ok();
     let products: Vec<Listed> = sqlx::query_as(
         "SELECT h.id, h.name, h.address, u.last_sign_in_at,
             CASE WHEN $3 THEN a.name END AS approved_by,
@@ -53,16 +57,52 @@ pub(crate) async fn list(
             CASE WHEN $3 THEN h.last_contact_at END AS last_contact_at
          FROM products h
          JOIN people a ON a.id = h.approved_by
-         LEFT JOIN people p ON p.workspace_id = h.workspace_id AND p.key = $2
+         LEFT JOIN people p ON p.workspace_id = $1 AND p.key = $2
          LEFT JOIN product_people u ON u.product_id = h.id AND u.person_id = p.id
-         WHERE h.workspace_id = $1 AND h.removed_at IS NULL ORDER BY h.name, h.address",
+         WHERE h.removed_at IS NULL ORDER BY h.name, h.address",
     )
     .bind(&actor.workspace_id)
     .bind(&actor.person_key)
-    .bind(actor.require("accounts:write").is_ok())
+    .bind(shows_more)
     .fetch_all(&pool)
     .await?;
-    Ok(Json(json!({ "items": products, "next_cursor": null })))
+    Ok(Json(json!({
+        "items": products,
+        "next_cursor": null,
+        "can_connect": can_connect,
+    })))
+}
+
+/// The workspace of the first setup.
+async fn home(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT home_workspace_id FROM installation")
+        .fetch_one(pool)
+        .await
+}
+
+/// Whether this person has all permissions.
+async fn is_administrator(pool: &PgPool, actor: &Actor) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM local_accounts a JOIN people p ON p.id = a.person_id
+         WHERE p.workspace_id = $1 AND p.key = $2 AND a.permissions IS NULL)",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&actor.person_key)
+    .fetch_one(pool)
+    .await
+}
+
+/// The products are shared by all workspaces, so only the home one decides about them.
+async fn require_home(pool: &PgPool, actor: &Actor) -> Result<(), ApiError> {
+    if home(pool).await?.as_ref() == Some(&actor.workspace_id) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(
+            "not_home_workspace",
+            "Only the workspace that set up Polder Hub decides which products it has",
+            "Ask an administrator of that workspace",
+        ))
+    }
 }
 
 /// The form of a PKCE challenge: SHA-256 in base64url without padding.
@@ -128,6 +168,7 @@ pub(crate) async fn approve(
     actor.require_session("Only a person who is signed in can approve a product")?;
     let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
     manager.require_all()?;
+    require_home(&pool, &actor).await?;
     let name = check_name("name", &new.name)?;
     // What the page showed is an address like any other, so it must be exactly that.
     let address = origin(&new.address).filter(|address| *address == new.address);
@@ -238,7 +279,9 @@ pub(crate) async fn connect(
          FROM people p
          JOIN local_accounts a ON a.person_id = p.id
          JOIN workspaces w ON w.id = p.workspace_id
-         WHERE p.id = $1 AND a.permissions IS NULL FOR SHARE OF a",
+         WHERE p.id = $1 AND a.permissions IS NULL
+           AND w.id = (SELECT home_workspace_id FROM installation)
+         FOR SHARE OF a",
     )
     .bind(&approval.person_id)
     .fetch_optional(&mut *transaction)
@@ -281,6 +324,7 @@ pub(crate) async fn connect(
         "client_id": product_id,
         "client_secret": secret,
         "workspace": approver.workspace,
+        "workspace_id": approver.workspace_id,
         "person": {
             "subject": approval.person_id,
             "key": approver.key,
@@ -321,6 +365,7 @@ struct Person {
     subject: String,
     key: String,
     name: String,
+    workspace_id: String,
     blocked: bool,
 }
 
@@ -331,17 +376,16 @@ pub(crate) async fn people(
     Extension(sign_in): Extension<Arc<SignIn>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let Some(product_id) = find(&pool, &headers).await? else {
+    if find(&pool, &headers).await?.is_none() {
         return refused(&sign_in);
     };
     let people: Vec<Person> = sqlx::query_as(
-        "SELECT p.id AS subject, p.key, p.name, b.person_id IS NOT NULL AS blocked
+        "SELECT p.id AS subject, p.key, p.name, p.workspace_id,
+            b.person_id IS NOT NULL AS blocked
          FROM people p
-         JOIN products h ON h.workspace_id = p.workspace_id
          LEFT JOIN blocked_people b ON b.person_id = p.id
-         WHERE h.id = $1 ORDER BY p.name, p.key",
+         ORDER BY p.name, p.key",
     )
-    .bind(product_id)
     .fetch_all(&pool)
     .await?;
     let hub_id = oauth::installation(&pool).await?;
@@ -366,7 +410,7 @@ pub(crate) async fn visitors(
          FROM product_people u
          JOIN people p ON p.id = u.person_id
          JOIN products h ON h.id = u.product_id
-         WHERE h.workspace_id = $1 AND h.removed_at IS NULL
+         WHERE p.workspace_id = $1 AND h.removed_at IS NULL
          ORDER BY p.key, h.name, h.address",
     )
     .bind(&actor.workspace_id)
@@ -393,6 +437,7 @@ pub(crate) async fn remove(
     actor.require_session("Only a person who is signed in can remove a product")?;
     let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
     manager.require_all()?;
+    require_home(&pool, &actor).await?;
     let removed: Option<(String, String)> = sqlx::query_as(
         "UPDATE products SET removed_at = now(), secret_hash = NULL
          WHERE id = $1 AND workspace_id = $2 AND removed_at IS NULL RETURNING name, address",

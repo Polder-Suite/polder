@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types};
 
 use super::{
-    Connection,
+    Connection, HubWorkspace,
     access::{find_known, save_link},
-    address,
+    address, find_workspace,
     openid::{self, Secrets, Who},
     outgoing::{Caller, Failure},
     shown,
@@ -30,7 +30,8 @@ use crate::{
     auth::{self, Actor},
     error::ApiError,
     http::Body,
-    people,
+    id, people,
+    server::Product,
     sign_in::{self, Account, Login, RETURN_PATH, SignIn},
 };
 
@@ -291,7 +292,20 @@ async fn who_connects(
     let actor = auth::find_session(pool, sign_in.product, secret).await?;
     let (_, manager) = accounts::begin(pool, &actor, sign_in.product).await?;
     manager.require_all()?;
+    if let Some(hub) = Connection::find(pool).await?
+        && hub.workspace_id != actor.workspace_id
+    {
+        return Err(not_home_workspace());
+    }
     Ok(Ok(Some(manager.person_id)))
+}
+
+fn not_home_workspace() -> ApiError {
+    ApiError::forbidden(
+        "not_home_workspace",
+        "Only an administrator of the workspace that connected this product can do this",
+        "Ask an administrator of that workspace",
+    )
 }
 
 /// Sends the browser to the page in Hub where an administrator there approves this product.
@@ -397,6 +411,8 @@ struct Approved {
     client_id: String,
     client_secret: String,
     workspace: String,
+    /// The home workspace of that Hub.
+    workspace_id: String,
     /// The administrator there who approved it.
     person: Approver,
 }
@@ -432,30 +448,57 @@ async fn finish_connecting(
         subject: approved.person.subject,
         name: approved.person.name,
         login: approved.person.key,
+        workspace_id: approved.workspace_id,
+        workspace: approved.workspace,
+        admin: true,
     };
     let mut transaction = pool.begin().await?;
     let found = match &flow.person_id {
         Some(person_id) => find_administrator(&mut transaction, person_id).await?,
-        None => make_administrator(&mut transaction, &approved.workspace, &who).await?,
+        None => make_administrator(&mut transaction, &who.workspace, &who).await?,
     };
     let Some((account, key)) = found else {
         return Ok(flow_over(sign_in));
     };
-    // People of another Hub do not get in by themselves.
+    // It may have been connected to another workspace while the browser was away.
+    let home: Option<String> = sqlx::query_scalar("SELECT workspace_id FROM hub_connection")
+        .fetch_optional(&mut *transaction)
+        .await?;
+    if home.is_some_and(|home| home != account.workspace_id) {
+        return Ok(flow_over(sign_in));
+    }
     sqlx::query(
         "INSERT INTO hub_connection (hub_id, keys, client_id, client_secret, workspace_id)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (only_one) DO UPDATE
          SET hub_id = excluded.hub_id, keys = excluded.keys, client_id = excluded.client_id,
              client_secret = excluded.client_secret, workspace_id = excluded.workspace_id,
-             connected_at = now(),
-             everyone_permissions = CASE WHEN hub_connection.hub_id = excluded.hub_id
-                THEN hub_connection.everyone_permissions END",
+             connected_at = now()",
     )
     .bind(&approved.hub_id)
     .bind(types::Json(&approved.keys))
     .bind(&approved.client_id)
     .bind(&approved.client_secret)
+    .bind(&account.workspace_id)
+    .execute(&mut *transaction)
+    .await?;
+    // People of another Hub do not get in by themselves, so what was set for it is gone.
+    sqlx::query(
+        "DELETE FROM hub_workspaces
+         WHERE workspace_id = $1 AND (hub_id <> $2 OR hub_workspace_id <> $3)",
+    )
+    .bind(&account.workspace_id)
+    .bind(&approved.hub_id)
+    .bind(&who.workspace_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(
+        "INSERT INTO hub_workspaces (hub_id, hub_workspace_id, workspace_id) VALUES ($1, $2, $3)
+         ON CONFLICT (hub_id, hub_workspace_id) DO UPDATE
+         SET workspace_id = excluded.workspace_id",
+    )
+    .bind(&approved.hub_id)
+    .bind(&who.workspace_id)
     .bind(&account.workspace_id)
     .execute(&mut *transaction)
     .await?;
@@ -586,6 +629,69 @@ fn no_access() -> ApiError {
     )
 }
 
+/// The workspace here for the one in Hub, made at the first sign-in from it. A workspace
+/// with the same name is never taken over, because anybody can choose a name in Hub.
+async fn local_workspace(
+    pool: &PgPool,
+    product: &Product,
+    hub: &Connection,
+    who: &Who,
+) -> Result<String, ApiError> {
+    if let Some(found) = find_workspace(pool, &hub.hub_id, &who.workspace_id).await? {
+        return Ok(found.workspace_id);
+    }
+    let mut transaction = pool.begin().await?;
+    // Of two people who do this at once, the second waits here and finds it.
+    sqlx::query("LOCK TABLE hub_workspaces IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *transaction)
+        .await?;
+    if let Some(found) = find_workspace(&mut *transaction, &hub.hub_id, &who.workspace_id).await? {
+        return Ok(found.workspace_id);
+    }
+    let workspace_id = add_workspace(&mut transaction, who.workspace.trim()).await?;
+    // Everything but who gets in and who is here.
+    let everyone: Vec<&str> = product
+        .permissions
+        .iter()
+        .copied()
+        .filter(|permission| ![accounts::MANAGE, "people:write"].contains(permission))
+        .collect();
+    sqlx::query(
+        "INSERT INTO hub_workspaces (hub_id, hub_workspace_id, workspace_id, everyone_permissions)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(&hub.hub_id)
+    .bind(&who.workspace_id)
+    .bind(&workspace_id)
+    .bind((!everyone.is_empty()).then_some(everyone))
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(workspace_id)
+}
+
+/// A new one, with a number after the name when the name is taken.
+async fn add_workspace(connection: &mut PgConnection, name: &str) -> Result<String, ApiError> {
+    let workspace_id = id::new("wsp");
+    for number in 1..10_000 {
+        let name = match number {
+            1 => name.to_owned(),
+            _ => format!("{name} {number}"),
+        };
+        let added = sqlx::query(
+            "INSERT INTO workspaces (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
+        )
+        .bind(&workspace_id)
+        .bind(&name)
+        .execute(&mut *connection)
+        .await?;
+        if added.rows_affected() == 1 {
+            return Ok(workspace_id);
+        }
+    }
+    Err(ApiError::internal("no free name for a workspace"))
+}
+
 async fn sign_in_as(
     pool: &PgPool,
     sign_in: &SignIn,
@@ -594,14 +700,17 @@ async fn sign_in_as(
     who: Who,
     return_to: &str,
 ) -> Result<Response, ApiError> {
+    let workspace_id = local_workspace(pool, sign_in.product, hub, &who).await?;
     let mut transaction = pool.begin().await?;
-    accounts::lock(&mut transaction, &hub.workspace_id).await?;
+    accounts::lock(&mut transaction, &workspace_id).await?;
     if let Some(known) = find_known(&mut transaction, &hub.hub_id, &who.subject).await? {
-        let known = Some(known).filter(|known| known.has_account && !known.is_blocked);
+        let known = Some(known).filter(|known| {
+            known.has_account && !known.is_blocked && known.workspace_id == workspace_id
+        });
         let known = known.ok_or_else(no_access)?;
         let account = Account {
             person_id: known.person_id,
-            workspace_id: hub.workspace_id.clone(),
+            workspace_id,
             permissions: known.permissions,
         };
         let (actor, secret) =
@@ -610,13 +719,18 @@ async fn sign_in_as(
         return signed_in(pool, sign_in, &actor, &secret, "signed_in", return_to).await;
     }
     transaction.commit().await?;
-    // Perhaps they had an account before Hub was connected.
-    let can_claim: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM local_accounts WHERE password_hash IS NOT NULL)",
-    )
-    .fetch_one(pool)
-    .await?;
-    let can_join = hub.everyone_permissions.is_some();
+    let is_home = workspace_id == hub.workspace_id;
+    // Perhaps they had an account before Hub was connected, which only the home workspace can.
+    let can_claim: bool = is_home
+        && sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM local_accounts a JOIN people p ON p.id = a.person_id
+             WHERE p.workspace_id = $1 AND a.password_hash IS NOT NULL)",
+        )
+        .bind(&workspace_id)
+        .fetch_one(pool)
+        .await?;
+    let found = find_workspace(pool, &hub.hub_id, &who.workspace_id).await?;
+    let can_join = found.is_some_and(|found| permissions_of_new(hub, &found, &who).is_some());
     if can_join && !can_claim {
         let (actor, secret) = add_person(pool, sign_in, &hub.hub_id, &who).await?;
         return signed_in(pool, sign_in, &actor, &secret, "signed_in", return_to).await;
@@ -641,7 +755,18 @@ async fn sign_in_as(
     Ok(([(header::SET_COOKIE, cookie)], Json(body)).into_response())
 }
 
-/// Someone new, because an administrator lets in everybody from there. A person here
+/// What someone who is not known here gets, or nothing when they do not get in by
+/// themselves. An administrator of another workspace than the home one has all permissions,
+/// because nobody else here could give them any.
+fn permissions_of_new(hub: &Connection, found: &HubWorkspace, who: &Who) -> Option<Permissions> {
+    if who.admin && found.workspace_id != hub.workspace_id {
+        Some(None)
+    } else {
+        found.everyone_permissions.clone().map(Some)
+    }
+}
+
+/// Someone new, because everybody of their workspace gets in, or they run it. A person here
 /// with the same key is someone else.
 async fn add_person(
     pool: &PgPool,
@@ -650,19 +775,22 @@ async fn add_person(
     who: &Who,
 ) -> Result<(Actor, String), ApiError> {
     let mut transaction = pool.begin().await?;
+    let found = find_workspace(&mut *transaction, hub_id, &who.workspace_id).await?;
+    let workspace_id = found.ok_or_else(no_access)?.workspace_id;
+    accounts::lock(&mut transaction, &workspace_id).await?;
+    // Now that nobody else can change it.
     let hub = Connection::require(&mut *transaction).await?;
-    accounts::lock(&mut transaction, &hub.workspace_id).await?;
-    // Again, now that nobody else can change it.
-    let hub = Connection::require(&mut *transaction).await?;
+    let found = find_workspace(&mut *transaction, hub_id, &who.workspace_id).await?;
+    let permissions = found
+        .filter(|_| hub.hub_id == hub_id)
+        .and_then(|found| permissions_of_new(&hub, &found, who));
     let is_known = find_known(&mut transaction, &hub.hub_id, &who.subject).await?;
-    if is_known.is_some() || hub.hub_id != hub_id || hub.everyone_permissions.is_none() {
+    let Some(permissions) = permissions.filter(|_| is_known.is_none()) else {
         return Err(no_access());
-    }
-    let permissions = hub.everyone_permissions;
-    let workspace_id = hub.workspace_id;
+    };
     let (person_id, key) = add_account(&mut transaction, &workspace_id, who, &permissions).await?;
     save_link(&mut transaction, &hub.hub_id, &person_id, who).await?;
-    let details = json!({ "permissions": permissions, "as": who.login });
+    let details = json!({ "permissions": accounts::to_names(&permissions), "as": who.login });
     let account = Account {
         person_id,
         workspace_id,
@@ -704,6 +832,10 @@ async fn claim_account(
         Ok(checked) => checked,
         Err(refusal) => return Ok(refusal),
     };
+    // Old passwords are from before Hub, so only the home workspace has accounts to claim.
+    if checked.account.workspace_id != hub.workspace_id {
+        return Err(sign_in::wrong_login());
+    }
     let mut transaction = pool.begin().await?;
     accounts::lock(&mut transaction, &checked.account.workspace_id).await?;
     let found =
@@ -711,6 +843,10 @@ async fn claim_account(
     let Some((who, return_to)) = found else {
         return Ok(flow_over(&sign_in));
     };
+    let workspace = find_workspace(&mut *transaction, &hub.hub_id, &who.workspace_id).await?;
+    if workspace.is_none_or(|found| found.workspace_id != hub.workspace_id) {
+        return Err(no_access());
+    }
     // Once an account is connected, its old password opens nothing anymore.
     let is_free: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM local_accounts WHERE person_id = $1 AND password_hash = $2)

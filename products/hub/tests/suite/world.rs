@@ -22,6 +22,7 @@ pub struct Server {
     pub code: String,
     public_url: Option<String>,
     hub_url: Option<String>,
+    open_sign_up: bool,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -54,6 +55,7 @@ impl Server {
             host,
             public_url,
             hub_url,
+            open_sign_up: false,
             task: None,
         };
         let sign_in = server.sign_in(product);
@@ -69,7 +71,17 @@ impl Server {
         let products = suite::from_lookup(product.command, |name| {
             self.hub_url.clone().filter(|_| name == "HUB_URL")
         });
-        SignIn::with_products(product, self.public_url.clone(), products.unwrap())
+        let sign_in = SignIn::with_products(product, self.public_url.clone(), products.unwrap());
+        if self.open_sign_up {
+            sign_in.allow_sign_up();
+        }
+        sign_in
+    }
+
+    /// Hub starts again with `OPEN_SIGN_UP`.
+    pub async fn open_sign_up(&mut self) {
+        self.open_sign_up = true;
+        self.restart(&polder_hub::PRODUCT).await;
     }
 
     /// Runs on a real port.
@@ -303,6 +315,14 @@ impl Browser {
             "password": PASSWORD,
         });
         self.ok(server, "POST", "/v1/setup", body).await;
+    }
+
+    /// A new person with a workspace of their own, where Hub allows that.
+    pub async fn sign_up(&self, hub: &Server, workspace: &str, key: &str) -> Answer {
+        let body = json!({
+            "workspace": workspace, "key": key, "name": key, "password": PASSWORD,
+        });
+        self.send(hub, "POST", "/v1/sign-up", body).await
     }
 
     /// Makes an account for someone else and signs them in, in their own browser.

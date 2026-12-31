@@ -35,8 +35,7 @@ export interface DoorProps {
 export function useSubmit(submit: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
+  async function run() {
     setBusy(true);
     setError(undefined);
     try {
@@ -46,5 +45,9 @@ export function useSubmit(submit: () => Promise<void>) {
       setBusy(false);
     }
   }
-  return { busy, error, onSubmit };
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await run();
+  }
+  return { busy, error, onSubmit, run };
 }

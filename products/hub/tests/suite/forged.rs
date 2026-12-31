@@ -13,13 +13,14 @@ use ed25519_dalek::{
     pkcs8::{EncodePrivateKey, spki::der::pem::LineEnding},
 };
 use openidconnect::{
-    Audience, EmptyAdditionalClaims, IssuerUrl, JsonWebKeyId, Nonce, PrivateSigningKey,
-    StandardClaims, SubjectIdentifier,
+    Audience, EmptyAdditionalClaims, IdToken, IdTokenClaims, IssuerUrl, JsonWebKeyId, Nonce,
+    PrivateSigningKey, StandardClaims, SubjectIdentifier,
     core::{
-        CoreEdDsaPrivateSigningKey, CoreHmacKey, CoreIdToken, CoreIdTokenClaims, CoreJsonWebKeySet,
-        CoreJwsSigningAlgorithm,
+        CoreEdDsaPrivateSigningKey, CoreGenderClaim, CoreHmacKey, CoreIdToken, CoreIdTokenClaims,
+        CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm,
     },
 };
+use polder_core::hub::HubClaims;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -72,6 +73,9 @@ async fn fake(next: Arc<Mutex<String>>) -> String {
     address
 }
 
+type HubToken =
+    IdToken<HubClaims, CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm>;
+
 struct Token {
     issuer: String,
     audience: &'static str,
@@ -80,22 +84,44 @@ struct Token {
 }
 
 impl Token {
-    fn claims(self) -> CoreIdTokenClaims {
+    fn claims(self) -> IdTokenClaims<HubClaims, CoreGenderClaim> {
         let now = Utc::now();
-        CoreIdTokenClaims::new(
+        let workspace = HubClaims {
+            polder_workspace_id: "wsp_there".to_owned(),
+            polder_workspace: "old".to_owned(),
+            polder_admin: false,
+        };
+        IdTokenClaims::new(
             IssuerUrl::new(self.issuer).unwrap(),
             vec![Audience::new(self.audience.to_owned())],
             now + Duration::minutes(self.minutes),
             now,
             StandardClaims::new(SubjectIdentifier::new("per_noor".to_owned())),
-            EmptyAdditionalClaims {},
+            workspace,
         )
         .set_nonce(self.nonce.map(Nonce::new))
     }
 
+    /// As the standard has it, without what Hub adds.
+    fn sign_without_workspace(self, seed: u8) -> String {
+        let claims = self.claims();
+        let claims = CoreIdTokenClaims::new(
+            claims.issuer().clone(),
+            claims.audiences().clone(),
+            claims.expiration(),
+            claims.issue_time(),
+            StandardClaims::new(claims.subject().clone()),
+            EmptyAdditionalClaims {},
+        )
+        .set_nonce(claims.nonce().cloned());
+        let algorithm = CoreJwsSigningAlgorithm::EdDsa;
+        let token = CoreIdToken::new(claims, &key(seed), algorithm, None, None);
+        token.unwrap().to_string()
+    }
+
     fn sign(self, seed: u8) -> String {
         let algorithm = CoreJwsSigningAlgorithm::EdDsa;
-        let token = CoreIdToken::new(self.claims(), &key(seed), algorithm, None, None);
+        let token = HubToken::new(self.claims(), &key(seed), algorithm, None, None);
         token.unwrap().to_string()
     }
 }
@@ -117,6 +143,8 @@ async fn a_token_that_is_not_right_opens_nothing(pool: PgPool) {
     .execute(&work.pool)
     .await
     .unwrap();
+    work.sql("INSERT INTO hub_workspaces VALUES ('hub_1', 'wsp_there', 'wsp_1')")
+        .await;
     work.sql("INSERT INTO linked_people VALUES ('per_1', 'hub_1', 'per_noor')")
         .await;
     let noor = Browser::default();
@@ -131,8 +159,13 @@ async fn a_token_that_is_not_right_opens_nothing(pool: PgPool) {
     // The secret of the client is known to both sides, so it must not count as a key.
     let secret = CoreHmacKey::new("s".to_owned());
     type Make<'a> = &'a dyn Fn(&str) -> String;
-    let cases: [(&str, Make, bool); 9] = [
+    let cases: [(&str, Make, bool); 10] = [
         ("right", &|nonce| good(nonce).sign(1), true),
+        (
+            "no workspace",
+            &|nonce| good(nonce).sign_without_workspace(1),
+            false,
+        ),
         ("another key", &|nonce| good(nonce).sign(2), false),
         ("another nonce", &|_| good("x").sign(1), false),
         (
@@ -183,7 +216,7 @@ async fn a_token_that_is_not_right_opens_nothing(pool: PgPool) {
             "a shared secret",
             &|n| {
                 let algorithm = CoreJwsSigningAlgorithm::HmacSha256;
-                let token = CoreIdToken::new(good(n).claims(), &secret, algorithm, None, None);
+                let token = HubToken::new(good(n).claims(), &secret, algorithm, None, None);
                 token.unwrap().to_string()
             },
             false,

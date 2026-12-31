@@ -75,6 +75,8 @@ It opens on port 5173, 5174 for `catalog`, 5175 for `work` or 5176 for `docs`, a
 
 ### Running Polder Hub
 
+The account that does the first setup makes the home workspace. To let anybody make a workspace of their own, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`, which `just setup` sets to `true` for development). It is off by default. Only administrators of the home workspace connect and remove products, and every workspace uses them without seeing the others.
+
 Every product requires `HUB_URL`, pointing to the public address of Polder Hub (for example `https://hub.acme.example`). `just run` fills this in from `.env`. Products refuse to start without it.
 
 In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`), and `just run hub` maps them to `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`. When running Hub directly or as a container image, set `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`. If Hub is moved to a new public address, update `HUB_URL` on each product and `PUBLIC_URL` on Hub; people stay linked because products recognize Hub by its installation id as well as its current issuer address.

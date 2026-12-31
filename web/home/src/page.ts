@@ -15,6 +15,18 @@ export function showGitHubLinks(address: string) {
   document.querySelector('.btn.alt')?.remove();
 }
 
+/** Sign-up and sign-in are hidden until there is an address of a Polder Hub. */
+export function showHubLinks(address: string) {
+  const hub = address.replace(/\/+$/, '');
+  if (!hub) return;
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[data-hub]')) {
+    link.href = hub + link.dataset.hub;
+    link.hidden = false;
+  }
+  // Creating a workspace takes over as the first button.
+  for (const button of document.querySelectorAll('[data-second]')) button.classList.remove('main');
+}
+
 const EUROS_PER_PERSON = 2;
 const MINIMUM_EUROS = 10;
 

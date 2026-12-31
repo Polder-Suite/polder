@@ -73,6 +73,23 @@ describe('signing in with Hub', () => {
     expect(last(calls, 'POST')!.body).toEqual({ return_to: '/schedules?day=1' });
   });
 
+  it('starts by itself once when Hub opened the product', async () => {
+    const calls = show('/#sign-in', {
+      'POST /v1/hub/sign-in': { status: 500, body: { code: 'broken', title: 'Hub did not answer', fix: 'Try again' } },
+    });
+    await screen.findByText(/Hub did not answer/);
+    expect(window.location.hash).toBe('');
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+    expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ return_to: '/' });
+  });
+
+  it('only removes the hash for someone who is signed in', async () => {
+    const calls = show('/#sign-in', { 'GET /v1/session': { body: ADMIN } });
+    await screen.findByRole('heading', { name: 'Alerts' });
+    await waitFor(() => expect(window.location.hash).toBe(''));
+    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+
   it('finishes once, without the code in the address, and shows the product', async () => {
     let signedIn = false;
     const calls = show('/signed-in?code=polder_abc&state=polder_def', {
@@ -154,12 +171,21 @@ describe('the sign-in settings', () => {
     const user = userEvent.setup();
     const calls = show('/sign-in-settings', {
       'GET /v1/session': { body: { ...ADMIN, connected_to_hub: false } },
-      'GET /v1/hub': settings(null),
+      'GET /v1/hub': settings(null, { can_connect: true }),
       'POST /v1/hub/connect': NEXT,
     });
     await user.click(await screen.findByRole('button', { name: 'Connect to Polder Hub' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith(NEXT.body.redirect));
     expect(last(calls, 'POST')!.body).toEqual({});
+  });
+
+  it('offers no connect button to another workspace', async () => {
+    show('/sign-in-settings', {
+      'GET /v1/session': { body: { ...ADMIN, connected_to_hub: false } },
+      'GET /v1/hub': settings(null),
+    });
+    await screen.findByText(/the workspace that set up Polder Hub can connect it/);
+    expect(screen.queryByRole('button', { name: 'Connect to Polder Hub' })).toBeNull();
   });
 
   it('lets everybody in with chosen permissions and removes old passwords', async () => {

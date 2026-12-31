@@ -153,6 +153,9 @@ where
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
     tracing::info!("{} listens on {address}", product.name);
     let sign_in = SignIn::with_products(product, config.public_url, products);
+    if config.open_sign_up {
+        sign_in.allow_sign_up();
+    }
     let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
     let worker = worker(pool.clone());
     let work = tokio::spawn(async move {

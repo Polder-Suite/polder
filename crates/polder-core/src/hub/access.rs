@@ -36,6 +36,7 @@ pub(super) fn routes() -> Router<PgPool> {
 #[derive(sqlx::FromRow)]
 pub(super) struct Known {
     pub person_id: String,
+    pub workspace_id: String,
     pub key: String,
     pub has_account: bool,
     pub permissions: Permissions,
@@ -50,7 +51,8 @@ pub(super) async fn find_known(
     subject: &str,
 ) -> Result<Option<Known>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.id AS person_id, p.key, a.person_id IS NOT NULL AS has_account,
+        "SELECT p.id AS person_id, p.workspace_id, p.key,
+            a.person_id IS NOT NULL AS has_account,
             a.permissions, l.blocked_at IS NOT NULL AS is_blocked
          FROM linked_people l
          JOIN people p ON p.id = l.person_id
@@ -123,10 +125,13 @@ async fn show(
     actor: Actor,
 ) -> Result<Json<Value>, ApiError> {
     check_reader(&actor)?;
-    let connection: Option<Settings> =
-        sqlx::query_as("SELECT connected_at, everyone_permissions FROM hub_connection")
-            .fetch_optional(&pool)
-            .await?;
+    let connection: Option<Settings> = sqlx::query_as(
+        "SELECT c.connected_at, w.everyone_permissions FROM hub_connection c
+         LEFT JOIN hub_workspaces w ON w.hub_id = c.hub_id AND w.workspace_id = $1",
+    )
+    .bind(&actor.workspace_id)
+    .fetch_optional(&pool)
+    .await?;
     let accounts: Vec<Account> = sqlx::query_as(
         "SELECT p.name, a.password_hash IS NOT NULL AS has_password,
             EXISTS (SELECT 1 FROM linked_people l JOIN hub_connection h ON h.hub_id = l.hub_id
@@ -144,11 +149,27 @@ async fn show(
     Ok(Json(json!({
         "hub": shown(&sign_in)?,
         "connection": connection,
+        // Whether they may connect this product again.
+        "can_connect": can_connect(&pool, &actor).await?,
         // They have an account here and are not known in Hub.
         "not_linked": names(|account| !account.is_linked),
         // They can still show with an old password which account is theirs.
         "old_passwords": names(|account| account.has_password),
     })))
+}
+
+/// All permissions, in the workspace that connected this product.
+async fn can_connect(pool: &PgPool, actor: &Actor) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM hub_connection h
+         JOIN people p ON p.workspace_id = h.workspace_id
+         JOIN local_accounts a ON a.person_id = p.id
+         WHERE h.workspace_id = $1 AND p.key = $2 AND a.permissions IS NULL)",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&actor.person_key)
+    .fetch_one(pool)
+    .await
 }
 
 #[derive(Deserialize)]
@@ -167,16 +188,28 @@ async fn set_everyone(
     actor.require_session("Only a person who is signed in can change who gets in")?;
     let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
     manager.require_manage()?;
-    Connection::require(&mut *transaction).await?;
+    let hub = Connection::require(&mut *transaction).await?;
     if let Some(names) = &new.permissions {
         // Always names, because "all" would make everybody an administrator.
         accounts::check_names(names, sign_in.product)?;
         manager.require_covers(&new.permissions)?;
     }
-    sqlx::query("UPDATE hub_connection SET everyone_permissions = $1")
-        .bind(&new.permissions)
-        .execute(&mut *transaction)
-        .await?;
+    let changed = sqlx::query(
+        "UPDATE hub_workspaces SET everyone_permissions = $3
+         WHERE hub_id = $1 AND workspace_id = $2",
+    )
+    .bind(&hub.hub_id)
+    .bind(&actor.workspace_id)
+    .bind(&new.permissions)
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Err(ApiError::not_found(
+            "This workspace is not one of Polder Hub",
+            "Sign in with Polder Hub and try again",
+        ));
+    }
     let details = json!({ "permissions": new.permissions });
     let hub = address(&sign_in)?;
     audit::record(&mut transaction, &actor, "hub.everyone", hub, details).await?;
@@ -230,16 +263,26 @@ async fn remove_old_passwords(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Asks Hub, so this is not on the way of anything that must work without it.
+/// Asks Hub, so this is not on the way of anything that must work without it. Only the
+/// people of the Hub workspace that belongs to the workspace here.
 async fn people_in_hub(
     pool: &PgPool,
     sign_in: &SignIn,
+    workspace_id: &str,
 ) -> Result<(Connection, Vec<HubPerson>), ApiError> {
     let hub = Connection::require(pool).await?;
-    let people = hub
+    let theirs: Option<String> = sqlx::query_scalar(
+        "SELECT hub_workspace_id FROM hub_workspaces WHERE hub_id = $1 AND workspace_id = $2",
+    )
+    .bind(&hub.hub_id)
+    .bind(workspace_id)
+    .fetch_optional(pool)
+    .await?;
+    let mut people = hub
         .people(address(sign_in)?)
         .await
         .map_err(Failure::into_error)?;
+    people.retain(|person| Some(&person.workspace_id) == theirs.as_ref());
     Ok((hub, people))
 }
 
@@ -261,7 +304,7 @@ async fn list(
     actor: Actor,
 ) -> Result<Json<Value>, ApiError> {
     check_reader(&actor)?;
-    let (hub, people) = people_in_hub(&pool, &sign_in).await?;
+    let (hub, people) = people_in_hub(&pool, &sign_in, &actor.workspace_id).await?;
     let here: Vec<(String, Option<String>, bool)> = sqlx::query_as(
         "SELECT p.key, l.subject, a.person_id IS NOT NULL
          FROM people p
@@ -269,7 +312,7 @@ async fn list(
          LEFT JOIN local_accounts a ON a.person_id = p.id
          WHERE p.workspace_id = $1",
     )
-    .bind(&hub.workspace_id)
+    .bind(&actor.workspace_id)
     .bind(&hub.hub_id)
     .fetch_all(&pool)
     .await?;
@@ -320,7 +363,7 @@ async fn give_access(
     actor.require(MANAGE)?;
     let permissions = accounts::from_names(new.permissions, sign_in.product)?;
     // Who this is comes from Hub, and not from whoever asks.
-    let (hub, people) = people_in_hub(&pool, &sign_in).await?;
+    let (hub, people) = people_in_hub(&pool, &sign_in, &actor.workspace_id).await?;
     let person = people.into_iter().find(|person| person.subject == subject);
     let person = person.ok_or_else(|| {
         ApiError::not_found(
@@ -332,6 +375,10 @@ async fn give_access(
         subject: person.subject,
         name: person.name,
         login: person.key,
+        workspace_id: person.workspace_id,
+        // Only for signing in.
+        workspace: String::new(),
+        admin: false,
     };
 
     let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;

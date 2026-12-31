@@ -4,7 +4,10 @@
 //! a first account.
 
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -44,6 +47,7 @@ pub struct SignIn {
     /// For the menu in the screens.
     products: Vec<InstalledProduct>,
     setup_code: OnceLock<String>,
+    open_sign_up: AtomicBool,
     pub limiter: Limiter,
 }
 
@@ -63,8 +67,18 @@ impl SignIn {
             public_url,
             products,
             setup_code: OnceLock::new(),
+            open_sign_up: AtomicBool::new(false),
             limiter: Limiter::default(),
         })
+    }
+
+    /// Only for Hub: from now on anybody can make a workspace, see `OPEN_SIGN_UP`.
+    pub fn allow_sign_up(&self) {
+        self.open_sign_up.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_sign_up_allowed(&self) -> bool {
+        self.open_sign_up.load(Ordering::Relaxed)
     }
 
     /// Where people sign in, from `HUB_URL`.
@@ -288,7 +302,7 @@ pub async fn check_password(
          FROM local_accounts a
          JOIN people p ON p.id = a.person_id
          JOIN workspaces w ON w.id = p.workspace_id
-         WHERE p.key = $1 AND ($2::text IS NULL OR w.name = $2)
+         WHERE p.key = $1 AND ($2::text IS NULL OR lower(w.name) = lower($2))
            AND a.password_hash IS NOT NULL LIMIT 2",
     )
     .bind(&login.key)

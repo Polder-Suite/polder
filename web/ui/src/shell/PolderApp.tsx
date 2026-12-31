@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { api, ApiError, onUnauthorized } from '../api';
 import { ErrorState, LoadingState } from '../components/states';
-import { SIGN_IN_LINK_PATH, SIGNED_IN_PATH } from '../hub';
+import { removeSignInHash, SIGN_IN_HASH, SIGN_IN_LINK_PATH, SIGNED_IN_PATH } from '../hub';
 import { matchPath, navigate, usePath, type Route } from '../router';
 import { SessionContext, type Session } from '../session';
 import { Gate, type DoorProps } from './Gate';
@@ -47,6 +47,11 @@ export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRAN
     setStatus((old) => (old.at === 'in' ? old : found));
   }, []);
   useEffect(() => void load(), [load]);
+
+  // Signed in already, so there is nothing to start.
+  useEffect(() => {
+    if (status.at === 'in' && window.location.hash === SIGN_IN_HASH) removeSignInHash();
+  }, [status.at]);
 
   // The address stays, so that signing in again brings you back to the same page.
   useEffect(

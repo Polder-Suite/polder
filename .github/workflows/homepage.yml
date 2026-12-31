@@ -33,6 +33,9 @@ jobs:
         working-directory: web
       - run: bun run --filter @polder/home build
         working-directory: web
+        env:
+          # The address of Polder Hub. Without it the page has no sign-up or sign-in.
+          VITE_HUB_URL: ${{ vars.HUB_URL }}
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

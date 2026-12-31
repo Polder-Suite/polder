@@ -19,6 +19,7 @@ const PRODUCT = {
 };
 const ASK = '/connect?name=Polder+Work&address=https%3A%2F%2Fwork.acme.example&state=s&challenge=c';
 const go = vi.fn();
+const list = (can_connect: boolean) => ({ body: { items: [PRODUCT], next_cursor: null, can_connect } });
 
 beforeEach(() => {
   go.mockReset();
@@ -107,7 +108,7 @@ describe('the products', () => {
   it('warns before it removes one', async () => {
     const user = userEvent.setup();
     const calls = show('/', { body: ADMIN }, {
-      'GET /v1/products': { body: { items: [PRODUCT], next_cursor: null } },
+      'GET /v1/products': list(true),
       'DELETE /v1/products/prd_1': { status: 204 },
     });
     await user.click(await screen.findByRole('button', { name: 'Remove Polder Work' }));
@@ -117,9 +118,19 @@ describe('the products', () => {
   });
 
   it('shows someone else only where they can go', async () => {
-    show('/', { body: PERSON }, { 'GET /v1/products': { body: { items: [PRODUCT], next_cursor: null } } });
-    await screen.findByRole('link', { name: 'Polder Work' });
+    show('/', { body: PERSON }, { 'GET /v1/products': list(false) });
+    const open = await screen.findByRole('link', { name: 'Open Polder Work' });
+    expect(open.getAttribute('href')).toBe('https://work.acme.example/#sign-in');
     expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'People' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Invite colleagues' })).toBeNull();
+  });
+
+  it('gives an administrator of another workspace no way to remove one, but a way to invite', async () => {
+    show('/', { body: ADMIN }, { 'GET /v1/products': list(false) });
+    await screen.findByRole('link', { name: 'Open Polder Work' });
+    expect(screen.getByRole('link', { name: 'Invite colleagues' }).getAttribute('href')).toBe('/people');
+    expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
+    expect(screen.queryByText('Approved by')).toBeNull();
   });
 });

@@ -63,6 +63,8 @@ Polder Hub holds the logins for the whole installation. It is our own small Rust
 - **Once signed in, products do not wait for Hub.** Alerts, escalations, workers, API tokens and open sessions keep working when Hub is down.
 - **A person is recognized by Hub's installation id and subject,** never by key, name or email alone. The issuer is still checked strictly against the current `HUB_URL`, so Hub can move to a new address without breaking links while a different Hub at the same address is refused.
 - **Permissions stay in each product.** Hub knows only who people are and which products they have been seen in.
+- **One installation can hold several workspaces.** The workspace of the first setup is the home workspace. Only it connects and removes products, and every workspace uses them. With `OPEN_SIGN_UP=true` on Hub, anybody can make a new workspace.
+- **Each workspace stays by itself.** The ID token names the Hub workspace (`polder_workspace_id`, `polder_workspace`) and whether the person has all permissions there (`polder_admin`). A product makes a local workspace at the first sign-in from it, and never takes over one that only has the same name. In such a workspace, administrators get all permissions, and others everything except `accounts:write` and `people:write` until someone changes that.
 - **Upgrading an existing product:** a product with accounts from before Hub asks an existing administrator to prove their old key and password once when connecting to Hub. Other unlinked people can claim their existing account with their old password once after signing in at Hub, until an administrator removes the old hashes.
 - **Connected products get their own token,** with only the permissions that connection needs. When one asks something for a person, it passes along who that is.
 
@@ -76,10 +78,10 @@ Calls on every product:
 | `POST /v1/hub/finish` | Exchanges the authorization code with Hub and signs in, or returns `unknown` |
 | `POST /v1/hub/claim-account` | Claims an existing pre-Hub account using its old password once |
 | `POST /v1/hub/new-account` | Creates a new account when everybody in Hub is allowed in |
-| `GET /v1/hub` | Shows Hub settings, unlinked accounts and remaining old passwords |
-| `PUT /v1/hub/everyone` | Sets default permissions for everybody in Hub, or `null` to require explicit access |
+| `GET /v1/hub` | Shows Hub settings, unlinked accounts, remaining old passwords, and in `can_connect` whether you can connect the product again |
+| `PUT /v1/hub/everyone` | Sets default permissions for everybody of your workspace in Hub, or `null` to require explicit access |
 | `DELETE /v1/hub/old-passwords` | Deletes all remaining pre-Hub password hashes |
-| `GET /v1/hub/people` | Lists people in Hub (subject, key, name) and whether they have access here |
+| `GET /v1/hub/people` | Lists the people of your workspace in Hub (subject, key, name) and whether they have access here |
 | `PUT /v1/hub/people/{subject}` | Gives a Hub person access here, or updates their permissions |
 | `DELETE /v1/people/{key}/sign-in` | Takes away a person's access here, ending their sessions and personal/agent tokens |
 | `POST /v1/sign-in-links/use` | Uses a single-use emergency link printed on the server when Hub is lost |
@@ -93,9 +95,10 @@ Calls on Polder Hub:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/setup` | Says whether Hub's first account still has to be made |
+| `GET /v1/setup` | Says whether Hub's first account still has to be made (`needed`), and whether anybody can sign up (`sign_up`) |
 | `POST /v1/setup` | Makes Hub's first account, with a code from the server log, and signs in |
-| `POST /v1/session` | Signs in to Hub with a password |
+| `POST /v1/sign-up` | Makes a new workspace and its first person (`workspace`, `key`, `name`, `password`), and signs in. `sign_up_closed` when that is off, `workspace_taken` when the name exists in any case. Needs no token and is rate limited. |
+| `POST /v1/session` | Signs in to Hub with a password. Send `workspace` when the key exists in several. |
 | `PUT /v1/session/password` | Changes your own password in Hub. Needs the current one, and ends your other sessions. |
 | `PUT /v1/people/{key}/sign-in-link` | Makes a link to choose a password, and returns its secret once |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open link |
@@ -104,12 +107,12 @@ Calls on Polder Hub:
 | `GET /v1/people/blocked` | Lists blocked people in Hub |
 | `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens |
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
-| `GET /v1/products` | Lists connected products |
-| `PUT /v1/products/approve` | Approves a product connection (administrators only) |
+| `GET /v1/products` | Lists connected products, and in `can_connect` whether you can connect them |
+| `PUT /v1/products/approve` | Approves a product connection (administrators of the home workspace only) |
 | `GET /v1/products/people` | Lists which products each person has been seen in |
-| `DELETE /v1/products/{id}` | Removes a connected product |
+| `DELETE /v1/products/{id}` | Removes a connected product (administrators of the home workspace only) |
 | `POST /v1/connect` | Exchanges a one-time approval code for product credentials |
-| `GET /v1/connect/people` | Returns the minimal list of people (subject, key, name, blocked) to a connected product |
+| `GET /v1/connect/people` | Returns the minimal list of people of all workspaces (subject, key, name, workspace_id, blocked) to a connected product |
 | `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
 | `PUT /v1/oauth/authorize` | Issues an authorization code for a connected product |
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |

@@ -1,15 +1,18 @@
 //! OpenID Connect, with the library that checks the answers.
 
 use openidconnect::{
-    AdditionalProviderMetadata, AuthType, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
-    DiscoveryError, EndpointMaybeSet, EndpointNotSet, EndpointSet, IssuerUrl, Nonce,
-    PkceCodeChallenge, PkceCodeVerifier, ProviderMetadata, RedirectUrl, RequestTokenError, Scope,
-    TokenResponse,
+    AdditionalClaims, AdditionalProviderMetadata, AuthType, AuthorizationCode, ClientId,
+    ClientSecret, CsrfToken, DiscoveryError, EmptyExtraTokenFields, EndpointMaybeSet,
+    EndpointNotSet, EndpointSet, IdTokenFields, IssuerUrl, Nonce, PkceCodeChallenge,
+    PkceCodeVerifier, ProviderMetadata, RedirectUrl, RequestTokenError, Scope,
+    StandardErrorResponse, StandardTokenResponse, TokenResponse,
     core::{
-        CoreAuthDisplay, CoreAuthenticationFlow, CoreClaimName, CoreClaimType, CoreClient,
-        CoreClientAuthMethod, CoreErrorResponseType, CoreGrantType, CoreJsonWebKey,
-        CoreJweContentEncryptionAlgorithm, CoreJweKeyManagementAlgorithm, CoreJwsSigningAlgorithm,
-        CoreResponseMode, CoreResponseType, CoreSubjectIdentifierType,
+        CoreAuthDisplay, CoreAuthPrompt, CoreAuthenticationFlow, CoreClaimName, CoreClaimType,
+        CoreClientAuthMethod, CoreErrorResponseType, CoreGenderClaim, CoreGrantType,
+        CoreJsonWebKey, CoreJweContentEncryptionAlgorithm, CoreJweKeyManagementAlgorithm,
+        CoreJwsSigningAlgorithm, CoreResponseMode, CoreResponseType, CoreRevocableToken,
+        CoreRevocationErrorResponse, CoreSubjectIdentifierType, CoreTokenIntrospectionResponse,
+        CoreTokenType,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -29,7 +32,22 @@ pub(super) struct Who {
     pub name: String,
     /// Their key there. It proves nothing about who they are here.
     pub login: String,
+    /// Their workspace there, and its name.
+    pub workspace_id: String,
+    pub workspace: String,
+    /// Has all permissions in Hub.
+    pub admin: bool,
 }
+
+/// What Hub puts in its ID token, next to what the standard has.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HubClaims {
+    pub polder_workspace_id: String,
+    pub polder_workspace: String,
+    pub polder_admin: bool,
+}
+
+impl AdditionalClaims for HubClaims {}
 
 /// What must come back unchanged.
 pub(super) struct Secrets<'a> {
@@ -38,7 +56,27 @@ pub(super) struct Secrets<'a> {
     pub verifier: &'a str,
 }
 
-type Client = CoreClient<
+type Client = openidconnect::Client<
+    HubClaims,
+    CoreAuthDisplay,
+    CoreGenderClaim,
+    CoreJweContentEncryptionAlgorithm,
+    CoreJsonWebKey,
+    CoreAuthPrompt,
+    StandardErrorResponse<CoreErrorResponseType>,
+    StandardTokenResponse<
+        IdTokenFields<
+            HubClaims,
+            EmptyExtraTokenFields,
+            CoreGenderClaim,
+            CoreJweContentEncryptionAlgorithm,
+            CoreJwsSigningAlgorithm,
+        >,
+        CoreTokenType,
+    >,
+    CoreTokenIntrospectionResponse,
+    CoreRevocableToken,
+    CoreRevocationErrorResponse,
     EndpointSet,
     EndpointNotSet,
     EndpointNotSet,
@@ -95,7 +133,7 @@ async fn client(address: &str, hub: &Connection, redirect_uri: String) -> Result
     let redirect = RedirectUrl::new(redirect_uri).map_err(Failure::unexpected)?;
     let found = discover(address, Some(&hub.hub_id)).await?;
     // Only the keys from when an administrator approved this product count.
-    let client = CoreClient::from_provider_metadata(
+    let client = Client::from_provider_metadata(
         found.set_jwks(hub.keys.0.clone()),
         ClientId::new(hub.client_id.clone()),
         Some(ClientSecret::new(hub.client_secret.clone())),
@@ -171,5 +209,8 @@ pub(super) async fn who_is(
         subject: claims.subject().to_string(),
         name: name.chars().take(100).collect(),
         login,
+        workspace_id: claims.additional_claims().polder_workspace_id.clone(),
+        workspace: claims.additional_claims().polder_workspace.clone(),
+        admin: claims.additional_claims().polder_admin,
     })
 }
