@@ -70,11 +70,11 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<A
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut items: Vec<Alert> = sqlx::query_as(
         "SELECT * FROM alerts
-         WHERE workspace_id = $1 AND status = ANY($2) AND ($3::text IS NULL OR service = $3)
+         WHERE organisation_id = $1 AND status = ANY($2) AND ($3::text IS NULL OR service = $3)
            AND ($4::text IS NULL OR id < $4)
          ORDER BY id DESC LIMIT $5",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(statuses)
     .bind(filter.service)
     .bind(filter.cursor)
@@ -97,8 +97,8 @@ pub async fn get(
 
 pub async fn one(pool: &PgPool, actor: &Actor, id: &str) -> Result<Alert, ApiError> {
     actor.require("alerts:read")?;
-    sqlx::query_as("SELECT * FROM alerts WHERE workspace_id = $1 AND id = $2")
-        .bind(&actor.workspace_id)
+    sqlx::query_as("SELECT * FROM alerts WHERE organisation_id = $1 AND id = $2")
+        .bind(&actor.organisation_id)
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -126,7 +126,7 @@ pub async fn get_timeline(
 }
 
 pub async fn timeline(pool: &PgPool, actor: &Actor, id: &str) -> Result<Vec<Entry>, ApiError> {
-    // Also checks that the alert belongs to this workspace.
+    // Also checks that the alert belongs to this organisation.
     one(pool, actor, id).await?;
     let entries = sqlx::query_as(
         "SELECT at, kind, person_key AS person, details FROM alert_timeline
@@ -255,8 +255,8 @@ pub async fn escalate(
 }
 
 async fn lock(connection: &mut PgConnection, actor: &Actor, id: &str) -> Result<Alert, ApiError> {
-    sqlx::query_as("SELECT * FROM alerts WHERE workspace_id = $1 AND id = $2 FOR UPDATE")
-        .bind(&actor.workspace_id)
+    sqlx::query_as("SELECT * FROM alerts WHERE organisation_id = $1 AND id = $2 FOR UPDATE")
+        .bind(&actor.organisation_id)
         .bind(id)
         .fetch_optional(connection)
         .await?

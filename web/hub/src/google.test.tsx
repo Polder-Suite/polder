@@ -67,17 +67,17 @@ describe('the Google button', () => {
     const user = userEvent.setup();
     const calls = show('/', { 'GET /v1/setup': { body: { needed: true, sign_up: false, github: true } } });
     await user.type(await screen.findByLabelText('Setup code'), 'abc');
-    await user.type(screen.getByLabelText('Workspace name'), 'Acme');
+    await user.type(screen.getByLabelText('Organisation name'), 'Acme');
     await expectUnavailable(calls);
     // Enter still goes to GitHub.
-    await user.type(screen.getByLabelText('Workspace name'), '{Enter}');
+    await user.type(screen.getByLabelText('Organisation name'), '{Enter}');
     await waitFor(() => expect(go).toHaveBeenCalled());
   });
 
   it('is not available on an invitation', async () => {
     const calls = show('/invitation#polder_abc', {
       'POST /v1/sign-in-links/look-up': {
-        body: { workspace: { name: 'Acme' }, person: { key: 'eva', name: 'Eva Smit' } },
+        body: { organisation: { name: 'Acme' }, person: { key: 'eva', name: 'Eva Smit' } },
       },
     });
     await expectUnavailable(calls);

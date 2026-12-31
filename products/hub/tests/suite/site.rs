@@ -48,7 +48,7 @@ impl Site {
 
     /// The body that starts setup.
     pub fn setup(&self) -> Value {
-        json!({ "setup": { "code": self.code, "workspace": "acme" } })
+        json!({ "setup": { "code": self.code, "organisation": "acme" } })
     }
 
     /// Goes to GitHub and back with this login. The answer is the one to
@@ -141,16 +141,16 @@ impl Site {
         people.into_iter().find(|p| p["key"] == key).unwrap()
     }
 
-    pub async fn workspace_id(&self) -> String {
-        sqlx::query_scalar("SELECT id FROM workspaces WHERE name = 'acme'")
+    pub async fn organisation_id(&self) -> String {
+        sqlx::query_scalar("SELECT id FROM organisations WHERE name = 'acme'")
             .fetch_one(&self.pool)
             .await
             .unwrap()
     }
 
     pub async fn token(&self, kind: ActorKind, key: Option<&str>, permissions: &[&str]) -> String {
-        let workspace = self.workspace_id().await;
-        token(&self.pool, &workspace, kind, key, permissions).await
+        let organisation = self.organisation_id().await;
+        token(&self.pool, &organisation, kind, key, permissions).await
     }
 
     pub async fn with_token(&self, token: &str, method: &str, path: &str, body: Value) -> Answer {

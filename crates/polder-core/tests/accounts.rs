@@ -62,19 +62,19 @@ async fn nobody_removes_someone_with_more_permissions(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn another_workspace_is_out_of_reach(pool: PgPool) {
+async fn another_organisation_is_out_of_reach(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
     site.sql(
-        "INSERT INTO workspaces (id, name) VALUES ('wsp_2', 'other');
-         INSERT INTO people (id, workspace_id, key, name) VALUES
-            ('per_2', 'wsp_2', 'ada', 'Ada'), ('per_3', 'wsp_2', 'eva', 'Other Eva');
+        "INSERT INTO organisations (id, name) VALUES ('org_2', 'other');
+         INSERT INTO people (id, organisation_id, key, name) VALUES
+            ('per_2', 'org_2', 'ada', 'Ada'), ('per_3', 'org_2', 'eva', 'Other Eva');
          INSERT INTO local_accounts (person_id) VALUES ('per_2'), ('per_3');",
     )
     .await;
     let answer = site.remove(&noor, "ada").await;
     assert_code(&answer, StatusCode::NOT_FOUND, "not_found");
 
-    // The same key in the other workspace keeps its session and its account.
+    // The same key in the other organisation keeps its session and its account.
     let other = site.sign_in("per_3").await;
     site.join("eva", &["people:read"]).await;
     let answer = site.remove(&noor, "eva").await;

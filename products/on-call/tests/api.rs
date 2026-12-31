@@ -100,7 +100,7 @@ async fn a_token_needs_the_permission(pool: PgPool) {
     let api = Api::new(pool).await;
     let limited = token(
         &api.pool,
-        "wsp_1",
+        "org_1",
         ActorKind::Service,
         None,
         &["alerts:read"],
@@ -117,13 +117,13 @@ async fn a_token_needs_the_permission(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_workspace_cannot_see_or_change_another(pool: PgPool) {
+async fn a_organisation_cannot_see_or_change_another(pool: PgPool) {
     let api = Api::new(pool).await;
     api.add_policy().await;
     let id = api.trigger().await;
     let other = token(
         &api.pool,
-        "wsp_2",
+        "org_2",
         ActorKind::Person,
         Some("noor"),
         PRODUCT.permissions,
@@ -142,7 +142,7 @@ async fn a_workspace_cannot_see_or_change_another(pool: PgPool) {
         .tool(&other, "get_details", json!({ "alert_id": id }))
         .await;
     assert!(is_error);
-    // The same dedup key in the other workspace is a different alert.
+    // The same dedup key in the other organisation is a different alert.
     let answer = api.post(&other, "/v1/events", event()).await;
     assert_eq!(answer.body["result"], "created");
 }
@@ -747,7 +747,7 @@ async fn policies_are_listed(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn schedules_and_policies_stay_in_their_workspace(pool: PgPool) {
+async fn schedules_and_policies_stay_in_their_organisation(pool: PgPool) {
     let api = Api::new(pool).await;
     api.add_policy().await;
     api.put("/v1/schedules/payments", weekly(&["noor"])).await;
@@ -759,8 +759,8 @@ async fn schedules_and_policies_stay_in_their_workspace(pool: PgPool) {
     let id = added.body["id"].as_str().unwrap();
     let person = Some("noor");
     let kind = ActorKind::Person;
-    let other = token(&api.pool, "wsp_2", kind, person, PRODUCT.permissions).await;
-    let limited = token(&api.pool, "wsp_1", kind, person, &["alerts:read"]).await;
+    let other = token(&api.pool, "org_2", kind, person, PRODUCT.permissions).await;
+    let limited = token(&api.pool, "org_1", kind, person, &["alerts:read"]).await;
 
     for path in ["/v1/schedules", "/v1/escalation-policies"] {
         let answer = api.send(&other, "GET", path, &[], Value::Null).await;

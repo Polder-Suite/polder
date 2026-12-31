@@ -30,7 +30,7 @@ pub async fn tick(pool: &PgPool, now: DateTime<Utc>) -> Result<(), sqlx::Error> 
     loop {
         let mut transaction = pool.begin().await?;
         let due: Option<Due> = sqlx::query_as(
-            "SELECT id, workspace_id, steps, steps_start_at, next_step FROM alerts
+            "SELECT id, organisation_id, steps, steps_start_at, next_step FROM alerts
              WHERE next_step_at <= $1 AND id <> ALL($2)
              ORDER BY next_step_at LIMIT 1 FOR UPDATE SKIP LOCKED",
         )
@@ -55,7 +55,7 @@ pub async fn tick(pool: &PgPool, now: DateTime<Utc>) -> Result<(), sqlx::Error> 
 #[derive(sqlx::FromRow)]
 struct Due {
     id: String,
-    workspace_id: String,
+    organisation_id: String,
     steps: Jsonb<Vec<Step>>,
     steps_start_at: DateTime<Utc>,
     next_step: i32,
@@ -67,7 +67,7 @@ async fn handle(
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
     let ids = schedule_ids(&due.steps);
-    let schedules = schedules::load(connection, &due.workspace_id, &ids, now).await?;
+    let schedules = schedules::load(connection, &due.organisation_id, &ids, now).await?;
     let who = |target: &Target| match target {
         Target::Person(key) => Some(key.clone()),
         Target::Schedule(id) => {
@@ -90,11 +90,11 @@ async fn handle(
                 let page_id = id::new("pag");
                 sqlx::query(
                     "INSERT INTO pages
-                        (id, workspace_id, alert_id, step, person_key, notify, created_at)
+                        (id, organisation_id, alert_id, step, person_key, notify, created_at)
                      VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 )
                 .bind(&page_id)
-                .bind(&due.workspace_id)
+                .bind(&due.organisation_id)
                 .bind(&due.id)
                 .bind(step as i32)
                 .bind(&person)

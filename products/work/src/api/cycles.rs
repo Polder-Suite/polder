@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::{Page, items, limited, lock_workspace, nullable, page, projects, required};
+use super::{Page, items, limited, lock_organisation, nullable, page, projects, required};
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Cycle {
@@ -76,15 +76,15 @@ fn unknown(project: &str, id: &str) -> ApiError {
 
 pub(crate) async fn read(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     project: &str,
     id: &str,
 ) -> Result<Option<Cycle>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, project, name, goal, starts_on, ends_on, state, completed_at, version
-         FROM cycles WHERE workspace_id = $1 AND project = $2 AND id = $3",
+         FROM cycles WHERE organisation_id = $1 AND project = $2 AND id = $3",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(project)
     .bind(id)
     .fetch_optional(connection)
@@ -97,7 +97,7 @@ async fn existing(
     project: &str,
     id: &str,
 ) -> Result<Cycle, ApiError> {
-    read(connection, &actor.workspace_id, project, id)
+    read(connection, &actor.organisation_id, project, id)
         .await?
         .ok_or_else(|| unknown(project, id))
 }
@@ -120,18 +120,18 @@ pub async fn list(
     }
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
-    projects::read(&mut connection, &actor.workspace_id, &project)
+    projects::read(&mut connection, &actor.organisation_id, &project)
         .await?
         .ok_or_else(|| projects::unknown(&project))?;
     let cycles: Vec<Cycle> = sqlx::query_as(
         "SELECT id, project, name, goal, starts_on, ends_on, state, completed_at, version
          FROM cycles
-         WHERE workspace_id = $1 AND project = $2 AND ($3::text IS NULL OR state = $3)
+         WHERE organisation_id = $1 AND project = $2 AND ($3::text IS NULL OR state = $3)
            AND ($4::text IS NULL OR (starts_on, id) < (SELECT starts_on, id FROM cycles
-                WHERE workspace_id = $1 AND project = $2 AND id = $4))
+                WHERE organisation_id = $1 AND project = $2 AND id = $4))
          ORDER BY starts_on DESC, id DESC LIMIT $5",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&project)
     .bind(filter.state)
     .bind(filter.cursor)
@@ -187,17 +187,17 @@ pub async fn post(
     planner(&actor)?;
     let name = check_fields(&new.name, new.goal.as_deref(), new.starts_on, new.ends_on)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    projects::read(&mut transaction, &actor.workspace_id, &project)
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    projects::read(&mut transaction, &actor.organisation_id, &project)
         .await?
         .ok_or_else(|| projects::unknown(&project))?;
     let id = id::new("cyc");
     sqlx::query(
-        "INSERT INTO cycles (id, workspace_id, project, name, goal, starts_on, ends_on)
+        "INSERT INTO cycles (id, organisation_id, project, name, goal, starts_on, ends_on)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(&id)
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&project)
     .bind(&name)
     .bind(&new.goal)
@@ -225,11 +225,11 @@ fn completed(cycle: &Cycle) -> ApiError {
 /// The cycle must be able to take items.
 pub(crate) async fn check_open(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     project: &str,
     id: &str,
 ) -> Result<(), ApiError> {
-    let cycle = read(connection, workspace_id, project, id)
+    let cycle = read(connection, organisation_id, project, id)
         .await?
         .ok_or_else(|| {
             ApiError::invalid(
@@ -252,7 +252,7 @@ pub async fn patch(
 ) -> Result<impl IntoResponse, ApiError> {
     planner(&actor)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let cycle = existing(&mut transaction, &actor, &project, &id).await?;
     check_version(&headers, Some(cycle.version))?;
     if cycle.state == "completed" {
@@ -270,9 +270,9 @@ pub async fn patch(
     sqlx::query(
         "UPDATE cycles SET name = $3, goal = $4, starts_on = $5, ends_on = $6,
              version = version + 1
-         WHERE workspace_id = $1 AND id = $2",
+         WHERE organisation_id = $1 AND id = $2",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&id)
     .bind(&name)
     .bind(&goal)
@@ -295,7 +295,7 @@ pub async fn start(
 ) -> Result<impl IntoResponse, ApiError> {
     planner(&actor)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let mut cycle = existing(&mut transaction, &actor, &project, &id).await?;
     check_version(&headers, Some(cycle.version))?;
     if cycle.state == "completed" {
@@ -304,9 +304,9 @@ pub async fn start(
     if cycle.state == "planned" {
         let active: Option<(String, String)> = sqlx::query_as(
             "SELECT id, name FROM cycles
-             WHERE workspace_id = $1 AND project = $2 AND state = 'active'",
+             WHERE organisation_id = $1 AND project = $2 AND state = 'active'",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(&project)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -321,9 +321,9 @@ pub async fn start(
         }
         sqlx::query(
             "UPDATE cycles SET state = 'active', version = version + 1
-             WHERE workspace_id = $1 AND id = $2",
+             WHERE organisation_id = $1 AND id = $2",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(&id)
         .execute(&mut *transaction)
         .await?;
@@ -344,7 +344,7 @@ pub async fn complete(
 ) -> Result<Json<Value>, ApiError> {
     planner(&actor)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let cycle = existing(&mut transaction, &actor, &project, &id).await?;
     check_version(&headers, Some(cycle.version))?;
     if cycle.state != "active" {
@@ -363,7 +363,7 @@ pub async fn complete(
             ));
         }
         target => {
-            check_open(&mut transaction, &actor.workspace_id, &project, target).await?;
+            check_open(&mut transaction, &actor.organisation_id, &project, target).await?;
             Some(target.to_owned())
         }
     };
@@ -371,9 +371,9 @@ pub async fn complete(
         items::carry_over(&mut transaction, &actor, &project, &id, target.as_deref()).await?;
     sqlx::query(
         "UPDATE cycles SET state = 'completed', completed_at = now(), version = version + 1
-         WHERE workspace_id = $1 AND id = $2",
+         WHERE organisation_id = $1 AND id = $2",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&id)
     .execute(&mut *transaction)
     .await?;

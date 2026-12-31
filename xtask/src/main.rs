@@ -139,7 +139,7 @@ fn setup() -> Result<()> {
             .query("SELECT replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')")?;
         env = with_variable(&env, "SUITE_SECRET", secret.trim());
     }
-    // In development anybody may make a workspace in Hub. What is set stays.
+    // In development anybody may make an organisation in Hub. What is set stays.
     if variable(&env, "HUB_OPEN_SIGN_UP").is_none() {
         env = with_variable(&env, "HUB_OPEN_SIGN_UP", "true");
     }

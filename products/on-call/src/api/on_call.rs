@@ -46,7 +46,7 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
     schedules::check_year(at.year())?;
     let mut connection = pool.acquire().await?;
     let (policy, steps) =
-        policies::for_service(&mut connection, &actor.workspace_id, &question.service)
+        policies::for_service(&mut connection, &actor.organisation_id, &question.service)
             .await?
             .ok_or_else(|| {
                 ApiError::conflict(
@@ -57,7 +57,7 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
                 )
             })?;
     let ids = schedule_ids(&steps);
-    let schedules = schedules::load(&mut connection, &actor.workspace_id, &ids, at).await?;
+    let schedules = schedules::load(&mut connection, &actor.organisation_id, &ids, at).await?;
     let steps = steps
         .into_iter()
         .map(|step| {

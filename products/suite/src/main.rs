@@ -55,9 +55,9 @@ fn usage() -> String {
     format!(
         "usage:
   polder-suite                          start every product
-  polder-suite <product> token <workspace> <kind> <name> <permissions>
+  polder-suite <product> token <organisation> <kind> <name> <permissions>
       Makes a token in one product. `all` gives every permission.
-  polder-suite <product> sign-in <person> [workspace]
+  polder-suite <product> sign-in <person> [organisation]
       Prints a sign-in link for one product.
   product is one of: {}",
         ids.join(", ")

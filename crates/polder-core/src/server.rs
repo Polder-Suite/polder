@@ -249,12 +249,21 @@ pub async fn command(
     database::create_if_missing(options).await?;
     database::migrate(pool, (product.migrations)()).await?;
     match arguments {
-        ["token", workspace, kind, name, permissions] => {
-            make_token(product, program, pool, workspace, kind, name, permissions).await
+        ["token", organisation, kind, name, permissions] => {
+            make_token(
+                product,
+                program,
+                pool,
+                organisation,
+                kind,
+                name,
+                permissions,
+            )
+            .await
         }
         ["sign-in", key] => make_sign_in_link(product, pool, address, key, None).await,
-        ["sign-in", key, workspace] => {
-            make_sign_in_link(product, pool, address, key, Some(workspace)).await
+        ["sign-in", key, organisation] => {
+            make_sign_in_link(product, pool, address, key, Some(organisation)).await
         }
         _ => bail!("{}", usage(product, program)),
     }
@@ -277,12 +286,12 @@ fn usage(product: &Product, program: &str) -> String {
     let mut usage = format!(
         "usage:
   {command}                 start the server
-  {command} token <workspace> <kind> <name> <permissions>
-      Makes a token, and the workspace if it is new.
-      kind         person, agent or service
-      name         the key of a person, or a name for the service
-      permissions  all, or some of these separated by commas:
-                   {permissions}",
+  {command} token <organisation> <kind> <name> <permissions>
+      Makes a token, and the organisation if it is new.
+      kind          person, agent or service
+      name          the key of a person, or a name for the service
+      permissions   all, or some of these separated by commas:
+                    {permissions}",
         command = program,
         permissions = product.permissions.join(",")
     );
@@ -295,10 +304,10 @@ fn usage(product: &Product, program: &str) -> String {
     };
     usage.push_str(&format!(
         "
-  {command} sign-in <person> [workspace]
+  {command} sign-in <person> [organisation]
       {what} {LINK_MINUTES} minutes.
-      person       the key of the person
-      workspace    its name, when the key is in several",
+      person        the key of the person
+      organisation  its name, when the key is in several",
         command = program
     ));
     usage
@@ -308,7 +317,7 @@ async fn make_token(
     product: &Product,
     program: &str,
     pool: &PgPool,
-    workspace: &str,
+    organisation: &str,
     kind: &str,
     name: &str,
     permissions: &str,
@@ -338,15 +347,15 @@ async fn make_token(
         );
     }
     let mut transaction = pool.begin().await?;
-    let workspace_id = people::ensure_workspace(&mut transaction, workspace).await?;
+    let organisation_id = people::ensure_organisation(&mut transaction, organisation).await?;
     let person_key = (kind != ActorKind::Service).then_some(name);
     if let Some(key) = person_key {
         http::check_key("person", key)
             .map_err(|error| anyhow::anyhow!("{}. {}", error.title, error.fix))?;
-        people::ensure_person(&mut transaction, &workspace_id, key).await?;
+        people::ensure_person(&mut transaction, &organisation_id, key).await?;
     }
     let new = NewToken {
-        workspace_id: &workspace_id,
+        organisation_id: &organisation_id,
         name,
         kind,
         person_key,
@@ -364,32 +373,32 @@ pub async fn make_sign_in_link(
     pool: &PgPool,
     address: &str,
     key: &str,
-    workspace: Option<&str>,
+    organisation: Option<&str>,
 ) -> anyhow::Result<String> {
     let mut transaction = pool.begin().await?;
     // Only Hub has the tables of the second query.
     let query = if product.is_hub() {
-        "SELECT p.key, p.id, p.workspace_id, w.name FROM people p
+        "SELECT p.key, p.id, p.organisation_id, o.name FROM people p
          JOIN local_accounts a ON a.person_id = p.id
-         JOIN workspaces w ON w.id = p.workspace_id
+         JOIN organisations o ON o.id = p.organisation_id
          WHERE a.permissions IS NULL
            AND NOT EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id)
            AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)
-         ORDER BY p.key, w.name"
+         ORDER BY p.key, o.name"
     } else {
-        "SELECT p.key, p.id, p.workspace_id, w.name FROM people p
+        "SELECT p.key, p.id, p.organisation_id, o.name FROM people p
          JOIN local_accounts a ON a.person_id = p.id
-         JOIN workspaces w ON w.id = p.workspace_id
-         WHERE a.permissions IS NULL ORDER BY p.key, w.name"
+         JOIN organisations o ON o.id = p.organisation_id
+         WHERE a.permissions IS NULL ORDER BY p.key, o.name"
     };
     let administrators: Vec<(String, String, String, String)> =
         sqlx::query_as(query).fetch_all(&mut *transaction).await?;
     let found: Vec<_> = administrators
         .iter()
-        .filter(|(other, _, _, name)| other == key && workspace.is_none_or(|w| w == name))
+        .filter(|(other, _, _, name)| other == key && organisation.is_none_or(|o| o == name))
         .collect();
-    let (person_id, workspace_id) = match found.as_slice() {
-        [(_, person_id, workspace_id, _)] => (person_id, workspace_id),
+    let (person_id, organisation_id) = match found.as_slice() {
+        [(_, person_id, organisation_id, _)] => (person_id, organisation_id),
         [] => {
             let keys: Vec<&str> = administrators
                 .iter()
@@ -408,7 +417,7 @@ pub async fn make_sign_in_link(
         several => {
             let names: Vec<&str> = several.iter().map(|(.., name)| name.as_str()).collect();
             bail!(
-                "{key:?} is in several workspaces. Add the name of one: {}",
+                "{key:?} is in several organisations. Add the name of one: {}",
                 names.join(", ")
             );
         }
@@ -428,7 +437,7 @@ pub async fn make_sign_in_link(
     .await?;
     audit::record_server(
         &mut transaction,
-        workspace_id,
+        organisation_id,
         "sign_in_link.made",
         key,
         json!({ "minutes": LINK_MINUTES }),

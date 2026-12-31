@@ -65,7 +65,7 @@ The log shows the setup code for the first account. For others than yourself, pu
 | `DATABASE_URL` | Required. The Postgres server and how to log in. Every product gets its own database there: `polder_hub`, `polder_on_call`, `polder_catalog`, `polder_work` and `polder_docs`. They are created when missing, if the user may do that. |
 | `PUBLIC_URL` | Required. The address in the browser: a scheme and a host, without a path. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Required. |
-| `OPEN_SIGN_UP` | `true` lets anybody make a workspace. |
+| `OPEN_SIGN_UP` | `true` lets anybody make an organisation. |
 | `LISTEN_ADDR` | The image uses `0.0.0.0:4100`. |
 | `HUB_DATABASE_URL`, `ON_CALL_DATABASE_URL`, `CATALOG_DATABASE_URL`, `WORK_DATABASE_URL`, `DOCS_DATABASE_URL` | Use this database for that product instead. |
 
@@ -110,9 +110,9 @@ While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGE
 
 ### Open the screens
 
-Start Hub with `just run hub`, then the products you want. Their addresses are in `.env`. `just setup` lets anybody sign up, so logging in for the first time makes your workspace.
+Start Hub with `just run hub`, then the products you want. Their addresses are in `.env`. `just setup` lets anybody sign up, so logging in for the first time makes your organisation.
 
-To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. Whoever opens it logs in with GitHub and joins your workspace. It works once, for 7 days. Whoever has an account in your workspace can then sign in to every product. In each product you can change what they may do.
+To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. Whoever opens it logs in with GitHub and joins your organisation. It works once, for 7 days. Whoever has an account in your organisation can then sign in to every product. In each product you can change what they may do.
 
 To work on the screens, keep the product running and start a development server that reloads on every change:
 
@@ -129,7 +129,7 @@ Hub and every product need the same `SUITE_SECRET`: at least 32 characters witho
 
 Every product needs `HUB_URL`, the address where people open Hub. Hub needs the address of each product you run, in `ON_CALL_URL`, `CATALOG_URL`, `WORK_URL` and `DOCS_URL`. It only sends people back to those addresses. `just run` fills all of this in.
 
-To let anybody make a workspace, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`). It is off by default. Then only invited people get in, and on an empty installation Hub prints a setup code in its log for the first account. Workspaces do not see each other.
+To let anybody make an organisation, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`). It is off by default. Then only invited people get in, and on an empty installation Hub prints a setup code in its log for the first account. Organisations do not see each other.
 
 ### GitHub sign-in
 
@@ -150,7 +150,7 @@ Updating from a version with passwords: accounts stay, but passwords are gone, a
 polder-hub sign-in noor
 ```
 
-In development that is `just run hub sign-in noor`. Add the name of the workspace after the key when several have someone with it. What the person may do stays the same.
+In development that is `just run hub sign-in noor`. Add the name of the organisation after the key when several have someone with it. What the person may do stays the same.
 
 If Hub is lost, whoever runs a server can print a link that signs in to a product someone with all permissions once:
 

@@ -71,7 +71,7 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
   const path = usePath();
   const search = useSearch();
   const session = useSession();
-  const { workspace, can } = session;
+  const { organisation, can } = session;
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
   const isShown = (item: { permission?: string }) => !item.permission || can(item.permission);
@@ -141,9 +141,9 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
         >
           <div className="pl-side__inner">
             <div className="pl-side__head">
-              <Avatar name={workspace.name} kind="thing" size={32} decorative />
+              <Avatar name={organisation.name} kind="thing" size={32} decorative />
               <div>
-                {workspace.name}
+                {organisation.name}
                 <small>{productName}</small>
               </div>
             </div>

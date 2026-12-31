@@ -28,11 +28,11 @@ macro_rules! select_incidents {
     () => {
         "SELECT i.number, i.title, i.severity, i.status, i.services, i.from_alert,
             i.declared_at, i.declared_by, i.declared_actor, i.resolved_at, i.version,
-            (SELECT person_key FROM incident_roles r WHERE r.workspace_id = i.workspace_id
+            (SELECT person_key FROM incident_roles r WHERE r.organisation_id = i.organisation_id
                 AND r.incident_number = i.number AND r.role = 'lead') AS lead,
-            (SELECT person_key FROM incident_roles r WHERE r.workspace_id = i.workspace_id
+            (SELECT person_key FROM incident_roles r WHERE r.organisation_id = i.organisation_id
                 AND r.incident_number = i.number AND r.role = 'investigator') AS investigator,
-            (SELECT person_key FROM incident_roles r WHERE r.workspace_id = i.workspace_id
+            (SELECT person_key FROM incident_roles r WHERE r.organisation_id = i.organisation_id
                 AND r.incident_number = i.number AND r.role = 'communication') AS communication
          FROM incidents i"
     };
@@ -231,13 +231,13 @@ pub async fn find(
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let rows: Vec<Row> = sqlx::query_as(concat!(
         select_incidents!(),
-        " WHERE i.workspace_id = $1 AND i.status = ANY($2)
+        " WHERE i.organisation_id = $1 AND i.status = ANY($2)
             AND ($3::text IS NULL OR $3 = ANY(i.services))
             AND ($4::text IS NULL OR i.from_alert = $4)
             AND ($5::integer IS NULL OR i.number < $5)
           ORDER BY i.number DESC LIMIT $6"
     ))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(statuses)
     .bind(filter.service)
     .bind(filter.alert)
@@ -282,9 +282,9 @@ async fn detail(
         Some(alert_id) => {
             sqlx::query_as(
                 "SELECT id, service, title, status, severity, acknowledged_by FROM alerts
-                 WHERE workspace_id = $1 AND id = $2",
+                 WHERE organisation_id = $1 AND id = $2",
             )
-            .bind(&actor.workspace_id)
+            .bind(&actor.organisation_id)
             .bind(alert_id)
             .fetch_all(&mut *connection)
             .await?
@@ -306,9 +306,9 @@ async fn read(
     let number = number_of(key).ok_or_else(|| unknown(key))?;
     let row: Option<Row> = sqlx::query_as(concat!(
         select_incidents!(),
-        " WHERE i.workspace_id = $1 AND i.number = $2"
+        " WHERE i.organisation_id = $1 AND i.number = $2"
     ))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .fetch_optional(connection)
     .await?;
@@ -322,9 +322,9 @@ async fn follow_ups(
 ) -> Result<Vec<FollowUp>, sqlx::Error> {
     sqlx::query_as(
         "SELECT number AS id, text, created_at, done_at, done_by FROM incident_follow_ups
-         WHERE workspace_id = $1 AND incident_number = $2 ORDER BY number",
+         WHERE organisation_id = $1 AND incident_number = $2 ORDER BY number",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .fetch_all(connection)
     .await
@@ -372,14 +372,14 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     }
 
     let mut transaction = pool.begin().await?;
-    // Declarations in one workspace wait for each other here, so numbers are
+    // Declarations in one organisation wait for each other here, so numbers are
     // unique and two cannot both open an incident for one alert.
     let number: i32 = sqlx::query_scalar(
-        "INSERT INTO incident_numbers AS n (workspace_id, last) VALUES ($1, 1)
-         ON CONFLICT (workspace_id) DO UPDATE SET last = n.last + 1
+        "INSERT INTO incident_numbers AS n (organisation_id, last) VALUES ($1, 1)
+         ON CONFLICT (organisation_id) DO UPDATE SET last = n.last + 1
          RETURNING last",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .fetch_one(&mut *transaction)
     .await?;
     // After the lock, so that the entries sort in the order they were written.
@@ -387,8 +387,8 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     if let Some(alert_id) = &new.from_alert {
         // Without a lock: the pager must never wait for this.
         let service: String =
-            sqlx::query_scalar("SELECT service FROM alerts WHERE workspace_id = $1 AND id = $2")
-                .bind(&actor.workspace_id)
+            sqlx::query_scalar("SELECT service FROM alerts WHERE organisation_id = $1 AND id = $2")
+                .bind(&actor.organisation_id)
                 .bind(alert_id)
                 .fetch_optional(&mut *transaction)
                 .await?
@@ -401,9 +401,9 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
         add_service(&mut services, service);
         let existing: Option<i32> = sqlx::query_scalar(
             "SELECT number FROM incidents
-             WHERE workspace_id = $1 AND from_alert = $2 AND status <> 'resolved'",
+             WHERE organisation_id = $1 AND from_alert = $2 AND status <> 'resolved'",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(alert_id)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -418,11 +418,11 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     }
     sqlx::query(
         "INSERT INTO incidents
-            (workspace_id, number, title, severity, status, services, from_alert, declared_at,
+            (organisation_id, number, title, severity, status, services, from_alert, declared_at,
              declared_by, declared_actor)
          VALUES ($1, $2, $3, $4, 'investigating', $5, $6, $7, $8, $9)",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .bind(&title)
     .bind(severity)
@@ -557,9 +557,9 @@ pub async fn update(
     if let Some(corrects) = &new.corrects {
         let found: Option<i32> = sqlx::query_scalar(
             "SELECT 1 FROM incident_timeline
-             WHERE workspace_id = $1 AND incident_number = $2 AND id = $3",
+             WHERE organisation_id = $1 AND incident_number = $2 AND id = $3",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(number)
         .bind(corrects)
         .fetch_optional(&mut *transaction)
@@ -577,9 +577,9 @@ pub async fn update(
         details["from_status"] = json!(current.as_str());
         sqlx::query(
             "UPDATE incidents SET status = $3, resolved_at = $4, version = version + 1
-             WHERE workspace_id = $1 AND number = $2",
+             WHERE organisation_id = $1 AND number = $2",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(number)
         .bind(status.as_str())
         .bind((status == Status::Resolved).then_some(now))
@@ -645,7 +645,7 @@ pub async fn put_role(
     if let Some(person) = &body.person {
         people::check_people(
             &mut transaction,
-            &actor.workspace_id,
+            &actor.organisation_id,
             std::slice::from_ref(person),
         )
         .await?;
@@ -661,9 +661,9 @@ pub async fn put_role(
             None => {
                 sqlx::query(
                     "DELETE FROM incident_roles
-                     WHERE workspace_id = $1 AND incident_number = $2 AND role = $3",
+                     WHERE organisation_id = $1 AND incident_number = $2 AND role = $3",
                 )
-                .bind(&actor.workspace_id)
+                .bind(&actor.organisation_id)
                 .bind(number)
                 .bind(role)
                 .execute(&mut *transaction)
@@ -671,9 +671,9 @@ pub async fn put_role(
             }
         }
         sqlx::query(
-            "UPDATE incidents SET version = version + 1 WHERE workspace_id = $1 AND number = $2",
+            "UPDATE incidents SET version = version + 1 WHERE organisation_id = $1 AND number = $2",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(number)
         .execute(&mut *transaction)
         .await?;
@@ -703,12 +703,12 @@ async fn save_role(
     person: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO incident_roles (workspace_id, incident_number, role, person_key)
+        "INSERT INTO incident_roles (organisation_id, incident_number, role, person_key)
          VALUES ($1, $2, $3, $4)
-         ON CONFLICT (workspace_id, incident_number, role)
+         ON CONFLICT (organisation_id, incident_number, role)
          DO UPDATE SET person_key = excluded.person_key",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .bind(role)
     .bind(person)
@@ -742,12 +742,12 @@ pub async fn add_follow_up(
     let now = Utc::now();
     let follow_up: FollowUp = sqlx::query_as(
         "INSERT INTO incident_follow_ups
-            (workspace_id, incident_number, number, text, created_at)
+            (organisation_id, incident_number, number, text, created_at)
          SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4 FROM incident_follow_ups
-         WHERE workspace_id = $1 AND incident_number = $2
+         WHERE organisation_id = $1 AND incident_number = $2
          RETURNING number AS id, text, created_at, done_at, done_by",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .bind(&text)
     .bind(now)
@@ -821,10 +821,10 @@ async fn tick(
     }
     let changed: FollowUp = sqlx::query_as(
         "UPDATE incident_follow_ups SET done_at = $4, done_by = $5
-         WHERE workspace_id = $1 AND incident_number = $2 AND number = $3
+         WHERE organisation_id = $1 AND incident_number = $2 AND number = $3
          RETURNING number AS id, text, created_at, done_at, done_by",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .bind(found.id)
     .bind(done.then_some(now))
@@ -882,16 +882,16 @@ async fn entries(
         "SELECT id, at, source, kind, person, actor, details, corrects, alert_id FROM (
             SELECT id, at, 'incident' AS source, kind, person_key AS person, actor, details,
                 corrects, NULL::text AS alert_id, position
-            FROM incident_timeline WHERE workspace_id = $1 AND incident_number = $2
+            FROM incident_timeline WHERE organisation_id = $1 AND incident_number = $2
             UNION ALL
             SELECT NULL, t.at, 'alert', t.kind, t.person_key, t.details->>'actor', t.details,
                 NULL, t.alert_id, t.id
             FROM alert_timeline t JOIN alerts a ON a.id = t.alert_id
-            WHERE a.workspace_id = $1 AND a.id = $3
+            WHERE a.organisation_id = $1 AND a.id = $3
          ) AS entries
          ORDER BY at, source, position",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .bind(from_alert)
     .fetch_all(connection)
@@ -920,8 +920,8 @@ pub async fn get_postmortem(
     let number = number_of(&key).ok_or_else(|| unknown(&key))?;
     let entries = entries(&mut connection, &actor, number, incident.from_alert).await?;
     let names: Vec<(String, String)> =
-        sqlx::query_as("SELECT key, name FROM people WHERE workspace_id = $1")
-            .bind(&actor.workspace_id)
+        sqlx::query_as("SELECT key, name FROM people WHERE organisation_id = $1")
+            .bind(&actor.organisation_id)
             .fetch_all(&mut *connection)
             .await?;
     let name = |person: &str| {
@@ -1082,8 +1082,8 @@ async fn lock(
     key: &str,
 ) -> Result<(i32, Incident), ApiError> {
     let number = number_of(key).ok_or_else(|| unknown(key))?;
-    sqlx::query("SELECT 1 FROM incidents WHERE workspace_id = $1 AND number = $2 FOR UPDATE")
-        .bind(&actor.workspace_id)
+    sqlx::query("SELECT 1 FROM incidents WHERE organisation_id = $1 AND number = $2 FOR UPDATE")
+        .bind(&actor.organisation_id)
         .bind(number)
         .execute(&mut *connection)
         .await?;
@@ -1103,13 +1103,13 @@ async fn add_entry(
 ) -> Result<Entry, ApiError> {
     let entry = sqlx::query_as(
         "INSERT INTO incident_timeline
-            (id, workspace_id, incident_number, at, kind, person_key, actor, details, corrects)
+            (id, organisation_id, incident_number, at, kind, person_key, actor, details, corrects)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id, at, 'incident' AS source, kind, person_key AS person, actor, details,
             corrects, NULL::text AS alert_id",
     )
     .bind(id::new("ent"))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(number)
     .bind(at)
     .bind(kind)

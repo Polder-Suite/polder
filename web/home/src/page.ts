@@ -23,7 +23,7 @@ export function showHubLinks(address: string) {
     link.href = hub + link.dataset.hub;
     link.hidden = false;
   }
-  // Creating a workspace takes over as the first button.
+  // Creating an organisation takes over as the first button.
   for (const button of document.querySelectorAll('[data-second]')) button.classList.remove('main');
 }
 

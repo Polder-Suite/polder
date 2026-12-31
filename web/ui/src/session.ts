@@ -4,7 +4,7 @@ import type { InstalledProduct } from './products';
 /** The body of `GET /v1/session`. */
 export interface Session {
   product: string;
-  workspace: { name: string };
+  organisation: { name: string };
   person: { key: string; name: string };
   permissions: string[];
   /** The products of this installation, with this one. */

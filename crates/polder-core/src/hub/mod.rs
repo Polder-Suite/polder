@@ -95,23 +95,23 @@ impl<'a> Hub<'a> {
     }
 }
 
-/// The workspace here for one in Hub.
+/// The organisation here for one in Hub.
 #[derive(sqlx::FromRow)]
-struct HubWorkspace {
-    workspace_id: String,
-    /// With these everybody of that workspace gets in.
+struct HubOrganisation {
+    organisation_id: String,
+    /// With these everybody of that organisation gets in.
     everyone_permissions: Option<Vec<String>>,
 }
 
-async fn find_workspace(
+async fn find_organisation(
     database: impl PgExecutor<'_>,
-    hub_workspace_id: &str,
-) -> Result<Option<HubWorkspace>, sqlx::Error> {
+    hub_organisation_id: &str,
+) -> Result<Option<HubOrganisation>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT workspace_id, everyone_permissions FROM hub_workspaces
-         WHERE hub_workspace_id = $1",
+        "SELECT organisation_id, everyone_permissions FROM hub_organisations
+         WHERE hub_organisation_id = $1",
     )
-    .bind(hub_workspace_id)
+    .bind(hub_organisation_id)
     .fetch_optional(database)
     .await
 }
@@ -122,9 +122,9 @@ struct HubPerson {
     subject: String,
     key: String,
     name: String,
-    /// Their workspace in Hub. Only used here, so the screens do not get it.
+    /// Their organisation in Hub. Only used here, so the screens do not get it.
     #[serde(skip_serializing)]
-    workspace_id: String,
+    organisation_id: String,
     #[serde(default)]
     blocked: bool,
 }
@@ -134,7 +134,7 @@ struct HubPeople {
     people: Vec<HubPerson>,
 }
 
-/// Everybody in Hub, of all workspaces, also people without access here.
+/// Everybody in Hub, of all organisations, also people without access here.
 async fn people(caller: Caller, secret: &SuiteSecret) -> Result<Vec<HubPerson>, Failure> {
     let found: HubPeople = caller.get("/v1/suite/people", secret.reveal()).await?;
     Ok(found.people)
@@ -143,7 +143,7 @@ async fn people(caller: Caller, secret: &SuiteSecret) -> Result<Vec<HubPerson>, 
 #[derive(sqlx::FromRow)]
 struct LinkedState {
     person_id: String,
-    workspace_id: String,
+    organisation_id: String,
     key: String,
     subject: String,
     is_blocked: bool,
@@ -181,7 +181,7 @@ async fn apply_blocked(
 
     let mut transaction = pool.begin().await.map_err(|e| e.to_string())?;
     let linked: Vec<LinkedState> = sqlx::query_as(
-        "SELECT l.person_id, p.workspace_id, p.key, l.subject, l.blocked_at IS NOT NULL AS is_blocked
+        "SELECT l.person_id, p.organisation_id, p.key, l.subject, l.blocked_at IS NOT NULL AS is_blocked
          FROM linked_people l
          JOIN people p ON p.id = l.person_id",
     )
@@ -201,10 +201,10 @@ async fn apply_blocked(
                 // Service tokens have no person_key and stay working.
                 let revoked: Vec<bool> = sqlx::query_scalar(
                     "UPDATE tokens SET revoked_at = now()
-                     WHERE workspace_id = $1 AND person_key = $2 AND revoked_at IS NULL
+                     WHERE organisation_id = $1 AND person_key = $2 AND revoked_at IS NULL
                      RETURNING is_session",
                 )
-                .bind(&person.workspace_id)
+                .bind(&person.organisation_id)
                 .bind(&person.key)
                 .fetch_all(&mut *transaction)
                 .await
@@ -212,7 +212,7 @@ async fn apply_blocked(
                 let tokens_revoked = revoked.iter().filter(|is_session| !**is_session).count();
                 audit::record_server(
                     &mut transaction,
-                    &person.workspace_id,
+                    &person.organisation_id,
                     "person.blocked_by_hub",
                     &person.key,
                     json!({ "tokens_revoked": tokens_revoked }),
@@ -229,7 +229,7 @@ async fn apply_blocked(
                 .map_err(|e| e.to_string())?;
             audit::record_server(
                 &mut transaction,
-                &person.workspace_id,
+                &person.organisation_id,
                 "person.unblocked_by_hub",
                 &person.key,
                 json!({}),

@@ -83,23 +83,23 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("services:read")?;
     let mut connection = pool.acquire().await?;
-    let workspace = &actor.workspace_id;
-    let (item, version) = items::read(&mut connection, workspace, &key)
+    let organisation = &actor.organisation_id;
+    let (item, version) = items::read(&mut connection, organisation, &key)
         .await?
         .filter(|(item, _)| item.kind == SERVICE)
         .ok_or_else(|| unknown(&key))?;
-    let sources = items::sources(&mut connection, workspace, &key).await?;
+    let sources = items::sources(&mut connection, organisation, &key).await?;
     let declared: Vec<String> = sqlx::query_scalar(
         "SELECT target FROM relations
-         WHERE workspace_id = $1 AND item = $2 AND type = 'needs' AND known_from = 'declared'
+         WHERE organisation_id = $1 AND item = $2 AND type = 'needs' AND known_from = 'declared'
          ORDER BY target",
     )
-    .bind(workspace)
+    .bind(organisation)
     .bind(&key)
     .fetch_all(&mut *connection)
     .await?;
     // Read after the version: a save in between then makes `If-Match` fail.
-    let set = items::set_by_hand(&mut connection, workspace, &key).await?;
+    let set = items::set_by_hand(&mut connection, organisation, &key).await?;
     let mut body = json!(Service::from(item));
     body["set_by_hand"] = json!(NewService {
         name: set.name,

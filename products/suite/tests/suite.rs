@@ -103,7 +103,7 @@ impl Browser {
         answer.body
     }
 
-    /// Signs up in Hub with GitHub, which makes a workspace with the login as its name.
+    /// Signs up in Hub with GitHub, which makes an organisation with the login as its name.
     async fn sign_up(&mut self, router: &Router, github: &GitHub, login: &str) {
         let start = self.ok(router, "POST", "/v1/github/start", json!({})).await;
         let callback = "redirect_uri=https%3A%2F%2Fapp.invalid%2Fgithub&";

@@ -1,4 +1,4 @@
-//! Anybody can make a workspace in Hub, and each one stays by itself.
+//! Anybody can make an organisation in Hub, and each one stays by itself.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser) {
     (hub, work, noor)
 }
 
-/// Someone who signed up, in their own browser. The workspace gets their login as name.
+/// Someone who signed up, in their own browser. The organisation gets their login as name.
 async fn signed_up(hub: &Server, login: &str) -> Browser {
     let browser = Browser::default();
     let answer = browser.sign_up(hub, login).await;
@@ -47,7 +47,10 @@ async fn sign_up_is_closed_unless_the_server_opens_it(pool: PgPool) {
         json!({ "needed": true, "sign_up": false, "github": true })
     );
     assert!(!hub.code.is_empty());
-    assert_eq!(hub.text("SELECT count(*)::text FROM workspaces").await, "0");
+    assert_eq!(
+        hub.text("SELECT count(*)::text FROM organisations").await,
+        "0"
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -60,7 +63,7 @@ async fn the_very_first_person_signs_up_and_opens_every_product(pool: PgPool) {
         json!({ "needed": false, "sign_up": true, "github": true })
     );
     assert_eq!(hub.code, "");
-    let start = json!({ "setup": { "code": "x", "workspace": "a" } });
+    let start = json!({ "setup": { "code": "x", "organisation": "a" } });
     let answer = eva.send(&hub, "POST", "/v1/github/start", start).await;
     assert_code(&answer, "already_set_up");
 
@@ -87,13 +90,13 @@ async fn the_very_first_person_signs_up_and_opens_every_product(pool: PgPool) {
         let server = Server::product(&pool, product, port, &hub).await;
         let answer = eva.sign_in(&server, &hub).await;
         let session = &answer.body["session"];
-        assert_eq!(session["workspace"]["name"], "Globex", "{}", answer.body);
+        assert_eq!(session["organisation"]["name"], "Globex", "{}", answer.body);
         assert_eq!(session["permissions"], json!(product.permissions));
     }
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_new_workspace_uses_the_products(pool: PgPool) {
+async fn a_new_organisation_uses_the_products(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
     let eva = signed_up(&hub, "eva").await;
     let products = eva.get(&hub, "/v1/products").await;
@@ -101,7 +104,7 @@ async fn a_new_workspace_uses_the_products(pool: PgPool) {
 
     let answer = eva.sign_in(&work, &hub).await;
     let session = &answer.body["session"];
-    assert_eq!(session["workspace"]["name"], "eva", "{}", answer.body);
+    assert_eq!(session["organisation"]["name"], "eva", "{}", answer.body);
     assert_eq!(session["permissions"], json!(WORK.permissions));
     assert_eq!(keys(&eva.get(&work, "/v1/people").await), ["eva"]);
     assert_eq!(keys(&noor.get(&work, "/v1/people").await), ["noor"]);
@@ -114,22 +117,22 @@ async fn a_new_workspace_uses_the_products(pool: PgPool) {
     let tom = eva.invite(&hub, "tom", &["products:use"]).await;
     let answer = tom.sign_in(&work, &hub).await;
     let session = &answer.body["session"];
-    assert_eq!(session["workspace"]["name"], "eva", "{}", answer.body);
+    assert_eq!(session["organisation"]["name"], "eva", "{}", answer.body);
     assert_eq!(session["permissions"], json!(["people:read"]));
     assert_eq!(keys(&eva.get(&work, "/v1/people").await), ["eva", "tom"]);
     assert_eq!(keys(&noor.get(&work, "/v1/people").await), ["noor"]);
     assert_eq!(keys(&eva.get(&hub, "/v1/people").await), ["eva", "tom"]);
-    assert_eq!(hub_workspaces(&work).await, "2");
+    assert_eq!(hub_organisations(&work).await, "2");
 }
 
-async fn hub_workspaces(product: &Server) -> String {
+async fn hub_organisations(product: &Server) -> String {
     product
-        .text("SELECT count(*)::text FROM hub_workspaces")
+        .text("SELECT count(*)::text FROM hub_organisations")
         .await
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_same_key_in_two_workspaces_is_two_people(pool: PgPool) {
+async fn the_same_key_in_two_organisations_is_two_people(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
     // Another account at GitHub, with the login that "noor" had before.
     let other = Browser::default();
@@ -137,21 +140,21 @@ async fn the_same_key_in_two_workspaces_is_two_people(pool: PgPool) {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     let answer = other.sign_in(&work, &hub).await;
     assert_eq!(answer.body["session"]["person"]["key"], "noor");
-    assert_eq!(answer.body["session"]["workspace"]["name"], "noor");
+    assert_eq!(answer.body["session"]["organisation"]["name"], "noor");
     assert_eq!(
-        noor.get(&work, "/v1/session").await["workspace"]["name"],
+        noor.get(&work, "/v1/session").await["organisation"]["name"],
         "acme"
     );
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_workspace_with_the_same_name_is_not_taken_over(pool: PgPool) {
+async fn a_organisation_with_the_same_name_is_not_taken_over(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
     // Made on the server of the product, for scripts.
     work.sql(
-        "INSERT INTO workspaces (id, name) VALUES ('wsp_scripts', 'Globex');
-         INSERT INTO people (id, workspace_id, key, name)
-         VALUES ('per_secret', 'wsp_scripts', 'secret', 'Secret');",
+        "INSERT INTO organisations (id, name) VALUES ('org_scripts', 'Globex');
+         INSERT INTO people (id, organisation_id, key, name)
+         VALUES ('per_secret', 'org_scripts', 'secret', 'Secret');",
     )
     .await;
     let eva = signed_up(&hub, "Globex").await;
@@ -160,21 +163,21 @@ async fn a_workspace_with_the_same_name_is_not_taken_over(pool: PgPool) {
         tom.sign_in(&work, &hub).await
     });
     for answer in [first, second] {
-        let workspace = &answer.body["session"]["workspace"]["name"];
-        assert_eq!(workspace, "Globex 2", "{}", answer.body);
+        let organisation = &answer.body["session"]["organisation"]["name"];
+        assert_eq!(organisation, "Globex 2", "{}", answer.body);
     }
     assert!(!keys(&eva.get(&work, "/v1/people").await).contains(&"secret"));
-    assert_eq!(hub_workspaces(&work).await, "2");
+    assert_eq!(hub_organisations(&work).await, "2");
     assert_eq!(keys(&noor.get(&work, "/v1/people").await), ["noor"]);
 }
 
 #[sqlx::test(migrations = false)]
-async fn another_workspace_cannot_decide_about_this_one(pool: PgPool) {
+async fn another_organisation_cannot_decide_about_this_one(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
     let eva = signed_up(&hub, "eva").await;
     eva.sign_in(&work, &hub).await;
 
-    // Who gets in is set per workspace.
+    // Who gets in is set per organisation.
     let none = json!({ "permissions": null });
     noor.ok(&work, "PUT", "/v1/hub/everyone", none).await;
     let theirs = eva.get(&work, "/v1/hub").await;
@@ -184,7 +187,7 @@ async fn another_workspace_cannot_decide_about_this_one(pool: PgPool) {
     let ours = noor.get(&work, "/v1/hub").await;
     assert_eq!(ours["everyone_permissions"], Value::Null);
 
-    // Nobody gives access to someone of another workspace.
+    // Nobody gives access to someone of another organisation.
     let subject = noor.subject(&work, "noor").await;
     let path = format!("/v1/hub/people/{subject}");
     let body = json!({ "permissions": ["people:read"], "someone_new": true });

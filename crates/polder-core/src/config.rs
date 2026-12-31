@@ -16,7 +16,7 @@ pub struct Config {
     /// `PUBLIC_URL`, the address in the browser when it is not `LISTEN_ADDR`,
     /// for example `https://on-call.acme.example`. Written like a browser does.
     pub public_url: Option<String>,
-    /// `OPEN_SIGN_UP`, only for Hub: whether anybody can make a workspace. Off unless it
+    /// `OPEN_SIGN_UP`, only for Hub: whether anybody can make an organisation. Off unless it
     /// is `true`.
     pub open_sign_up: bool,
     /// `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, only for Hub: signing up and in

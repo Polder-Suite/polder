@@ -122,7 +122,7 @@ pub async fn begin_managing(
     Ok((transaction, manager))
 }
 
-/// Changes to accounts and tokens happen one at a time per workspace, so that what
+/// Changes to accounts and tokens happen one at a time per organisation, so that what
 /// is checked here still holds when the change is saved. The caller checks what
 /// this person may do.
 pub async fn begin(
@@ -131,14 +131,14 @@ pub async fn begin(
     product: &Product,
 ) -> Result<(Transaction<'static, Postgres>, Manager), ApiError> {
     let mut transaction = pool.begin().await?;
-    lock(&mut transaction, &actor.workspace_id).await?;
+    lock(&mut transaction, &actor.organisation_id).await?;
     // Read again, because the account may have changed in the meantime. This also
     // stops a token of someone without an account.
     let row: Option<ManagerRow> = sqlx::query_as(
         "SELECT p.id AS person_id, a.permissions AS account_permissions,
             t.permissions AS token_permissions
          FROM tokens t
-         JOIN people p ON p.workspace_id = t.workspace_id AND p.key = t.person_key
+         JOIN people p ON p.organisation_id = t.organisation_id AND p.key = t.person_key
          JOIN local_accounts a ON a.person_id = p.id
          WHERE t.id = $1 AND t.revoked_at IS NULL",
     )
@@ -181,10 +181,10 @@ fn within_token(account: Permissions, token: Vec<String>, product: &Product) -> 
     }
 }
 
-pub async fn lock(connection: &mut PgConnection, workspace_id: &str) -> Result<(), sqlx::Error> {
-    // This does not hold up other requests, which only refer to the workspace.
-    sqlx::query("SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(workspace_id)
+pub async fn lock(connection: &mut PgConnection, organisation_id: &str) -> Result<(), sqlx::Error> {
+    // This does not hold up other requests, which only refer to the organisation.
+    sqlx::query("SELECT 1 FROM organisations WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(organisation_id)
         .execute(connection)
         .await?;
     Ok(())
@@ -209,9 +209,9 @@ pub async fn find_target(
         "SELECT p.id AS person_id, a.person_id IS NOT NULL AS has_account, a.permissions
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
-         WHERE p.workspace_id = $1 AND p.key = $2",
+         WHERE p.organisation_id = $1 AND p.key = $2",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(key)
     .fetch_optional(connection)
     .await?;
@@ -239,7 +239,7 @@ pub fn more_than_you_have() -> ApiError {
 /// again. `permissions` are those that this person loses.
 pub(crate) async fn check_someone_stays(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     person_id: &str,
     permissions: &Permissions,
 ) -> Result<(), ApiError> {
@@ -249,10 +249,10 @@ pub(crate) async fn check_someone_stays(
             JOIN people p ON p.id = a.person_id
             -- Only who is known in Polder Hub can sign in.
             JOIN linked_people l ON l.person_id = p.id
-            WHERE p.workspace_id = $1 AND p.id <> $2
+            WHERE p.organisation_id = $1 AND p.id <> $2
               AND (a.permissions IS NULL OR ($3 AND $4 = ANY (a.permissions))))",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(person_id)
     .bind(permissions.is_some())
     .bind(MANAGE)
@@ -284,7 +284,7 @@ async fn remove_account(
     }
     check_someone_stays(
         &mut transaction,
-        &actor.workspace_id,
+        &actor.organisation_id,
         &target.person_id,
         &target.permissions,
     )
@@ -298,13 +298,13 @@ async fn remove_account(
         .execute(&mut *transaction)
         .await?;
     // Sessions, personal tokens and agents of this person. Tokens of a service belong
-    // to the workspace, also when this person made them.
+    // to the organisation, also when this person made them.
     let revoked: Vec<bool> = sqlx::query_scalar(
         "UPDATE tokens SET revoked_at = now()
-         WHERE workspace_id = $1 AND person_key = $2 AND revoked_at IS NULL
+         WHERE organisation_id = $1 AND person_key = $2 AND revoked_at IS NULL
          RETURNING is_session",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .fetch_all(&mut *transaction)
     .await?;
@@ -318,16 +318,16 @@ async fn remove_account(
 /// The caller holds the [`lock`].
 pub async fn end_sessions(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     key: &str,
     except: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE tokens SET revoked_at = now()
-         WHERE workspace_id = $1 AND person_key = $2 AND is_session AND revoked_at IS NULL
+         WHERE organisation_id = $1 AND person_key = $2 AND is_session AND revoked_at IS NULL
            AND id IS DISTINCT FROM $3",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(key)
     .bind(except)
     .execute(connection)

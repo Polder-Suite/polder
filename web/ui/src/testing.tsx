@@ -66,7 +66,7 @@ export async function choose(user: { click: (element: Element) => Promise<void> 
 
 export const TEST_SESSION: Session = {
   product: 'Polder On-call',
-  workspace: { name: 'Acme' },
+  organisation: { name: 'Acme' },
   person: { key: 'noor', name: 'Noor Bakker' },
   permissions: ['people:read', 'people:write'],
   products: [],

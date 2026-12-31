@@ -76,9 +76,9 @@ async fn find_target(
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
-         WHERE p.workspace_id = $1 AND p.key = $2",
+         WHERE p.organisation_id = $1 AND p.key = $2",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(key)
     .fetch_optional(connection)
     .await?;
@@ -173,11 +173,11 @@ async fn without_github(State(pool): State<PgPool>, actor: Actor) -> Result<Json
     let items: Vec<WithoutGitHub> = sqlx::query_as(
         "SELECT p.key FROM people p
          JOIN local_accounts a ON a.person_id = p.id
-         WHERE p.workspace_id = $1
+         WHERE p.organisation_id = $1
            AND NOT EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id)
          ORDER BY p.key",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .fetch_all(&pool)
     .await?;
     Ok(Json(json!({ "items": items, "next_cursor": null })))
@@ -222,7 +222,7 @@ struct Secret {
 
 #[derive(sqlx::FromRow)]
 struct Link {
-    workspace: String,
+    organisation: String,
     key: String,
     name: String,
     expires_at: DateTime<Utc>,
@@ -230,10 +230,10 @@ struct Link {
 
 async fn find_link(pool: &PgPool, hash: &[u8]) -> Result<Option<Link>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT w.name AS workspace, p.key, p.name, l.expires_at
+        "SELECT o.name AS organisation, p.key, p.name, l.expires_at
          FROM sign_in_links l
          JOIN people p ON p.id = l.person_id
-         JOIN workspaces w ON w.id = p.workspace_id
+         JOIN organisations o ON o.id = p.organisation_id
          WHERE l.hash = $1 AND l.expires_at > now()",
     )
     .bind(hash)
@@ -266,7 +266,7 @@ async fn look_up(
         return not_valid(&sign_in);
     };
     Ok(Json(json!({
-        "workspace": { "name": link.workspace },
+        "organisation": { "name": link.organisation },
         "person": { "key": link.key, "name": link.name },
         "expires_at": link.expires_at,
     }))

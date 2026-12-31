@@ -131,7 +131,7 @@ describe('the sign-in settings', () => {
       'GET /v1/hub': settings(null),
       'PUT /v1/hub/everyone': { status: 204 },
     });
-    await user.click(await screen.findByLabelText('Everybody in your workspace gets in'));
+    await user.click(await screen.findByLabelText('Everybody in your organisation gets in'));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved.');
     expect(last(calls, 'PUT')!.body).toEqual({ permissions: ['people:read'] });
@@ -144,7 +144,7 @@ describe('the sign-in settings', () => {
       'GET /v1/hub': settings(['people:read']),
       'PUT /v1/hub/everyone': { status: 500, body: { code: 'broken', title: 'Not saved', fix: 'Try again' } },
     });
-    await user.click(await screen.findByLabelText('Everybody in your workspace gets in'));
+    await user.click(await screen.findByLabelText('Everybody in your organisation gets in'));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Not saved');
     expect(screen.queryByText('Saved.')).toBeNull();

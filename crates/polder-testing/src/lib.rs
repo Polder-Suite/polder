@@ -35,13 +35,13 @@ pub struct Answer {
 }
 
 impl Api {
-    /// A workspace with Noor and Eva, an agent for Noor and a monitoring tool.
+    /// An organisation with Noor and Eva, an agent for Noor and a monitoring tool.
     pub async fn new(product: &'static Product, pool: PgPool) -> Self {
         polder_core::database::migrate(&pool, (product.migrations)())
             .await
             .unwrap();
-        for (id, name) in [("wsp_1", "acme"), ("wsp_2", "other")] {
-            sqlx::query("INSERT INTO workspaces (id, name) VALUES ($1, $2)")
+        for (id, name) in [("org_1", "acme"), ("org_2", "other")] {
+            sqlx::query("INSERT INTO organisations (id, name) VALUES ($1, $2)")
                 .bind(id)
                 .bind(name)
                 .execute(&pool)
@@ -49,7 +49,7 @@ impl Api {
                 .unwrap();
             for key in ["noor", "eva"] {
                 sqlx::query(
-                    "INSERT INTO people (id, workspace_id, key, name) VALUES ($1, $2, $3, $3)",
+                    "INSERT INTO people (id, organisation_id, key, name) VALUES ($1, $2, $3, $3)",
                 )
                 .bind(format!("per_{id}_{key}"))
                 .bind(id)
@@ -62,7 +62,7 @@ impl Api {
         Self {
             noor: token(
                 &pool,
-                "wsp_1",
+                "org_1",
                 ActorKind::Person,
                 Some("noor"),
                 product.permissions,
@@ -70,7 +70,7 @@ impl Api {
             .await,
             eva: token(
                 &pool,
-                "wsp_1",
+                "org_1",
                 ActorKind::Person,
                 Some("eva"),
                 product.permissions,
@@ -78,7 +78,7 @@ impl Api {
             .await,
             agent: token(
                 &pool,
-                "wsp_1",
+                "org_1",
                 ActorKind::Agent,
                 Some("noor"),
                 product.permissions,
@@ -86,7 +86,7 @@ impl Api {
             .await,
             service: token(
                 &pool,
-                "wsp_1",
+                "org_1",
                 ActorKind::Service,
                 None,
                 product.permissions,
@@ -179,14 +179,14 @@ async fn answer(router: &Router, request: Request<Body>) -> Answer {
 
 pub async fn token(
     pool: &PgPool,
-    workspace_id: &str,
+    organisation_id: &str,
     kind: ActorKind,
     person_key: Option<&str>,
     permissions: &[&str],
 ) -> String {
     let permissions: Vec<String> = permissions.iter().map(|p| (*p).to_owned()).collect();
     let new = NewToken {
-        workspace_id,
+        organisation_id,
         name: "test",
         kind,
         person_key,
@@ -200,9 +200,9 @@ pub async fn token(
 pub async fn session(pool: &PgPool, person_id: &str) -> String {
     let secret = auth::new_secret().unwrap();
     let made = sqlx::query(
-        "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions,
+        "INSERT INTO tokens (id, organisation_id, name, hash, kind, person_key, permissions,
             is_session, expires_at)
-         SELECT $1, workspace_id, 'Browser session', $2, 'person', key, '{}', true,
+         SELECT $1, organisation_id, 'Browser session', $2, 'person', key, '{}', true,
             now() + interval '30 days'
          FROM people WHERE id = $3",
     )
@@ -214,4 +214,97 @@ pub async fn session(pool: &PgPool, person_id: &str) -> String {
     .unwrap();
     assert_eq!(made.rows_affected(), 1);
     secret
+}
+
+/// The API token and the session of Noor in [`before_organisations`].
+pub const OLD_TOKEN: &str = "old-token";
+pub const OLD_SESSION: &str = "old-session";
+
+/// The tables as they were when an organisation was still called a workspace: core up to
+/// 0006 and the product up to `last`. In them is the workspace "old" with Noor, who has an
+/// account, a token, a session and a link with Hub, and then what `data` adds.
+pub async fn before_organisations(pool: &PgPool, product: &Product, last: i64, data: &'static str) {
+    let mut core = sqlx::migrate!("../polder-core/migrations");
+    core.set_ignore_missing(true);
+    core.run_to(6, pool).await.unwrap();
+    let mut own = (product.migrations)();
+    own.set_ignore_missing(true);
+    own.run_to(last, pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO workspaces (id, name) VALUES ('wsp_old', 'old');
+         INSERT INTO people (id, workspace_id, key, name)
+             VALUES ('per_old', 'wsp_old', 'noor', 'Noor');
+         INSERT INTO local_accounts (person_id) VALUES ('per_old');
+         INSERT INTO hub_workspaces (hub_workspace_id, workspace_id) VALUES ('wsp_hub', 'wsp_old');
+         INSERT INTO linked_people (subject, person_id) VALUES ('per_hub', 'per_old');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for (id, secret, is_session) in [
+        ("tok_old", OLD_TOKEN, false),
+        ("tok_session", OLD_SESSION, true),
+    ] {
+        sqlx::query(
+            "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions,
+                is_session, expires_at)
+             VALUES ($1, 'wsp_old', 'old', $2, 'person', 'noor', $3, $4, now() + interval '1 day')",
+        )
+        .bind(id)
+        .bind(auth::hash(secret))
+        .bind(product.permissions)
+        .bind(is_session)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    sqlx::raw_sql(
+        "INSERT INTO audit_log (workspace_id, token_id, actor_kind, person_key, action, target,
+             details)
+         VALUES ('wsp_old', 'tok_old', 'person', 'noor', 'person.saved', 'noor', '{}')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(data).execute(pool).await.unwrap();
+}
+
+/// After the upgrade the token and the session from before still work, and what core
+/// had is under the new names.
+pub async fn assert_organisation_kept(product: &Product, api: &Api) {
+    let token = api
+        .send(OLD_TOKEN, "GET", "/v1/session", &[], Value::Null)
+        .await;
+    let cookie = format!("{}={OLD_SESSION}", product.command);
+    let headers = [("cookie", cookie.as_str())];
+    let session = send(&api.router, "GET", "/v1/session", &headers, Value::Null).await;
+    for answer in [token, session] {
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.body["organisation"]["name"], "old");
+        assert_eq!(answer.body["person"]["name"], "Noor");
+    }
+    let found: (String, String, i64) = sqlx::query_as(
+        "SELECT h.organisation_id, p.key,
+             (SELECT count(*) FROM audit_log a WHERE a.organisation_id = h.organisation_id)
+         FROM hub_organisations h
+         JOIN people p ON p.organisation_id = h.organisation_id
+         JOIN linked_people l ON l.person_id = p.id
+         WHERE h.hub_organisation_id = 'wsp_hub'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(found, ("wsp_old".to_owned(), "noor".to_owned(), 1));
+    let old_names: Vec<String> = sqlx::query_scalar(
+        "SELECT relname::text FROM pg_class
+         WHERE relnamespace = 'public'::regnamespace AND relname LIKE '%workspace%'
+         UNION ALL SELECT conname::text FROM pg_constraint
+         WHERE connamespace = 'public'::regnamespace AND conname LIKE '%workspace%'
+         UNION ALL SELECT column_name::text FROM information_schema.columns
+         WHERE table_schema = 'public' AND column_name LIKE '%workspace%'",
+    )
+    .fetch_all(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(old_names, Vec::<String>::new());
 }

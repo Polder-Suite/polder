@@ -14,9 +14,9 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use super::{
-    Hub, HubWorkspace,
+    Hub, HubOrganisation,
     access::{find_known, save_link},
-    find_workspace,
+    find_organisation,
     openid::{self, Secrets, Who},
     outgoing::Failure,
 };
@@ -231,12 +231,12 @@ async fn finish(
 /// Someone new here, who may be somebody else than a person with the same key.
 async fn add_account(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     who: &Who,
     permissions: &Permissions,
 ) -> Result<(String, String), ApiError> {
     let (person_id, key) =
-        people::add_with_free_key(connection, workspace_id, &who.login, &who.name).await?;
+        people::add_with_free_key(connection, organisation_id, &who.login, &who.name).await?;
     sqlx::query("INSERT INTO local_accounts (person_id, permissions) VALUES ($1, $2)")
         .bind(&person_id)
         .bind(permissions)
@@ -253,21 +253,25 @@ fn no_access() -> ApiError {
     )
 }
 
-/// The workspace here for the one in Hub, made at the first sign-in from it. A workspace
+/// The organisation here for the one in Hub, made at the first sign-in from it. An organisation
 /// with the same name is never taken over, because anybody can choose a name in Hub.
-async fn local_workspace(pool: &PgPool, product: &Product, who: &Who) -> Result<String, ApiError> {
-    if let Some(found) = find_workspace(pool, &who.workspace_id).await? {
-        return Ok(found.workspace_id);
+async fn local_organisation(
+    pool: &PgPool,
+    product: &Product,
+    who: &Who,
+) -> Result<String, ApiError> {
+    if let Some(found) = find_organisation(pool, &who.organisation_id).await? {
+        return Ok(found.organisation_id);
     }
     let mut transaction = pool.begin().await?;
     // Of two people who do this at once, the second waits here and finds it.
-    sqlx::query("LOCK TABLE hub_workspaces IN SHARE ROW EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE hub_organisations IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *transaction)
         .await?;
-    if let Some(found) = find_workspace(&mut *transaction, &who.workspace_id).await? {
-        return Ok(found.workspace_id);
+    if let Some(found) = find_organisation(&mut *transaction, &who.organisation_id).await? {
+        return Ok(found.organisation_id);
     }
-    let workspace_id = add_workspace(&mut transaction, who.workspace.trim()).await?;
+    let organisation_id = add_organisation(&mut transaction, who.organisation.trim()).await?;
     // Everything but who gets in and who is here.
     let everyone: Vec<&str> = product
         .permissions
@@ -276,38 +280,38 @@ async fn local_workspace(pool: &PgPool, product: &Product, who: &Who) -> Result<
         .filter(|permission| ![accounts::MANAGE, "people:write"].contains(permission))
         .collect();
     sqlx::query(
-        "INSERT INTO hub_workspaces (hub_workspace_id, workspace_id, everyone_permissions)
+        "INSERT INTO hub_organisations (hub_organisation_id, organisation_id, everyone_permissions)
          VALUES ($1, $2, $3)",
     )
-    .bind(&who.workspace_id)
-    .bind(&workspace_id)
+    .bind(&who.organisation_id)
+    .bind(&organisation_id)
     .bind((!everyone.is_empty()).then_some(everyone))
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
-    Ok(workspace_id)
+    Ok(organisation_id)
 }
 
 /// A new one, with a number after the name when the name is taken.
-async fn add_workspace(connection: &mut PgConnection, name: &str) -> Result<String, ApiError> {
-    let workspace_id = id::new("wsp");
+async fn add_organisation(connection: &mut PgConnection, name: &str) -> Result<String, ApiError> {
+    let organisation_id = id::new("org");
     for number in 1..10_000 {
         let name = match number {
             1 => name.to_owned(),
             _ => format!("{name} {number}"),
         };
         let added = sqlx::query(
-            "INSERT INTO workspaces (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
+            "INSERT INTO organisations (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
         )
-        .bind(&workspace_id)
+        .bind(&organisation_id)
         .bind(&name)
         .execute(&mut *connection)
         .await?;
         if added.rows_affected() == 1 {
-            return Ok(workspace_id);
+            return Ok(organisation_id);
         }
     }
-    Err(ApiError::internal("no free name for a workspace"))
+    Err(ApiError::internal("no free name for an organisation"))
 }
 
 /// A new session for whoever Hub says this is. Someone known keeps their permissions.
@@ -316,34 +320,34 @@ async fn sign_in_as(
     sign_in: &SignIn,
     who: &Who,
 ) -> Result<(Actor, String), ApiError> {
-    let workspace_id = local_workspace(pool, sign_in.product, who).await?;
+    let organisation_id = local_organisation(pool, sign_in.product, who).await?;
     let mut transaction = pool.begin().await?;
     // Of two sign-ins of one new person, the second waits here and finds them.
-    accounts::lock(&mut transaction, &workspace_id).await?;
+    accounts::lock(&mut transaction, &organisation_id).await?;
     let (account, key, added) = match find_known(&mut transaction, &who.subject).await? {
         Some(known) => {
-            if !known.has_account || known.is_blocked || known.workspace_id != workspace_id {
+            if !known.has_account || known.is_blocked || known.organisation_id != organisation_id {
                 return Err(no_access());
             }
             let account = Account {
                 person_id: known.person_id,
-                workspace_id,
+                organisation_id,
                 permissions: known.permissions,
             };
             (account, known.key, false)
         }
         None => {
             // Read now that nobody else can change it.
-            let found = find_workspace(&mut *transaction, &who.workspace_id).await?;
+            let found = find_organisation(&mut *transaction, &who.organisation_id).await?;
             let permissions = found
                 .and_then(|found| permissions_of_new(&found, who))
                 .ok_or_else(no_access)?;
             let (person_id, key) =
-                add_account(&mut transaction, &workspace_id, who, &permissions).await?;
+                add_account(&mut transaction, &organisation_id, who, &permissions).await?;
             save_link(&mut transaction, &person_id, &who.subject).await?;
             let account = Account {
                 person_id,
-                workspace_id,
+                organisation_id,
                 permissions,
             };
             (account, key, true)
@@ -360,9 +364,9 @@ async fn sign_in_as(
 }
 
 /// What someone who is not known here gets, or nothing when they do not get in by
-/// themselves. An administrator of their workspace has all permissions, because nobody
+/// themselves. An administrator of their organisation has all permissions, because nobody
 /// else here could give them any.
-fn permissions_of_new(found: &HubWorkspace, who: &Who) -> Option<Permissions> {
+fn permissions_of_new(found: &HubOrganisation, who: &Who) -> Option<Permissions> {
     if who.admin {
         Some(None)
     } else {
@@ -375,11 +379,12 @@ async fn find_administrator(
     connection: &mut PgConnection,
     person_id: &str,
 ) -> Result<Option<(Account, String)>, sqlx::Error> {
-    let workspace_id: String = sqlx::query_scalar("SELECT workspace_id FROM people WHERE id = $1")
-        .bind(person_id)
-        .fetch_one(&mut *connection)
-        .await?;
-    accounts::lock(connection, &workspace_id).await?;
+    let organisation_id: String =
+        sqlx::query_scalar("SELECT organisation_id FROM people WHERE id = $1")
+            .bind(person_id)
+            .fetch_one(&mut *connection)
+            .await?;
+    accounts::lock(connection, &organisation_id).await?;
     let key: Option<String> = sqlx::query_scalar(
         "SELECT p.key FROM people p JOIN local_accounts a ON a.person_id = p.id
          WHERE p.id = $1 AND a.permissions IS NULL",
@@ -389,7 +394,7 @@ async fn find_administrator(
     .await?;
     let account = Account {
         person_id: person_id.to_owned(),
-        workspace_id,
+        organisation_id,
         permissions: None,
     };
     Ok(key.map(|key| (account, key)))

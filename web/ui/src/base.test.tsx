@@ -147,7 +147,7 @@ describe('the path of a product', () => {
       expect(isAppLink(`/${product}/#sign-in`)).toBe(false);
     }
     expect(isAppLink('/people')).toBe(true);
-    expect(isAppLink('/workspaces')).toBe(true);
+    expect(isAppLink('/organisations')).toBe(true);
     expect(isAppLink('//evil.example/')).toBe(false);
 
     const assign = vi.fn();

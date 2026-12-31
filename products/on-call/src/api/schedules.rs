@@ -25,12 +25,12 @@ pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value
     actor.require("schedules:read")?;
     let mut connection = pool.acquire().await?;
     let ids: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM schedules WHERE workspace_id = $1 ORDER BY id")
-            .bind(&actor.workspace_id)
+        sqlx::query_scalar("SELECT id FROM schedules WHERE organisation_id = $1 ORDER BY id")
+            .bind(&actor.organisation_id)
             .fetch_all(&mut *connection)
             .await?;
     let now = Utc::now();
-    let schedules = load(&mut connection, &actor.workspace_id, &ids, now).await?;
+    let schedules = load(&mut connection, &actor.organisation_id, &ids, now).await?;
     let items: Vec<Value> = ids
         .iter()
         .filter_map(|id| {
@@ -72,7 +72,7 @@ pub async fn shifts(
     }
     let mut connection = pool.acquire().await?;
     let ids = std::slice::from_ref(&id);
-    let schedules = load(&mut connection, &actor.workspace_id, ids, from).await?;
+    let schedules = load(&mut connection, &actor.organisation_id, ids, from).await?;
     let (rotation, overrides) = schedules.get(&id).ok_or_else(|| unknown(&id))?;
     let items = plan(rotation, overrides, from, until);
     Ok(Json(json!({ "items": items, "next_cursor": null })))
@@ -85,9 +85,9 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("schedules:read")?;
     let (rotation, version): (Jsonb<Rotation>, i32) = sqlx::query_as(
-        "SELECT rotation, version FROM schedules WHERE workspace_id = $1 AND id = $2",
+        "SELECT rotation, version FROM schedules WHERE organisation_id = $1 AND id = $2",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&id)
     .fetch_optional(&pool)
     .await?
@@ -120,22 +120,22 @@ pub async fn put(
     check_year(rotation.starts_on.year())?;
 
     let mut transaction = pool.begin().await?;
-    check_people(&mut transaction, &actor.workspace_id, &rotation.people).await?;
+    check_people(&mut transaction, &actor.organisation_id, &rotation.people).await?;
     let current: Option<i32> = sqlx::query_scalar(
-        "SELECT version FROM schedules WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT version FROM schedules WHERE organisation_id = $1 AND id = $2 FOR UPDATE",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&id)
     .fetch_optional(&mut *transaction)
     .await?;
     check_version(&headers, current)?;
     let version: i32 = sqlx::query_scalar(
-        "INSERT INTO schedules AS s (workspace_id, id, rotation) VALUES ($1, $2, $3)
-         ON CONFLICT (workspace_id, id)
+        "INSERT INTO schedules AS s (organisation_id, id, rotation) VALUES ($1, $2, $3)
+         ON CONFLICT (organisation_id, id)
          DO UPDATE SET rotation = excluded.rotation, version = s.version + 1
          RETURNING version",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&id)
     .bind(Jsonb(&rotation))
     .fetch_one(&mut *transaction)
@@ -178,21 +178,21 @@ pub async fn add_override(
     check_year(new.until.year())?;
     let mut transaction = pool.begin().await?;
     let exists: Option<i32> =
-        sqlx::query_scalar("SELECT 1 FROM schedules WHERE workspace_id = $1 AND id = $2")
-            .bind(&actor.workspace_id)
+        sqlx::query_scalar("SELECT 1 FROM schedules WHERE organisation_id = $1 AND id = $2")
+            .bind(&actor.organisation_id)
             .bind(&schedule)
             .fetch_optional(&mut *transaction)
             .await?;
     exists.ok_or_else(|| unknown(&schedule))?;
     let people = std::slice::from_ref(&new.person);
-    check_people(&mut transaction, &actor.workspace_id, people).await?;
+    check_people(&mut transaction, &actor.organisation_id, people).await?;
     let id = id::new("ovr");
     sqlx::query(
-        "INSERT INTO overrides (id, workspace_id, schedule_id, person_key, starts_at, ends_at)
+        "INSERT INTO overrides (id, organisation_id, schedule_id, person_key, starts_at, ends_at)
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(&id)
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&schedule)
     .bind(&new.person)
     .bind(new.from)
@@ -223,10 +223,10 @@ pub async fn remove_override(
     actor.refuse_agent()?;
     let mut transaction = pool.begin().await?;
     let (person, from, until): (String, DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
-        "DELETE FROM overrides WHERE workspace_id = $1 AND schedule_id = $2 AND id = $3
+        "DELETE FROM overrides WHERE organisation_id = $1 AND schedule_id = $2 AND id = $3
          RETURNING person_key, starts_at, ends_at",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&schedule)
     .bind(&id)
     .fetch_optional(&mut *transaction)
@@ -268,14 +268,14 @@ struct OverrideRow {
 
 pub async fn load(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     ids: &[String],
     after: DateTime<Utc>,
 ) -> Result<Schedules, sqlx::Error> {
     let rotations: Vec<(String, Jsonb<Rotation>)> = sqlx::query_as(
-        "SELECT id, rotation FROM schedules WHERE workspace_id = $1 AND id = ANY($2)",
+        "SELECT id, rotation FROM schedules WHERE organisation_id = $1 AND id = ANY($2)",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(ids)
     .fetch_all(&mut *connection)
     .await?;
@@ -285,9 +285,9 @@ pub async fn load(
         .collect();
     let overrides: Vec<OverrideRow> = sqlx::query_as(
         "SELECT id, schedule_id, person_key, starts_at, ends_at FROM overrides
-         WHERE workspace_id = $1 AND schedule_id = ANY($2) AND ends_at > $3 ORDER BY number",
+         WHERE organisation_id = $1 AND schedule_id = ANY($2) AND ends_at > $3 ORDER BY number",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(ids)
     .bind(after)
     .fetch_all(connection)

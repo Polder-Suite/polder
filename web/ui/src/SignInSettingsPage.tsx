@@ -11,7 +11,7 @@ import { useData } from './useData';
 
 /** The body of `GET /v1/hub`. */
 interface Settings {
-  /** What everybody in the workspace may do here. Null when they need to be given access. */
+  /** What everybody in the organisation may do here. Null when they need to be given access. */
   everyone_permissions: string[] | null;
 }
 
@@ -48,7 +48,7 @@ function Everyone({ current, onChanged }: { current: string[] | null; onChanged:
       {error !== undefined && <ErrorState error={error} />}
       <form className="pl-stack" onSubmit={onSubmit} onChange={() => setSaved(false)}>
         <Checkbox
-          label="Everybody in your workspace gets in"
+          label="Everybody in your organisation gets in"
           hint="Someone new gets an account here at their first sign-in. Without this, give people access on the People page."
           checked={on}
           onChange={(event) => setOn(event.target.checked)}

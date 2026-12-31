@@ -42,10 +42,10 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
         "SELECT p.key, b.blocked_at
          FROM blocked_people b
          JOIN people p ON p.id = b.person_id
-         WHERE p.workspace_id = $1
+         WHERE p.organisation_id = $1
          ORDER BY p.key",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .fetch_all(&pool)
     .await?;
     Ok(Json(json!({ "items": items, "next_cursor": null })))
@@ -53,7 +53,7 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
 
 async fn check_admin_stays(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     person_id: &str,
     permissions: &Permissions,
 ) -> Result<(), ApiError> {
@@ -68,10 +68,10 @@ async fn check_admin_stays(
             -- Without GitHub they cannot sign in.
             JOIN github_accounts g ON g.person_id = p.id
             LEFT JOIN blocked_people b ON b.person_id = p.id
-            WHERE p.workspace_id = $1 AND p.id <> $2
+            WHERE p.organisation_id = $1 AND p.id <> $2
               AND a.permissions IS NULL AND b.person_id IS NULL)",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(person_id)
     .fetch_one(connection)
     .await?;
@@ -106,7 +106,7 @@ async fn block(
     if target.has_account {
         check_admin_stays(
             &mut transaction,
-            &actor.workspace_id,
+            &actor.organisation_id,
             &target.person_id,
             &target.permissions,
         )
@@ -133,10 +133,10 @@ async fn block(
     // Ends sessions and revokes personal and agent tokens. Service tokens have no person_key.
     let revoked: Vec<bool> = sqlx::query_scalar(
         "UPDATE tokens SET revoked_at = now()
-         WHERE workspace_id = $1 AND person_key = $2 AND revoked_at IS NULL
+         WHERE organisation_id = $1 AND person_key = $2 AND revoked_at IS NULL
          RETURNING is_session",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .fetch_all(&mut *transaction)
     .await?;

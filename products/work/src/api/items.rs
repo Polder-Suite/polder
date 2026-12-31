@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::{Page, cursor, cycles, limited, lock_workspace, nullable, page, projects, required};
+use super::{Page, cursor, cycles, limited, lock_organisation, nullable, page, projects, required};
 use crate::{
     next::Priority,
     rank,
@@ -221,15 +221,15 @@ pub fn unknown(key: &str) -> ApiError {
 
 pub(crate) async fn read(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     key: &str,
 ) -> Result<Row, ApiError> {
     let (project, number) = parse_item_key(key).ok_or_else(|| unknown(key))?;
     let row: Option<Row> = sqlx::query_as(concat!(
         select_items!(),
-        " WHERE i.workspace_id = $1 AND i.project = $2 AND i.number = $3"
+        " WHERE i.organisation_id = $1 AND i.project = $2 AND i.number = $3"
     ))
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(project)
     .bind(number)
     .fetch_optional(connection)
@@ -251,7 +251,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let rows: Vec<Row> = sqlx::query_as(concat!(
         select_items!(),
-        " WHERE i.workspace_id = $1
+        " WHERE i.organisation_id = $1
             AND ($2::text IS NULL OR i.project = $2)
             AND ($3::text IS NULL OR s.grp = $3)
             AND ($4::text IS NULL OR i.status = $4 OR lower(s.name) = lower($4))
@@ -266,7 +266,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
             AND ($11::bigint IS NULL OR i.seq < $11)
           ORDER BY i.seq DESC LIMIT $12"
     ))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(filter.project)
     .bind(filter.status_group.map(Group::as_str))
     .bind(filter.status)
@@ -293,7 +293,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
 /// The cards of one column in order, without descriptions, and how many there are.
 pub(crate) async fn column(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     project: &str,
     status: &str,
     cycle: Option<&str>,
@@ -301,12 +301,12 @@ pub(crate) async fn column(
 ) -> Result<(Vec<Value>, i64), sqlx::Error> {
     macro_rules! in_column {
         () => {
-            " WHERE i.workspace_id = $1 AND i.project = $2 AND i.status = $3
+            " WHERE i.organisation_id = $1 AND i.project = $2 AND i.status = $3
                 AND ($4::text IS NULL OR i.cycle = $4 OR ($4 = 'none' AND i.cycle IS NULL))"
         };
     }
     let total: i64 = sqlx::query_scalar(concat!("SELECT count(*) FROM items i", in_column!()))
-        .bind(workspace_id)
+        .bind(organisation_id)
         .bind(project)
         .bind(status)
         .bind(cycle)
@@ -317,7 +317,7 @@ pub(crate) async fn column(
         in_column!(),
         " ORDER BY i.rank LIMIT $5"
     ))
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(project)
     .bind(status)
     .bind(cycle)
@@ -347,10 +347,10 @@ pub(crate) async fn remember(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO item_history
-            (workspace_id, project, number, at, person_key, actor, kind, changes)
+            (organisation_id, project, number, at, person_key, actor, kind, changes)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(project)
     .bind(number)
     .bind(Utc::now())
@@ -373,16 +373,16 @@ fn changer(actor: &Actor) -> Result<(), ApiError> {
 /// The id and name of a status, asked for by id or name.
 async fn find_status(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     project: &str,
     asked: &str,
 ) -> Result<(String, String), ApiError> {
     let found: Option<(String, String)> = sqlx::query_as(
         "SELECT id, name FROM statuses
-         WHERE workspace_id = $1 AND project = $2 AND (id = $3 OR lower(name) = lower($3))
+         WHERE organisation_id = $1 AND project = $2 AND (id = $3 OR lower(name) = lower($3))
          ORDER BY id <> $3 LIMIT 1",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(project)
     .bind(asked.trim())
     .fetch_optional(connection)
@@ -405,7 +405,7 @@ async fn assignee_of(
     }
     check_people(
         connection,
-        &actor.workspace_id,
+        &actor.organisation_id,
         std::slice::from_ref(&asked),
     )
     .await?;
@@ -416,7 +416,7 @@ async fn assignee_of(
 /// service Work does not know: there is no list of services here.
 async fn services_of(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     asked: Vec<String>,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<String>, ApiError> {
@@ -441,9 +441,9 @@ async fn services_of(
     let new: Vec<String> = sqlx::query_scalar(
         "SELECT asked FROM unnest($2::text[]) AS asked
          WHERE NOT EXISTS
-            (SELECT 1 FROM items WHERE workspace_id = $1 AND asked = ANY(services))",
+            (SELECT 1 FROM items WHERE organisation_id = $1 AND asked = ANY(services))",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(&services)
     .fetch_all(connection)
     .await?;
@@ -465,14 +465,14 @@ fn description_of(text: Option<String>) -> Result<Option<String>, ApiError> {
 /// The rank after the last card of a column.
 async fn last_rank(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     project: &str,
     status: &str,
 ) -> Result<i64, ApiError> {
     let last: Option<i64> = sqlx::query_scalar(
-        "SELECT max(rank) FROM items WHERE workspace_id = $1 AND project = $2 AND status = $3",
+        "SELECT max(rank) FROM items WHERE organisation_id = $1 AND project = $2 AND status = $3",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(project)
     .bind(status)
     .fetch_one(connection)
@@ -480,18 +480,18 @@ async fn last_rank(
     rank::between(last, None).ok_or_else(|| ApiError::internal("a column has no room left"))
 }
 
-/// The caller holds the lock of the workspace.
+/// The caller holds the lock of the organisation.
 pub(crate) async fn create(
     connection: &mut PgConnection,
     actor: &Actor,
     new: NewItem,
 ) -> Result<Saved, ApiError> {
     actor.require("items:write")?;
-    let workspace = &actor.workspace_id;
+    let organisation = &actor.organisation_id;
     let title = required("title", &new.title, 200)?;
     let description = description_of(new.description)?;
     let project = new.project;
-    projects::read(connection, workspace, &project)
+    projects::read(connection, organisation, &project)
         .await?
         .ok_or_else(|| projects::unknown(&project))?;
     let mut warnings = Vec::new();
@@ -509,19 +509,19 @@ pub(crate) async fn create(
         None => None,
     };
     let services = new.services.unwrap_or_default();
-    let services = services_of(connection, workspace, services, &mut warnings).await?;
+    let services = services_of(connection, organisation, services, &mut warnings).await?;
     if let Some(cycle) = &new.cycle {
-        cycles::check_open(connection, workspace, &project, cycle).await?;
+        cycles::check_open(connection, organisation, &project, cycle).await?;
     }
     let (status, status_name) = match &new.status {
-        Some(asked) => find_status(connection, workspace, &project, asked).await?,
+        Some(asked) => find_status(connection, organisation, &project, asked).await?,
         None => {
             sqlx::query_as(
                 "SELECT id, name FROM statuses
-                 WHERE workspace_id = $1 AND project = $2 AND grp = 'todo'
+                 WHERE organisation_id = $1 AND project = $2 AND grp = 'todo'
                  ORDER BY position LIMIT 1",
             )
-            .bind(workspace)
+            .bind(organisation)
             .bind(&project)
             .fetch_one(&mut *connection)
             .await?
@@ -529,23 +529,23 @@ pub(crate) async fn create(
     };
     let number: i32 = sqlx::query_scalar(
         "UPDATE projects SET last_item = last_item + 1
-         WHERE workspace_id = $1 AND key = $2 RETURNING last_item",
+         WHERE organisation_id = $1 AND key = $2 RETURNING last_item",
     )
-    .bind(workspace)
+    .bind(organisation)
     .bind(&project)
     .fetch_one(&mut *connection)
     .await?;
-    let rank = last_rank(connection, workspace, &project, &status).await?;
+    let rank = last_rank(connection, organisation, &project, &status).await?;
     let kind = new.kind.unwrap_or(Kind::Task);
     let priority = new.priority.unwrap_or(Priority::Medium);
     let now = Utc::now();
     sqlx::query(
         "INSERT INTO items
-            (workspace_id, project, number, type, title, description, priority, assignee,
+            (organisation_id, project, number, type, title, description, priority, assignee,
              services, cycle, status, rank, created_by, created_actor, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)",
     )
-    .bind(workspace)
+    .bind(organisation)
     .bind(&project)
     .bind(number)
     .bind(kind.as_str())
@@ -586,7 +586,7 @@ pub(crate) async fn create(
     .await?;
     let key = format!("{project}-{number}");
     audit::record(connection, actor, "item.created", &key, json!({})).await?;
-    let item = read(connection, workspace, &key).await?.into();
+    let item = read(connection, organisation, &key).await?.into();
     Ok(Saved { item, warnings })
 }
 
@@ -607,7 +607,7 @@ fn not_null<T>(field: &str, value: Option<T>) -> Result<T, ApiError> {
 }
 
 /// Changes fields, and the status when `status` is given, which puts the item at
-/// the end of that column. The caller holds the lock of the workspace and has
+/// the end of that column. The caller holds the lock of the organisation and has
 /// checked the version.
 pub(crate) async fn change(
     connection: &mut PgConnection,
@@ -617,8 +617,8 @@ pub(crate) async fn change(
     status: Option<&str>,
 ) -> Result<Saved, ApiError> {
     changer(actor)?;
-    let workspace = &actor.workspace_id;
-    let old = read(connection, workspace, key).await?;
+    let organisation = &actor.organisation_id;
+    let old = read(connection, organisation, key).await?;
     let mut after = old.clone();
     let mut warnings = Vec::new();
     if let Some(kind) = new.kind {
@@ -641,20 +641,20 @@ pub(crate) async fn change(
     }
     if let Some(services) = new.services {
         let services = services.unwrap_or_default();
-        after.services = services_of(connection, workspace, services, &mut warnings).await?;
+        after.services = services_of(connection, organisation, services, &mut warnings).await?;
     }
     if let Some(cycle) = new.cycle {
         if let Some(cycle) = &cycle
             && old.cycle.as_ref() != Some(cycle)
         {
-            cycles::check_open(connection, workspace, &old.project, cycle).await?;
+            cycles::check_open(connection, organisation, &old.project, cycle).await?;
         }
         after.cycle = cycle;
     }
     if let Some(asked) = status {
-        let (id, name) = find_status(connection, workspace, &old.project, asked).await?;
+        let (id, name) = find_status(connection, organisation, &old.project, asked).await?;
         if id != old.status_id {
-            after.rank = last_rank(connection, workspace, &old.project, &id).await?;
+            after.rank = last_rank(connection, organisation, &old.project, &id).await?;
             after.status_id = id;
             after.status = name;
         }
@@ -698,9 +698,9 @@ pub(crate) async fn change(
             "UPDATE items SET type = $4, title = $5, description = $6, priority = $7,
                  assignee = $8, services = $9, cycle = $10, status = $11, rank = $12,
                  updated_at = $13, version = version + 1
-             WHERE workspace_id = $1 AND project = $2 AND number = $3",
+             WHERE organisation_id = $1 AND project = $2 AND number = $3",
         )
-        .bind(workspace)
+        .bind(organisation)
         .bind(&old.project)
         .bind(old.number)
         .bind(&after.kind)
@@ -734,29 +734,29 @@ pub(crate) async fn change(
         )
         .await?;
     }
-    let item = read(connection, workspace, key).await?.into();
+    let item = read(connection, organisation, key).await?.into();
     Ok(Saved { item, warnings })
 }
 
 /// The numbers and ranks of a column in order.
 async fn ranks(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     project: &str,
     status: &str,
 ) -> Result<Vec<(i32, i64)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT number, rank FROM items
-         WHERE workspace_id = $1 AND project = $2 AND status = $3 ORDER BY rank",
+         WHERE organisation_id = $1 AND project = $2 AND status = $3 ORDER BY rank",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(project)
     .bind(status)
     .fetch_all(connection)
     .await
 }
 
-/// Puts a card in an exact place. The caller holds the lock of the workspace
+/// Puts a card in an exact place. The caller holds the lock of the organisation
 /// and has checked the version.
 pub(crate) async fn place(
     connection: &mut PgConnection,
@@ -765,7 +765,7 @@ pub(crate) async fn place(
     to: Move,
 ) -> Result<Item, ApiError> {
     changer(actor)?;
-    let workspace = &actor.workspace_id;
+    let organisation = &actor.organisation_id;
     let places = [
         to.after.is_some(),
         to.before.is_some(),
@@ -778,10 +778,10 @@ pub(crate) async fn place(
             "Send status, and at most one of after, before and position (first or last)",
         ));
     }
-    let old = read(connection, workspace, key).await?;
+    let old = read(connection, organisation, key).await?;
     let project = &old.project;
     let (status, status_name) = match &to.status {
-        Some(asked) => find_status(connection, workspace, project, asked).await?,
+        Some(asked) => find_status(connection, organisation, project, asked).await?,
         None => (old.status_id.clone(), old.status.clone()),
     };
     let same_column = status == old.status_id;
@@ -789,7 +789,7 @@ pub(crate) async fn place(
     if same_column && places == 0 {
         return Ok(old.into());
     }
-    let before_move = ranks(connection, workspace, project, &old.status_id).await?;
+    let before_move = ranks(connection, organisation, project, &old.status_id).await?;
     let old_index = before_move
         .iter()
         .position(|(number, _)| *number == old.number)
@@ -797,7 +797,7 @@ pub(crate) async fn place(
     let mut column = if same_column {
         before_move
     } else {
-        ranks(connection, workspace, project, &status).await?
+        ranks(connection, organisation, project, &status).await?
     };
     column.retain(|(number, _)| *number != old.number);
     let index_of = |anchor: &str| {
@@ -839,10 +839,10 @@ pub(crate) async fn place(
             sqlx::query(
                 "UPDATE items i SET rank = new.rank
                  FROM unnest($3::integer[], $4::bigint[]) AS new (number, rank)
-                 WHERE i.workspace_id = $1 AND i.project = $2 AND i.number = new.number
+                 WHERE i.organisation_id = $1 AND i.project = $2 AND i.number = new.number
                    AND i.number <> $5",
             )
-            .bind(workspace)
+            .bind(organisation)
             .bind(project)
             .bind(&numbers)
             .bind(&ranks)
@@ -856,9 +856,9 @@ pub(crate) async fn place(
         "UPDATE items SET status = $4, rank = $5,
              updated_at = CASE WHEN status = $4 THEN updated_at ELSE $6 END,
              version = CASE WHEN status = $4 THEN version ELSE version + 1 END
-         WHERE workspace_id = $1 AND project = $2 AND number = $3",
+         WHERE organisation_id = $1 AND project = $2 AND number = $3",
     )
-    .bind(workspace)
+    .bind(organisation)
     .bind(project)
     .bind(old.number)
     .bind(&status)
@@ -894,7 +894,7 @@ pub(crate) async fn place(
         json!({ "status": status_name, "position": index + 1 }),
     )
     .await?;
-    Ok(read(connection, workspace, key).await?.into())
+    Ok(read(connection, organisation, key).await?.into())
 }
 
 /// Moves what is not done from one cycle to another, or to the backlog.
@@ -908,11 +908,11 @@ pub(crate) async fn carry_over(
     let mut numbers: Vec<i32> = sqlx::query_scalar(
         "UPDATE items i SET cycle = $4, updated_at = now(), version = version + 1
          FROM statuses s
-         WHERE i.workspace_id = $1 AND i.project = $2 AND i.cycle = $3
+         WHERE i.organisation_id = $1 AND i.project = $2 AND i.cycle = $3
            AND s.id = i.status AND s.grp <> 'done'
          RETURNING i.number",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(project)
     .bind(from)
     .bind(to)
@@ -944,7 +944,7 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("items:read")?;
     let mut connection = pool.acquire().await?;
-    let item = Item::from(read(&mut connection, &actor.workspace_id, &key).await?);
+    let item = Item::from(read(&mut connection, &actor.organisation_id, &key).await?);
     Ok((etag(item.version), Json(item)))
 }
 
@@ -954,7 +954,7 @@ pub async fn post(
     Body(new): Body<NewItem>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let saved = create(&mut transaction, &actor, new).await?;
     transaction.commit().await?;
     Ok((StatusCode::CREATED, etag(saved.item.version), Json(saved)))
@@ -969,8 +969,8 @@ pub async fn patch(
 ) -> Result<impl IntoResponse, ApiError> {
     changer(&actor)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let current = read(&mut transaction, &actor.workspace_id, &key).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    let current = read(&mut transaction, &actor.organisation_id, &key).await?;
     check_version(&headers, Some(current.version))?;
     let saved = change(&mut transaction, &actor, &key, changes, None).await?;
     transaction.commit().await?;
@@ -986,8 +986,8 @@ pub async fn post_move(
 ) -> Result<impl IntoResponse, ApiError> {
     changer(&actor)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let current = read(&mut transaction, &actor.workspace_id, &key).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    let current = read(&mut transaction, &actor.organisation_id, &key).await?;
     check_version(&headers, Some(current.version))?;
     let item = place(&mut transaction, &actor, &key, to).await?;
     transaction.commit().await?;
@@ -1003,11 +1003,11 @@ pub async fn delete(
     changer(&actor)?;
     actor.refuse_agent()?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let item = read(&mut transaction, &actor.workspace_id, &key).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    let item = read(&mut transaction, &actor.organisation_id, &key).await?;
     check_version(&headers, Some(item.version))?;
-    sqlx::query("DELETE FROM items WHERE workspace_id = $1 AND project = $2 AND number = $3")
-        .bind(&actor.workspace_id)
+    sqlx::query("DELETE FROM items WHERE organisation_id = $1 AND project = $2 AND number = $3")
+        .bind(&actor.organisation_id)
         .bind(&item.project)
         .bind(item.number)
         .execute(&mut *transaction)
@@ -1108,7 +1108,7 @@ async fn run(
         } => {
             changer(actor)?;
             if let Some(version) = version {
-                let current = read(connection, &actor.workspace_id, &key).await?;
+                let current = read(connection, &actor.organisation_id, &key).await?;
                 if current.version != version {
                     return Err(ApiError::new(
                         StatusCode::PRECONDITION_FAILED,
@@ -1175,7 +1175,7 @@ pub async fn batch(
         }
     }
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let mut saved = Vec::new();
     for (index, operation) in operations.into_iter().enumerate() {
         match run(&mut transaction, &actor, operation).await {

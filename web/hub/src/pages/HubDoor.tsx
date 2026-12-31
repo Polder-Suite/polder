@@ -67,7 +67,7 @@ function Wait({ error }: { error: unknown }) {
   return wait === undefined ? null : <p>You can try again in {wait} seconds.</p>;
 }
 
-/** One button. Making a workspace and coming back to one are the same step at GitHub. */
+/** One button. Making an organisation and coming back to one are the same step at GitHub. */
 function LogInScreen(props: { product: DoorProps['product']; name: string; notice?: string; canSignUp: boolean }) {
   const path = usePath();
   const search = useSearch();
@@ -78,10 +78,10 @@ function LogInScreen(props: { product: DoorProps['product']; name: string; notic
   const isSignUp = path === SIGN_UP_PATH;
 
   return (
-    <Gate product={props.product} title={isSignUp && props.canSignUp ? 'Create a workspace' : `Sign in to ${props.name}`}>
+    <Gate product={props.product} title={isSignUp && props.canSignUp ? 'Create an organisation' : `Sign in to ${props.name}`}>
       {props.notice && github.error === undefined && <Banner>{props.notice}</Banner>}
       {isSignUp && !props.canSignUp && (
-        <p>This server does not take new workspaces. Ask a colleague to invite you to theirs.</p>
+        <p>This server does not take new organisations. Ask a colleague to invite you to theirs.</p>
       )}
       {github.error !== undefined && <ErrorState error={github.error} />}
       <Wait error={github.error} />
@@ -93,10 +93,10 @@ function LogInScreen(props: { product: DoorProps['product']; name: string; notic
 
 function SetupScreen(props: { product: DoorProps['product']; name: string; onAlreadyDone: () => void }) {
   const [code, setCode] = useState('');
-  const [workspace, setWorkspace] = useState('');
+  const [organisation, setOrganisation] = useState('');
   const github = useGitHub({
     returnTo: '/',
-    setup: { code: code.trim(), workspace: workspace.trim() },
+    setup: { code: code.trim(), organisation: organisation.trim() },
     onAlreadySetUp: props.onAlreadyDone,
   });
 
@@ -120,10 +120,10 @@ function SetupScreen(props: { product: DoorProps['product']; name: string; onAlr
           required
         />
         <TextField
-          label="Workspace name"
+          label="Organisation name"
           hint="Your company or team."
-          value={workspace}
-          onChange={(event) => setWorkspace(event.target.value)}
+          value={organisation}
+          onChange={(event) => setOrganisation(event.target.value)}
           autoComplete="organization"
           required
         />

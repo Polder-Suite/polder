@@ -9,7 +9,7 @@ use sqlx::PgPool;
 
 const TEXT: &str = "Page the Platform team.\n\n## Roll back\n\nRun `deploy.sh` with the old version.\n\n```sh\n# not a heading\n./deploy.sh v212\n```\n\n## Contacts\n\nCall Noor.\n";
 
-/// A workspace with the space `eng`.
+/// An organisation with the space `eng`.
 async fn docs(pool: PgPool) -> Api {
     let api = Api::new(&PRODUCT, pool).await;
     let space = api
@@ -814,7 +814,7 @@ async fn permissions_are_checked(pool: PgPool) {
     let api = docs(pool).await;
     let id = create(&api, json!({ "body": TEXT })).await;
     let suggestion = suggested(&api, &id, edit("Noor", "Eva")).await;
-    let none = token(&api.pool, "wsp_1", ActorKind::Person, Some("noor"), &[]).await;
+    let none = token(&api.pool, "org_1", ActorKind::Person, Some("noor"), &[]).await;
     let mut all = calls(&id, &suggestion);
     for path in [
         "/v1/spaces",
@@ -844,7 +844,7 @@ async fn permissions_are_checked(pool: PgPool) {
     // Reading does not allow writing.
     let reader = token(
         &api.pool,
-        "wsp_1",
+        "org_1",
         ActorKind::Person,
         Some("noor"),
         &["pages:read", "spaces:read"],
@@ -874,7 +874,7 @@ fn tools(id: &str) -> [(&'static str, Value); 5] {
 }
 
 #[sqlx::test(migrations = false)]
-async fn another_workspace_sees_and_touches_nothing(pool: PgPool) {
+async fn another_organisation_sees_and_touches_nothing(pool: PgPool) {
     let api = docs(pool).await;
     let fields = json!({ "body": TEXT, "kind": "runbook", "services": ["checkout-api"] });
     let id = create(&api, fields).await;
@@ -882,7 +882,7 @@ async fn another_workspace_sees_and_touches_nothing(pool: PgPool) {
     let before = page(&api, &id).await;
     let other = token(
         &api.pool,
-        "wsp_2",
+        "org_2",
         ActorKind::Person,
         Some("noor"),
         PRODUCT.permissions,

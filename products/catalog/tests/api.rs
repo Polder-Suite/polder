@@ -285,7 +285,7 @@ async fn changes_come_newest_first(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_workspace_cannot_see_or_change_another(pool: PgPool) {
+async fn a_organisation_cannot_see_or_change_another(pool: PgPool) {
     let api = catalog(pool).await;
     ok(&api, "/v1/services/web", json!({ "name": "Ours" })).await;
     api.post(
@@ -296,7 +296,7 @@ async fn a_workspace_cannot_see_or_change_another(pool: PgPool) {
     .await;
     let other = token(
         &api.pool,
-        "wsp_2",
+        "org_2",
         ActorKind::Person,
         Some("noor"),
         PRODUCT.permissions,

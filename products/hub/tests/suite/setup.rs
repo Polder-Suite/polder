@@ -16,7 +16,7 @@ impl Site {
     async fn count(&self, table: &'static str) -> i64 {
         sqlx::query_scalar(match table {
             "people" => "SELECT count(*) FROM people",
-            _ => "SELECT count(*) FROM workspaces",
+            _ => "SELECT count(*) FROM organisations",
         })
         .fetch_one(&self.pool)
         .await
@@ -36,7 +36,7 @@ async fn setup_works_once(pool: PgPool) {
     let answer = site.set_up().await;
     let session = json!({
         "product": "Polder Hub",
-        "workspace": { "name": "acme" },
+        "organisation": { "name": "acme" },
         "person": { "key": "noor", "name": "noor" },
         "permissions": PRODUCT.permissions,
         "products": [],
@@ -80,11 +80,11 @@ async fn only_one_of_two_setups_at_once_wins(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn setup_uses_the_workspace_and_person_that_exist(pool: PgPool) {
+async fn setup_uses_the_organisation_and_person_that_exist(pool: PgPool) {
     let site = Site::new(pool).await;
     sqlx::raw_sql(
-        "INSERT INTO workspaces (id, name) VALUES ('wsp_1', 'acme');
-         INSERT INTO people (id, workspace_id, key, name) VALUES ('per_1', 'wsp_1', 'noor', 'N');",
+        "INSERT INTO organisations (id, name) VALUES ('org_1', 'acme');
+         INSERT INTO people (id, organisation_id, key, name) VALUES ('per_1', 'org_1', 'noor', 'N');",
     )
     .execute(&site.pool)
     .await
@@ -92,7 +92,7 @@ async fn setup_uses_the_workspace_and_person_that_exist(pool: PgPool) {
     let answer = site.set_up().await;
     assert_eq!(answer.body["person"]["name"], "noor");
     assert_eq!(site.count("people").await, 1);
-    assert_eq!(site.count("workspaces").await, 1);
+    assert_eq!(site.count("organisations").await, 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -119,7 +119,7 @@ async fn a_wrong_setup_code_is_refused(pool: PgPool) {
 async fn setup_explains_mistakes_and_changes_nothing(pool: PgPool) {
     let site = Site::new(pool).await;
     let mut unnamed = site.setup();
-    unnamed["setup"]["workspace"] = json!("  ");
+    unnamed["setup"]["organisation"] = json!("  ");
     let mut both = site.setup();
     both["invitation"] = json!("polder_00");
     for body in [unnamed, both] {
@@ -129,7 +129,7 @@ async fn setup_explains_mistakes_and_changes_nothing(pool: PgPool) {
     // Without the code, GitHub alone does not make the first account.
     let answer = site.github("noor", json!({})).await;
     assert_code(&answer, StatusCode::FORBIDDEN, "sign_up_closed");
-    assert_eq!(site.count("workspaces").await, 0);
+    assert_eq!(site.count("organisations").await, 0);
     site.set_up().await;
 }
 
@@ -138,7 +138,7 @@ async fn before_the_tables_exist_the_server_is_not_ready(pool: PgPool) {
     let sign_in = SignIn::new(&PRODUCT, None);
     sign_in.use_github(GitHub::start().await.1);
     let router = (PRODUCT.router)(pool, sign_in);
-    let setup = json!({ "setup": { "code": "x", "workspace": "acme" } });
+    let setup = json!({ "setup": { "code": "x", "organisation": "acme" } });
     let finish = json!({ "state": "x", "code": "x" });
     for (method, path, body) in [
         ("GET", "/v1/setup", Value::Null),

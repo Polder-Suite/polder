@@ -12,7 +12,7 @@ use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
 
 use super::{
-    List, ListQuery, check_revision, cursor, cut, lock_workspace,
+    List, ListQuery, check_revision, cursor, cut, lock_organisation,
     pages::{self, Full, Why},
     revision_etag,
 };
@@ -64,16 +64,16 @@ pub async fn list(
 ) -> Result<Json<List<Entry>>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    pages::read(&mut connection, &actor.workspace_id, &id).await?;
+    pages::read(&mut connection, &actor.organisation_id, &id).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let entries: Vec<Entry> = sqlx::query_as(concat!(
         "SELECT ",
         entry_columns!(),
         " FROM revisions
-          WHERE workspace_id = $1 AND page = $2 AND ($3::bigint IS NULL OR revision < $3)
+          WHERE organisation_id = $1 AND page = $2 AND ($3::bigint IS NULL OR revision < $3)
           ORDER BY revision DESC LIMIT $4"
     ))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&id)
     .bind(cursor(query.cursor.as_deref())?)
     .bind(limit + 1)
@@ -87,7 +87,7 @@ pub async fn list(
 /// `revision` is the number, such as `41`.
 pub(crate) async fn read(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     page: &str,
     revision: &str,
 ) -> Result<Revision, ApiError> {
@@ -96,9 +96,9 @@ pub(crate) async fn read(
             sqlx::query_as(concat!(
                 "SELECT body, ",
                 entry_columns!(),
-                " FROM revisions WHERE workspace_id = $1 AND page = $2 AND revision = $3"
+                " FROM revisions WHERE organisation_id = $1 AND page = $2 AND revision = $3"
             ))
-            .bind(workspace_id)
+            .bind(organisation_id)
             .bind(page)
             .bind(number)
             .fetch_optional(connection)
@@ -121,7 +121,7 @@ pub async fn get(
 ) -> Result<Json<Revision>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    read(&mut connection, &actor.workspace_id, &id, &revision)
+    read(&mut connection, &actor.organisation_id, &id, &revision)
         .await
         .map(Json)
 }
@@ -135,14 +135,14 @@ pub async fn restore(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("pages:write")?;
-    let workspace = &actor.workspace_id;
+    let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, workspace).await?;
-    let old = pages::read(&mut transaction, workspace, &id).await?;
+    lock_organisation(&mut transaction, organisation).await?;
+    let old = pages::read(&mut transaction, organisation, &id).await?;
     pages::check_editor(&mut transaction, &actor, &old).await?;
     pages::check_not_archived(&old)?;
     check_revision(&headers, old.summary.revision)?;
-    let wanted = read(&mut transaction, workspace, &id, &revision).await?;
+    let wanted = read(&mut transaction, organisation, &id, &revision).await?;
     let mut new = old.clone();
     new.body = wanted.body;
     new.summary.title = wanted.entry.title;

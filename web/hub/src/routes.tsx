@@ -20,7 +20,7 @@ import { HubDoor } from './pages/HubDoor';
 import { INVITATION_PATH, InvitationScreen } from './pages/InvitationScreen';
 import { InviteDialog } from './pages/InviteDialog';
 import { ProductsPage } from './pages/ProductsPage';
-import { WORKSPACES_PATH, WorkspacesPage } from './pages/WorkspacesPage';
+import { ORGANISATIONS_PATH, OrganisationsPage } from './pages/OrganisationsPage';
 import { SIGN_IN_PATH, SIGN_UP_PATH } from './paths';
 
 /** What someone may do in Hub itself. Each product decides what they may do there. */
@@ -105,9 +105,9 @@ export const routes: Route[] = [
 
 export const account: AccountPage[] = [
   {
-    label: 'Workspaces',
-    path: WORKSPACES_PATH,
-    render: () => <WorkspacesPage />,
+    label: 'Organisations',
+    path: ORGANISATIONS_PATH,
+    render: () => <OrganisationsPage />,
   },
 ];
 

@@ -7,7 +7,7 @@ use polder_work::PRODUCT;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-/// A workspace with the project PAY.
+/// An organisation with the project PAY.
 async fn work(pool: PgPool) -> Api {
     let api = Api::new(&PRODUCT, pool).await;
     save_project(&api, "PAY", json!({ "name": "Payments" })).await;
@@ -768,7 +768,7 @@ async fn agents_and_services_are_held_back(pool: PgPool) {
 async fn permissions_are_checked(pool: PgPool) {
     let api = work(pool).await;
     create(&api, json!({})).await;
-    let none = token(&api.pool, "wsp_1", ActorKind::Person, Some("noor"), &[]).await;
+    let none = token(&api.pool, "org_1", ActorKind::Person, Some("noor"), &[]).await;
     for (method, path, body) in [
         ("GET", "/v1/items", Value::Null),
         ("GET", "/v1/items/PAY-1", Value::Null),
@@ -803,7 +803,7 @@ async fn permissions_are_checked(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn another_workspace_sees_and_touches_nothing(pool: PgPool) {
+async fn another_organisation_sees_and_touches_nothing(pool: PgPool) {
     let api = work(pool).await;
     let sprint = cycle(&api, "Sprint").await;
     create(
@@ -815,7 +815,7 @@ async fn another_workspace_sees_and_touches_nothing(pool: PgPool) {
     api.post(&api.noor, "/v1/items/PAY-1/comments", note).await;
     let other = token(
         &api.pool,
-        "wsp_2",
+        "org_2",
         ActorKind::Person,
         Some("noor"),
         PRODUCT.permissions,

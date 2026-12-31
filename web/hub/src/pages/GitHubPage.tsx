@@ -22,7 +22,7 @@ type Finished = Session & { return_to: string; is_new: boolean };
 const REFUSED: Record<string, { title: string; text: string }> = {
   no_access: {
     title: 'You cannot sign in',
-    text: 'The account for this GitHub account is blocked or removed. Ask whoever manages your workspace.',
+    text: 'The account for this GitHub account is blocked or removed. Ask whoever manages your organisation.',
   },
   already_set_up: {
     title: 'This server is already set up',
@@ -30,7 +30,7 @@ const REFUSED: Record<string, { title: string; text: string }> = {
   },
   sign_up_closed: {
     title: 'Sign-up is closed',
-    text: 'This server does not take new workspaces. Ask a colleague to invite you to theirs.',
+    text: 'This server does not take new organisations. Ask a colleague to invite you to theirs.',
   },
 };
 

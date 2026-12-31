@@ -14,7 +14,7 @@ export interface Person {
   linked: boolean;
 }
 
-/** Everyone in the workspace. Without `wanted` nothing is asked. */
+/** Everyone in the organisation. Without `wanted` nothing is asked. */
 export function usePeople(wanted = true) {
   return useSharedData(wanted ? '/v1/people' : null, (signal) => api.all<Person>('/v1/people', { signal }));
 }

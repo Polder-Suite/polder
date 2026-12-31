@@ -33,7 +33,7 @@ async fn an_invitation_makes_an_account_once(pool: PgPool) {
 
     let shown = site.look_up(secret).await;
     let expected = json!({
-        "workspace": { "name": "acme" },
+        "organisation": { "name": "acme" },
         "person": { "key": "eva", "name": "eva" },
         "expires_at": made.body["expires_at"],
     });
@@ -186,7 +186,7 @@ async fn an_account_without_github_is_invited_and_keeps_its_permissions(pool: Pg
     assert_eq!(answer.body["person"]["key"], "eva");
     assert_eq!(answer.body["permissions"], json!(["people:read"]));
     assert_eq!(count(&site, "local_accounts").await, accounts);
-    assert_eq!(count(&site, "workspaces").await, 1);
+    assert_eq!(count(&site, "organisations").await, 1);
     // Signing in without the link finds the same account from now on.
     let again = site.github("eva", json!({})).await;
     assert_eq!(again.body["person"]["key"], "eva", "{}", again.body);
@@ -204,10 +204,10 @@ async fn a_link_replaced_or_withdrawn_while_it_is_accepted_does_not_work(pool: P
     ] {
         let body = json!({ "permissions": ["people:read"] });
         let secret = site.secret(&noor, key, body).await;
-        // Someone else is changing the workspace, so accepting waits after it has
+        // Someone else is changing the organisation, so accepting waits after it has
         // found the link.
         let mut other = site.pool.begin().await.unwrap();
-        sqlx::query("SELECT 1 FROM workspaces FOR NO KEY UPDATE")
+        sqlx::query("SELECT 1 FROM organisations FOR NO KEY UPDATE")
             .execute(&mut *other)
             .await
             .unwrap();

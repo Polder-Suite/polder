@@ -28,10 +28,10 @@ impl Site {
             pool,
         };
         site.sql(
-            "INSERT INTO workspaces (id, name) VALUES ('wsp_1', 'acme');
-             INSERT INTO people (id, workspace_id, key, name) VALUES
-                ('per_noor', 'wsp_1', 'noor', 'Noor de Vries'),
-                ('per_eva', 'wsp_1', 'eva', 'eva'), ('per_tom', 'wsp_1', 'tom', 'tom');",
+            "INSERT INTO organisations (id, name) VALUES ('org_1', 'acme');
+             INSERT INTO people (id, organisation_id, key, name) VALUES
+                ('per_noor', 'org_1', 'noor', 'Noor de Vries'),
+                ('per_eva', 'org_1', 'eva', 'eva'), ('per_tom', 'org_1', 'tom', 'tom');",
         )
         .await;
         let noor = site.join("noor", &["all"]).await;
@@ -78,7 +78,7 @@ impl Site {
     }
 
     pub async fn token(&self, kind: ActorKind, key: Option<&str>, permissions: &[&str]) -> String {
-        token(&self.pool, "wsp_1", kind, key, permissions).await
+        token(&self.pool, "org_1", kind, key, permissions).await
     }
 
     pub async fn with_token(&self, token: &str, method: &str, path: &str, body: Value) -> Answer {

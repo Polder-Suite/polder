@@ -308,10 +308,10 @@ async fn everyone_sees_their_own_and_managers_see_all(pool: PgPool) {
         .made(&noor, "strong agent", "agent", PRODUCT.permissions)
         .await;
     site.sql(
-        "INSERT INTO workspaces (id, name) VALUES ('wsp_2', 'other');
-         INSERT INTO people (id, workspace_id, key, name) VALUES ('per_2', 'wsp_2', 'eva', 'Eva');
-         INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions)
-            VALUES ('tok_other', 'wsp_2', 'elsewhere', 'x', 'person', 'eva', '{people:read}');",
+        "INSERT INTO organisations (id, name) VALUES ('org_2', 'other');
+         INSERT INTO people (id, organisation_id, key, name) VALUES ('per_2', 'org_2', 'eva', 'Eva');
+         INSERT INTO tokens (id, organisation_id, name, hash, kind, person_key, permissions)
+            VALUES ('tok_other', 'org_2', 'elsewhere', 'x', 'person', 'eva', '{people:read}');",
     )
     .await;
 

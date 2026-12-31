@@ -28,7 +28,7 @@ export function useGitHub(options: {
   returnTo: string;
   invitation?: string;
   /** For the first account on the server. */
-  setup?: { code: string; workspace: string };
+  setup?: { code: string; organisation: string };
   /** When the server turns out to have an account already. */
   onAlreadySetUp?: () => void;
 }) {

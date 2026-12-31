@@ -25,9 +25,9 @@ pub(super) struct Who {
     pub name: String,
     /// Their key there. It proves nothing about who they are here.
     pub login: String,
-    /// Their workspace there, and its name.
-    pub workspace_id: String,
-    pub workspace: String,
+    /// Their organisation there, and its name.
+    pub organisation_id: String,
+    pub organisation: String,
     /// Has all permissions in Hub.
     pub admin: bool,
 }
@@ -35,8 +35,8 @@ pub(super) struct Who {
 /// What Hub puts in its ID token, next to what the standard has.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HubClaims {
-    pub polder_workspace_id: String,
-    pub polder_workspace: String,
+    pub polder_organisation_id: String,
+    pub polder_organisation: String,
     pub polder_admin: bool,
 }
 
@@ -167,8 +167,8 @@ pub(super) async fn who_is(
         subject: claims.subject().to_string(),
         name: name.chars().take(100).collect(),
         login,
-        workspace_id: claims.additional_claims().polder_workspace_id.clone(),
-        workspace: claims.additional_claims().polder_workspace.clone(),
+        organisation_id: claims.additional_claims().polder_organisation_id.clone(),
+        organisation: claims.additional_claims().polder_organisation.clone(),
         admin: claims.additional_claims().polder_admin,
     })
 }

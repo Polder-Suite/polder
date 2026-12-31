@@ -51,7 +51,7 @@ const button = () => screen.findByRole('button', { name: 'Log in with GitHub' })
 describe('the pages with the button', () => {
   it.each([
     ['/sign-in', 'Sign in to Polder Hub'],
-    ['/sign-up', 'Create a workspace'],
+    ['/sign-up', 'Create an organisation'],
     ['/', 'Sign in to Polder Hub'],
   ])('%s does not go to GitHub until the button is pressed', async (address, title) => {
     const user = userEvent.setup();
@@ -77,9 +77,9 @@ describe('the pages with the button', () => {
     await waitFor(() => expect(starts()).toEqual([{ return_to: '/' }]));
   });
 
-  it('says that there are no new workspaces, and still has the button', async () => {
+  it('says that there are no new organisations, and still has the button', async () => {
     show('/sign-up', { 'GET /v1/setup': CLOSED });
-    await screen.findByText(/does not take new workspaces/);
+    await screen.findByText(/does not take new organisations/);
     await button();
   });
 
@@ -103,11 +103,11 @@ describe('the pages with the button', () => {
 describe('first-time setup', () => {
   async function fillIn(user: ReturnType<typeof userEvent.setup>) {
     await user.type(await screen.findByLabelText('Setup code'), 'abc');
-    await user.type(screen.getByLabelText('Workspace name'), 'Acme');
+    await user.type(screen.getByLabelText('Organisation name'), 'Acme');
     await user.click(await button());
   }
 
-  it('sends the code and the workspace name before going to GitHub', async () => {
+  it('sends the code and the organisation name before going to GitHub', async () => {
     const user = userEvent.setup();
     let wrong = true;
     const { starts } = show('/sign-up', {
@@ -121,7 +121,7 @@ describe('first-time setup', () => {
     wrong = false;
     await user.click(await button());
     await waitFor(() => expect(go).toHaveBeenCalledWith(REDIRECT));
-    expect(starts().at(-1)).toEqual({ return_to: '/', setup: { code: 'abc', workspace: 'Acme' } });
+    expect(starts().at(-1)).toEqual({ return_to: '/', setup: { code: 'abc', organisation: 'Acme' } });
     expect(window.sessionStorage.getItem('polder.hub.github')).not.toContain('abc');
   });
 
@@ -196,14 +196,14 @@ describe('coming back from GitHub', () => {
 describe('an invitation', () => {
   const LINK = {
     'POST /v1/sign-in-links/look-up': {
-      body: { workspace: { name: 'Acme' }, person: { key: 'eva', name: 'Eva Smit' } },
+      body: { organisation: { name: 'Acme' }, person: { key: 'eva', name: 'Eva Smit' } },
     },
   };
 
   it('is accepted with GitHub, with the secret only in the body', async () => {
     const user = userEvent.setup();
     const { starts, calls } = show('/invitation#polder_abc', LINK);
-    await screen.findByText(/For Eva Smit in the workspace Acme/);
+    await screen.findByText(/For Eva Smit in the organisation Acme/);
     expect(window.location.href).not.toContain('polder_abc');
     expect(starts()).toEqual([]);
     await user.click(await button());
@@ -235,7 +235,7 @@ describe('an invitation', () => {
   });
 });
 
-describe('your workspaces', () => {
+describe('your organisations', () => {
   it('switches to another one and starts again there', async () => {
     const user = userEvent.setup();
     const items = [
@@ -244,14 +244,14 @@ describe('your workspaces', () => {
     ];
     const { calls } = show('/', {
       'GET /v1/session': { body: TEST_SESSION },
-      'GET /v1/session/workspaces': { body: { items, next_cursor: null } },
-      'PUT /v1/session/workspace': { body: TEST_SESSION },
+      'GET /v1/session/organisations': { body: { items, next_cursor: null } },
+      'PUT /v1/session/organisation': { body: TEST_SESSION },
     });
     await user.click(await screen.findByRole('button', { name: /Your account/ }));
-    await user.click(screen.getByRole('link', { name: 'Workspaces' }));
+    await user.click(screen.getByRole('link', { name: 'Organisations' }));
     await screen.findByRole('row', { name: /Acme.*You are here/ });
     await user.click(screen.getByRole('button', { name: 'Switch to Globex' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith('/'));
-    expect(calls.at(-1)!.body).toEqual({ workspace: 'Globex' });
+    expect(calls.at(-1)!.body).toEqual({ organisation: 'Globex' });
   });
 });

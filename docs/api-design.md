@@ -28,7 +28,7 @@ Someone who has learned one Polder API can guess the others.
 | Time | RFC 3339 in UTC. Schedules also store a time zone such as `Europe/Amsterdam`, so shifts survive the clock change. |
 | Limits | A 429 answer includes `Retry-After`. Incoming alerts have their own limit, so a busy script cannot block them. |
 | Versions | New fields can appear in `v1` at any time. Anything that breaks existing clients goes into `v2`. |
-| Workspace | The token decides which workspace you are in. It never appears in the URL. |
+| Organisation | The token decides which organisation you are in. It never appears in the URL. |
 
 Errors follow RFC 9457 and always say how to fix the problem, because agents read them too:
 
@@ -48,7 +48,7 @@ Every request has one actor: a person, an agent or a service. The audit log alwa
 
 - **People** sign in through Polder Hub, with OpenID Connect.
 - **Agents** sign in to MCP with OAuth. They can never do more than the person they act for.
-- **Services** such as a CI pipeline use a token that belongs to the workspace, not to a person.
+- **Services** such as a CI pipeline use a token that belongs to the organisation, not to a person.
 
 ### Login
 
@@ -65,7 +65,7 @@ Polder Hub holds the logins for the whole installation. It is our own small Rust
 - **Once signed in, products do not wait for Hub.** Alerts, escalations, workers, API tokens and open sessions keep working when Hub is down.
 - **A person is recognized by their subject in Hub,** never by key, name or email.
 - **Permissions stay in each product.** Hub knows only who people are.
-- **Each workspace stays by itself.** The ID token names the Hub workspace and whether the person has all permissions there. A product makes its own workspace at the first sign-in from it, and never takes over one with the same name. Administrators get all permissions, and others everything except `accounts:write` and `people:write` until someone changes that.
+- **Each organisation stays by itself.** The ID token names the Hub organisation and whether the person has all permissions there. A product makes its own organisation at the first sign-in from it, and never takes over one with the same name. Administrators get all permissions, and others everything except `accounts:write` and `people:write` until someone changes that.
 
 Calls on every product:
 
@@ -73,13 +73,13 @@ Calls on every product:
 | --- | --- |
 | `POST /v1/hub/sign-in` | Starts signing in through Hub with PKCE and state |
 | `POST /v1/hub/finish` | Exchanges the authorization code with Hub and signs in |
-| `GET /v1/hub` | Shows Hub's address and what everybody of your workspace may do (`everyone_permissions`) |
+| `GET /v1/hub` | Shows Hub's address and what everybody of your organisation may do (`everyone_permissions`) |
 | `PUT /v1/hub/everyone` | Sets that, or `null` to let in only people who were given access |
-| `GET /v1/hub/people` | Lists the people of your workspace in Hub and whether they have access here |
+| `GET /v1/hub/people` | Lists the people of your organisation in Hub and whether they have access here |
 | `PUT /v1/hub/people/{subject}` | Gives a Hub person access here, or changes their permissions |
 | `DELETE /v1/people/{key}/sign-in` | Takes away a person's access here, ending their sessions and personal/agent tokens |
 | `POST /v1/sign-in-links/use` | Uses a single-use emergency link printed on the server when Hub is lost |
-| `GET /v1/session` | Shows who is signed in, in which workspace and with which permissions, and the products of this installation |
+| `GET /v1/session` | Shows who is signed in, in which organisation and with which permissions, and the products of this installation |
 | `DELETE /v1/session` | Signs out |
 | `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets |
 | `PUT /v1/tokens` | Makes a token and returns its secret once. Works only in a browser session. |
@@ -90,37 +90,37 @@ Calls on Polder Hub:
 | Call | What it does |
 | --- | --- |
 | `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), whether anybody can sign up (`sign_up`), and that Hub signs in with GitHub (`github`) |
-| `POST /v1/github/start` | Starts logging in with GitHub. All fields are optional: `return_to`, a path in Hub; `invitation`, the secret of an invitation; or `setup` with `code` (from the server log) and `workspace`, for the first account. Returns `redirect` and sets a cookie for this browser. `wrong_code` and `already_set_up` for setup. |
+| `POST /v1/github/start` | Starts logging in with GitHub. All fields are optional: `return_to`, a path in Hub; `invitation`, the secret of an invitation; or `setup` with `code` (from the server log) and `organisation`, for the first account. Returns `redirect` and sets a cookie for this browser. `wrong_code` and `already_set_up` for setup. |
 | `POST /v1/github/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. |
-| `GET /v1/session/workspaces` | The workspaces of your GitHub account, with `name` and `current`. Needs a browser session. |
-| `PUT /v1/session/workspace` | Ends this session and starts one in the workspace with the name in `workspace`. Needs a browser session. |
+| `GET /v1/session/organisations` | The organisations of your GitHub account, with `name` and `current`. Needs a browser session. |
+| `PUT /v1/session/organisation` | Ends this session and starts one in the organisation with the name in `organisation`. Needs a browser session. |
 | `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked GitHub account, with `permissions`, and returns the secret of the link once. `has_account` otherwise. A person who has an account keeps its permissions: `permissions` can be left out, and the maker needs those of the account. |
 | `GET /v1/people/without-github` | Lists who has an account and no linked GitHub account, and so cannot log in |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open invitation |
-| `POST /v1/sign-in-links/look-up` | Shows which person and workspace an invitation is for. Needs no token. |
+| `POST /v1/sign-in-links/look-up` | Shows which person and organisation an invitation is for. Needs no token. |
 | `GET /v1/people/blocked` | Lists blocked people in Hub |
 | `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens |
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
 | `GET /v1/products` | Lists the products of this installation (`id`, `name`, `address`) |
-| `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `workspace_id`, `blocked`) |
+| `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `organisation_id`, `blocked`) |
 | `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
 | `PUT /v1/oauth/authorize` | Issues an authorization code for a product |
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
 | `GET /v1/oauth/keys` | Returns Hub's public signing keys (JWKS) |
 
 - **GitHub says who someone is by its numeric id only,** never by login, name or email. Hub asks for no scopes and does not keep the token.
-- **One GitHub account can be a person in several workspaces,** one in each. Logging in goes to the one used last. A new id gets a new workspace named after the login when sign-up is open (`sign_up_closed` otherwise). With an invitation it joins that workspace, also when it has an account elsewhere; someone who is in that workspace already keeps the account they have. `no_access` when blocked.
+- **One GitHub account can be a person in several organisations,** one in each. Logging in goes to the one used last. A new id gets a new organisation named after the login when sign-up is open (`sign_up_closed` otherwise). With an invitation it joins that organisation, also when it has an account elsewhere; someone who is in that organisation already keeps the account they have. `no_access` when blocked.
 - **The screens of Hub never go to GitHub by themselves.** `/sign-in` and `/sign-up` show the button to everybody, also with a live session, so link to those from outside. A product that sends a signed-in person to Hub gets them straight back. The screens of a product go to Hub by themselves, at most once in 30 seconds. Signing out of a product also ends the session at Hub when both are at the same address, and ends on `/sign-in`; otherwise only the product's session ends.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
 - **Only Hub has invitations.** Whoever makes one passes on `/invitation#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
 - **Managing Hub accounts needs `accounts:write`.** Nobody can give permissions they do not have, or make a link for someone who has more. `people:write` is not enough, and agents and services are refused.
-- **An account without a linked GitHub account,** from before GitHub was the only way in, cannot log in. An invitation links one. Whoever runs Hub can print such a link for someone with all permissions with `polder-hub sign-in <key> [workspace]`. It is valid for a few minutes.
+- **An account without a linked GitHub account,** from before GitHub was the only way in, cannot log in. An invitation links one. Whoever runs Hub can print such a link for someone with all permissions with `polder-hub sign-in <key> [organisation]`. It is valid for a few minutes.
 - **Blocking someone** also deletes the open links that they made.
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
-- **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [workspace]` for someone with all permissions and no linked GitHub account. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
+- **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [organisation]` for someone with all permissions and no linked GitHub account. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
 - **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
-- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the workspace. A personal or agent token never does more than the account of its person. Taking away someone's access revokes their personal and agent tokens; service tokens keep working.
+- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the organisation. A personal or agent token never does more than the account of its person. Taking away someone's access revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
 - **`GET /v1/people` shows `sign_in`:** `active` (has an account), `invited` or `none`, with `linked` on products and `link_expires_at` when an invitation is open.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
@@ -255,7 +255,7 @@ Added while building:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the organisation |
 | `GET /v1/alerts/{id}` and `GET /v1/alerts/{id}/timeline` | Shows one alert and everything that happened to it |
 | `GET /v1/schedules/{id}` and `GET /v1/escalation-policies/{id}` | Reads what the `PUT` saved. The `ETag` goes into `If-Match`. |
 | `GET /v1/schedules` | Lists the schedules, with who is on call now |
@@ -293,7 +293,7 @@ Authorization: Bearer {integration token}
 - **202 means stored.** On-call answers only after the event is saved.
 - **The `dedup_key` joins repeats.** A second event with the same key adds to the open alert, and `result` says `merged`.
 - **`"action": "resolve"`** with the same key closes the alert.
-- **An unknown service still pages someone.** The event goes to the workspace’s default policy instead of being refused.
+- **An unknown service still pages someone.** The event goes to the organisation’s default policy instead of being refused.
 
 ### Who is on call
 
@@ -366,7 +366,7 @@ Added while building:
 | `POST /v1/incidents/{key}/follow-ups/{id}/done` and `/reopen` | Ticks a follow-up off, or back |
 
 - **Lists take `status`** (`open`, or one status), `service` and `alert`, newest first, with the last key as cursor.
-- **Keys count per workspace** from `INC-1` and are never used again.
+- **Keys count per organisation** from `INC-1` and are never used again.
 - **Open incidents move between statuses freely,** also back. A resolved one takes no status change and cannot be reopened yet. Updates without a status, corrections, roles and follow-ups still work.
 - **`resolve` needs a `text`,** like every status change. A correction is an update with `corrects` set to the `id` of an entry.
 - **Postgres refuses to change or remove timeline entries.** Entries of the linked alert are read from the alert when asked, have no `id` and are not stored twice.
@@ -421,11 +421,11 @@ Catalog knows what you run and use, who owns it and what depends on it. Most of 
 | `PUT /v1/sources/{name}/items` | Syncs everything one source knows, such as AWS or Kubernetes |
 | `GET /v1/changes?since={time}` | Shows recent changes across all items |
 | `GET /v1/teams` and `PUT /v1/teams/{key}` | Lists, creates and updates teams |
-| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the organisation |
 
 ### Items
 
-A service and every other thing is an item, and all items in a workspace share one set of keys.
+A service and every other thing is an item, and all items in an organisation share one set of keys.
 
 - **Kind** is `service`, `server`, `cluster`, `database`, `queue`, `storage`, `domain`, `certificate`, `vendor` or `other`.
 - **Properties** are a flat object of text, numbers, `true` and `false`, such as `{"environment": "production"}`. A name has 1 to 64 lowercase letters, digits, hyphens or underscores. An item takes at most 50, with at most 1000 characters of text each.
@@ -584,7 +584,7 @@ Added while building:
 | `PATCH /v1/projects/{key}/cycles/{id}` | Changes a cycle |
 | `POST /v1/projects/{key}/cycles/{id}/start` | Makes it the active cycle |
 | `POST /v1/projects/{key}/cycles/{id}/complete` | Ends it and moves what is not done |
-| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the organisation |
 
 - **A project key** is 2 to 10 capitals and digits, starts with a letter and never changes. Items count from 1 in each project, and a number is never used again.
 - **A new project has To do, In progress, In review and Done.** Every group keeps at least one status. Names are unique in a project, ignoring capitals.
@@ -665,7 +665,7 @@ Added while building:
 | `GET /v1/pages/{id}/suggestions?state=` | Lists the suggestions for a page, newest first |
 | `GET /v1/suggestions?state=&space=` and `GET /v1/suggestions/{id}` | Lists the suggestions of all pages, and reads one |
 | `POST /v1/suggestions/{id}/accept` and `POST /v1/suggestions/{id}/reject` | Decides on a suggestion |
-| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the organisation |
 
 - **A space** has a `key` like that of a service, a `name`, a `description` and `agents_edit_directly`, which is `false` at first. In a `PUT`, what is left out stays as it is.
 - **A new page** needs `space` and `title`. It can have `body`, `parent`, `position`, `kind`, `services` and `note`. A page stays in its space.
@@ -679,7 +679,7 @@ Added while building:
 - **Accepting applies the edits to the current text.** When they no longer fit, the answer is `suggestion_does_not_apply` and the suggestion stays open. A second decision gets `suggestion_already_decided`. The new revision names the suggestion and the person who accepted it.
 - **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page or change a space. The tool `suggest_edit` always makes a suggestion.
 - **A service token** can create pages and suggest changes, and nothing else that changes.
-- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read` and `spaces:read`. There are no private spaces: who has `pages:read` can read every page in the workspace.
+- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read` and `spaces:read`. There are no private spaces: who has `pages:read` can read every page in the organisation.
 - **Sizes:** title 200 characters, body 100,000, note 500, 50 edits, 20 services. A request is at most 2 MB.
 
 How search works:

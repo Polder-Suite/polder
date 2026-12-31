@@ -22,7 +22,7 @@ fn assert_ok(answer: &Answer) -> &Value {
 
 async fn count(hub: &Server) -> String {
     hub.text(
-        "SELECT concat_ws(' ', (SELECT count(*) FROM workspaces),
+        "SELECT concat_ws(' ', (SELECT count(*) FROM organisations),
             (SELECT count(*) FROM people), (SELECT count(*) FROM local_accounts),
             (SELECT count(*) FROM github_accounts))",
     )
@@ -30,7 +30,7 @@ async fn count(hub: &Server) -> String {
 }
 
 #[sqlx::test(migrations = false)]
-async fn someone_new_gets_a_workspace_and_opens_a_product(pool: PgPool) {
+async fn someone_new_gets_a_organisation_and_opens_a_product(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let work = Server::product(&pool, &WORK, 4001, &hub).await;
     let noor = Browser::default();
@@ -48,7 +48,7 @@ async fn someone_new_gets_a_workspace_and_opens_a_product(pool: PgPool) {
         body["person"],
         json!({ "key": "noor-dev", "name": "Noor-Dev" })
     );
-    assert_eq!(body["workspace"]["name"], "Noor-Dev");
+    assert_eq!(body["organisation"]["name"], "Noor-Dev");
     let permissions = body["permissions"].as_array().unwrap();
     assert_eq!(permissions.len(), polder_hub::PRODUCT.permissions.len());
     assert!(noor.is_in(&hub).await);
@@ -65,14 +65,14 @@ async fn only_the_id_says_who_someone_is(pool: PgPool) {
         let body = assert_ok(&answer);
         assert_eq!(body["is_new"], false);
         assert_eq!(body["person"]["key"], "noor");
-        assert_eq!(body["workspace"]["name"], "noor");
+        assert_eq!(body["organisation"]["name"], "noor");
     }
     assert_eq!(count(&hub).await, "1 1 1 1");
     // Somebody else took the old login.
     let answer = Browser::default().github(&hub, 2, "Noor", json!({})).await;
     let body = assert_ok(&answer);
     assert_eq!(body["is_new"], true);
-    assert_eq!(body["workspace"]["name"], "Noor 2");
+    assert_eq!(body["organisation"]["name"], "Noor 2");
     assert_eq!(count(&hub).await, "2 2 2 2");
 }
 
@@ -124,7 +124,7 @@ async fn an_invitation_joins_once_with_its_permissions(pool: PgPool) {
     let answer = eva.join(&hub, &secret, "eva-gh").await;
     let body = assert_ok(&answer);
     assert_eq!(body["is_new"], true);
-    assert_eq!(body["workspace"]["name"], "noor");
+    assert_eq!(body["organisation"]["name"], "noor");
     assert_eq!(body["person"]["key"], "eva");
     assert_eq!(body["permissions"], json!(["products:use"]));
 
@@ -172,7 +172,7 @@ async fn an_expired_invitation_makes_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn someone_with_an_account_accepts_and_switches_between_workspaces(pool: PgPool) {
+async fn someone_with_an_account_accepts_and_switches_between_organisations(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let work = Server::product(&pool, &WORK, 4001, &hub).await;
     let noor = Browser::default();
@@ -181,53 +181,60 @@ async fn someone_with_an_account_accepts_and_switches_between_workspaces(pool: P
     sam.github(&hub, 3, "sam", json!({})).await;
     let secret = noor.invitation(&hub, "sam-too", &["products:use"]).await;
 
-    // Signed in already, in a workspace of their own.
+    // Signed in already, in an organisation of their own.
     let start = json!({ "invitation": secret });
     let answer = sam.github(&hub, 3, "sam", start).await;
     let body = assert_ok(&answer);
-    assert_eq!(body["workspace"]["name"], "noor");
+    assert_eq!(body["organisation"]["name"], "noor");
     assert_eq!(body["person"]["key"], "sam-too");
 
-    let workspaces = sam.get(&hub, "/v1/session/workspaces").await;
+    let organisations = sam.get(&hub, "/v1/session/organisations").await;
     let names = |current: &str| {
         let items = ["noor", "sam"].map(|name| json!({ "name": name, "current": name == current }));
         json!({ "items": items, "next_cursor": null })
     };
-    assert_eq!(workspaces, names("noor"));
-    // Signing in goes to the workspace that was used last.
+    assert_eq!(organisations, names("noor"));
+    // Signing in goes to the organisation that was used last.
     let again = Browser::default();
     let answer = again.github(&hub, 3, "sam", json!({})).await;
-    assert_eq!(assert_ok(&answer)["workspace"]["name"], "noor");
+    assert_eq!(assert_ok(&answer)["organisation"]["name"], "noor");
 
-    let body = json!({ "workspace": "sam" });
+    let body = json!({ "organisation": "sam" });
     let before = hub
         .text("SELECT count(*)::text FROM tokens WHERE revoked_at IS NULL")
         .await;
-    let session = sam.ok(&hub, "PUT", "/v1/session/workspace", body).await;
+    let session = sam.ok(&hub, "PUT", "/v1/session/organisation", body).await;
     assert_eq!(session["person"]["key"], "sam");
-    assert_eq!(sam.get(&hub, "/v1/session/workspaces").await, names("sam"));
+    assert_eq!(
+        sam.get(&hub, "/v1/session/organisations").await,
+        names("sam")
+    );
     let after = hub
         .text("SELECT count(*)::text FROM tokens WHERE revoked_at IS NULL")
         .await;
     assert_eq!(after, before, "the old session ends");
     let answer = sam.sign_in(&work, &hub).await;
-    assert_eq!(answer.body["session"]["workspace"]["name"], "sam");
+    assert_eq!(answer.body["session"]["organisation"]["name"], "sam");
     let answer = Browser::default().github(&hub, 3, "sam", json!({})).await;
-    assert_eq!(assert_ok(&answer)["workspace"]["name"], "sam");
+    assert_eq!(assert_ok(&answer)["organisation"]["name"], "sam");
 
     // Only to your own, and not to one that blocked you.
-    let body = json!({ "workspace": "elsewhere" });
-    let answer = sam.send(&hub, "PUT", "/v1/session/workspace", body).await;
+    let body = json!({ "organisation": "elsewhere" });
+    let answer = sam
+        .send(&hub, "PUT", "/v1/session/organisation", body)
+        .await;
     assert_code(&answer, "not_found");
     noor.ok(&hub, "PUT", "/v1/people/sam-too/block", Value::Null)
         .await;
-    let body = json!({ "workspace": "noor" });
-    let answer = sam.send(&hub, "PUT", "/v1/session/workspace", body).await;
+    let body = json!({ "organisation": "noor" });
+    let answer = sam
+        .send(&hub, "PUT", "/v1/session/organisation", body)
+        .await;
     assert_code(&answer, "not_found");
 }
 
 #[sqlx::test(migrations = false)]
-async fn nobody_gets_a_second_account_in_a_workspace(pool: PgPool) {
+async fn nobody_gets_a_second_account_in_a_organisation(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
     noor.github(&hub, 1, "noor", json!({})).await;

@@ -57,9 +57,9 @@ pub async fn find(
                  ts_filter(s.words, '{a}') @@ asked.query AS in_title,
                  ts_rank(s.words, asked.query) AS rank
              FROM passages s
-             JOIN pages p ON p.workspace_id = s.workspace_id AND p.id = s.page
+             JOIN pages p ON p.organisation_id = s.organisation_id AND p.id = s.page
              CROSS JOIN asked
-             WHERE s.workspace_id = $1 AND p.archived_at IS NULL
+             WHERE s.organisation_id = $1 AND p.archived_at IS NULL
                AND ($3::text IS NULL OR p.space = $3)
                AND s.words @@ asked.query
                AND (s.position = 0
@@ -77,7 +77,7 @@ pub async fn find(
          FROM shown CROSS JOIN asked
          ORDER BY in_title DESC, rank DESC, page, position"#,
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(searchable(&q))
     .bind(&question.space)
     .bind(limit + 1)

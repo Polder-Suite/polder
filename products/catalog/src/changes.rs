@@ -16,7 +16,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::{
-    items::{self, Page, SERVICE, lock_workspace},
+    items::{self, Page, SERVICE, lock_organisation},
     services,
 };
 
@@ -75,15 +75,15 @@ async fn record(
 ) -> Result<Option<Change>, ApiError> {
     actor.require("changes:write")?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let change: Option<Change> = sqlx::query_as(
-        "INSERT INTO changes (id, workspace_id, service, at, title, version, url)
-         SELECT $1, workspace_id, key, $4, $5, $6, $7 FROM item_view
-         WHERE workspace_id = $2 AND key = $3 AND ($8::text IS NULL OR kind = $8)
+        "INSERT INTO changes (id, organisation_id, service, at, title, version, url)
+         SELECT $1, organisation_id, key, $4, $5, $6, $7 FROM item_view
+         WHERE organisation_id = $2 AND key = $3 AND ($8::text IS NULL OR kind = $8)
          RETURNING id, service, at, title, version, url",
     )
     .bind(id::new("chg"))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(item)
     .bind(new.at.unwrap_or_else(Utc::now))
     .bind(&new.title)
@@ -130,13 +130,13 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<C
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut items: Vec<Change> = sqlx::query_as(
         "SELECT id, service, at, title, version, url FROM changes
-         WHERE workspace_id = $1 AND ($2::timestamptz IS NULL OR at >= $2)
+         WHERE organisation_id = $1 AND ($2::timestamptz IS NULL OR at >= $2)
            AND ($3::timestamptz IS NULL OR at <= $3) AND ($4::text IS NULL OR service = $4)
            AND ($5::text IS NULL OR (at, id) <
-                (SELECT at, id FROM changes WHERE workspace_id = $1 AND id = $5))
+                (SELECT at, id FROM changes WHERE organisation_id = $1 AND id = $5))
          ORDER BY at DESC, id DESC LIMIT $6",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(filter.since)
     .bind(filter.until)
     .bind(filter.service)

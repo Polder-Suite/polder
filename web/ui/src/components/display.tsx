@@ -22,7 +22,7 @@ export function StatusTag({ tone = 'neutral', children }: { tone?: Tone; childre
 
 export interface AvatarProps {
   name: string;
-  /** A thing is a service, team or workspace. */
+  /** A thing is a service, team or organisation. */
   kind?: 'person' | 'thing';
   size?: 24 | 28 | 32 | 36 | 56 | 64;
   /** Set when the name is written next to it, so that it is not read twice. */

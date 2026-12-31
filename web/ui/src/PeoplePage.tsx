@@ -19,7 +19,7 @@ export function PeoplePage() {
       dialog={(person, dialog) => <AccessDialog person={person} {...dialog} />}
       add={can('accounts:write') ? { label: 'Give access', dialog: (dialog) => <AccessDialog {...dialog} /> } : undefined}
     >
-      Everyone in your workspace, also people who never sign in. For example someone who is only on a schedule.
+      Everyone in your organisation, also people who never sign in. For example someone who is only on a schedule.
     </PeopleList>
   );
 }

@@ -8,16 +8,16 @@ use crate::auth::Actor;
 /// For what nobody who is signed in did: the command line, or the server by itself.
 pub(crate) async fn record_server(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     action: &str,
     target: &str,
     details: Value,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO audit_log (workspace_id, actor_kind, action, target, details)
+        "INSERT INTO audit_log (organisation_id, actor_kind, action, target, details)
          VALUES ($1, 'server', $2, $3, $4)",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(action)
     .bind(target)
     .bind(details)
@@ -36,10 +36,10 @@ pub async fn record(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO audit_log
-            (workspace_id, token_id, actor_kind, person_key, action, target, details)
+            (organisation_id, token_id, actor_kind, person_key, action, target, details)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&actor.token_id)
     .bind(actor.kind.as_str())
     .bind(&actor.person_key)

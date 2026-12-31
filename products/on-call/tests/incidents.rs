@@ -82,10 +82,10 @@ impl Api {
         tick(&self.pool, now).await.unwrap();
     }
 
-    async fn other_workspace(&self) -> String {
+    async fn other_organisation(&self) -> String {
         token(
             &self.pool,
-            "wsp_2",
+            "org_2",
             ActorKind::Person,
             Some("noor"),
             PRODUCT.permissions,
@@ -189,8 +189,8 @@ async fn two_declarations_at_once_get_their_own_number(pool: PgPool) {
     keys.sort_unstable();
     assert_eq!(keys, ["INC-1", "INC-2", "INC-3", "INC-4"]);
 
-    // Every workspace counts for itself.
-    let other = api.other_workspace().await;
+    // Every organisation counts for itself.
+    let other = api.other_organisation().await;
     let answer = api.post(&other, "/v1/incidents", body).await;
     assert_eq!(answer.body["key"], "INC-1");
 }
@@ -219,14 +219,14 @@ async fn one_alert_has_one_open_incident(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_workspace_cannot_use_the_incidents_of_another(pool: PgPool) {
+async fn a_organisation_cannot_use_the_incidents_of_another(pool: PgPool) {
     let api = Api::new(pool).await;
     let alert = api.trigger().await;
     let key = api.incident().await;
     let follow_up = json!({ "text": "Add a test" });
     let path = format!("/v1/incidents/{key}/follow-ups");
     api.post(&api.noor, &path, follow_up.clone()).await;
-    let other = api.other_workspace().await;
+    let other = api.other_organisation().await;
 
     let body = json!({ "title": "Down", "severity": 2, "from_alert": alert });
     let answer = api.post(&other, "/v1/incidents", body).await;
@@ -434,7 +434,7 @@ async fn what_happens_to_the_alert_shows_in_the_timeline(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn roles_go_to_people_in_the_workspace(pool: PgPool) {
+async fn roles_go_to_people_in_the_organisation(pool: PgPool) {
     let api = Api::new(pool).await;
     let key = api.incident().await;
     let lead = format!("/v1/incidents/{key}/roles/lead");
@@ -584,7 +584,7 @@ async fn an_agent_can_help_with_an_incident_through_mcp(pool: PgPool) {
     // A token from before incidents still lists the alerts.
     let limited = token(
         &api.pool,
-        "wsp_1",
+        "org_1",
         ActorKind::Agent,
         Some("noor"),
         &["alerts:read"],
@@ -601,7 +601,7 @@ async fn incidents_need_the_permission_and_a_person(pool: PgPool) {
     api.incident().await;
     let reader = token(
         &api.pool,
-        "wsp_1",
+        "org_1",
         ActorKind::Person,
         Some("noor"),
         &["incidents:read"],

@@ -1,25 +1,25 @@
 import { api, browser, Button, ErrorState, Loaded, PageHeader, StatusTag, useData, useSubmit } from '@polder/ui';
 
-export const WORKSPACES_PATH = '/workspaces';
+export const ORGANISATIONS_PATH = '/organisations';
 
-/** One item of `GET /v1/session/workspaces`. */
-interface Workspace {
+/** One item of `GET /v1/session/organisations`. */
+interface Organisation {
   name: string;
   current: boolean;
 }
 
-/** The workspaces that this GitHub account is in. */
-export function WorkspacesPage() {
-  const workspaces = useData('/v1/session/workspaces', (signal) =>
-    api.all<Workspace>('/v1/session/workspaces', { signal }),
+/** The organisations that this GitHub account is in. */
+export function OrganisationsPage() {
+  const organisations = useData('/v1/session/organisations', (signal) =>
+    api.all<Organisation>('/v1/session/organisations', { signal }),
   );
   return (
     <>
-      <PageHeader title="Workspaces">
-        The workspaces you are in with your GitHub account. A product stays in the old workspace until you log out
+      <PageHeader title="Organisations">
+        The organisations you are in with your GitHub account. A product stays in the old organisation until you log out
         there.
       </PageHeader>
-      <Loaded data={workspaces}>
+      <Loaded data={organisations}>
         {(items) => (
           <table className="pl-table">
             <thead>
@@ -31,10 +31,10 @@ export function WorkspacesPage() {
               </tr>
             </thead>
             <tbody>
-              {items.map((workspace) => (
-                <tr key={workspace.name}>
-                  <th scope="row">{workspace.name}</th>
-                  <td>{workspace.current ? <StatusTag tone="success">You are here</StatusTag> : <Switch to={workspace.name} />}</td>
+              {items.map((organisation) => (
+                <tr key={organisation.name}>
+                  <th scope="row">{organisation.name}</th>
+                  <td>{organisation.current ? <StatusTag tone="success">You are here</StatusTag> : <Switch to={organisation.name} />}</td>
                 </tr>
               ))}
             </tbody>
@@ -47,8 +47,8 @@ export function WorkspacesPage() {
 
 function Switch({ to }: { to: string }) {
   const { busy, error, onSubmit } = useSubmit(async () => {
-    await api.put('/v1/session/workspace', { workspace: to });
-    // Everything on the screen belongs to the other workspace, so start again.
+    await api.put('/v1/session/organisation', { organisation: to });
+    // Everything on the screen belongs to the other organisation, so start again.
     browser.go('/');
   });
   return (

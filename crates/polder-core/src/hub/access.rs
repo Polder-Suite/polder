@@ -34,7 +34,7 @@ pub(super) fn routes() -> Router<PgPool> {
 #[derive(sqlx::FromRow)]
 pub(super) struct Known {
     pub person_id: String,
-    pub workspace_id: String,
+    pub organisation_id: String,
     pub key: String,
     pub has_account: bool,
     pub permissions: Permissions,
@@ -48,7 +48,7 @@ pub(super) async fn find_known(
     subject: &str,
 ) -> Result<Option<Known>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.id AS person_id, p.workspace_id, p.key,
+        "SELECT p.id AS person_id, p.organisation_id, p.key,
             a.person_id IS NOT NULL AS has_account,
             a.permissions, l.blocked_at IS NOT NULL AS is_blocked
          FROM linked_people l
@@ -90,9 +90,9 @@ async fn show(
 ) -> Result<Json<Value>, ApiError> {
     check_reader(&actor)?;
     let everyone: Option<Option<Vec<String>>> = sqlx::query_scalar(
-        "SELECT everyone_permissions FROM hub_workspaces WHERE workspace_id = $1",
+        "SELECT everyone_permissions FROM hub_organisations WHERE organisation_id = $1",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .fetch_optional(&pool)
     .await?;
     Ok(Json(json!({
@@ -122,16 +122,17 @@ async fn set_everyone(
         accounts::check_names(names, sign_in.product)?;
         manager.require_covers(&new.permissions)?;
     }
-    let changed =
-        sqlx::query("UPDATE hub_workspaces SET everyone_permissions = $2 WHERE workspace_id = $1")
-            .bind(&actor.workspace_id)
-            .bind(&new.permissions)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
+    let changed = sqlx::query(
+        "UPDATE hub_organisations SET everyone_permissions = $2 WHERE organisation_id = $1",
+    )
+    .bind(&actor.organisation_id)
+    .bind(&new.permissions)
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
     if changed == 0 {
         return Err(ApiError::not_found(
-            "This workspace is not one of Polder Hub",
+            "This organisation is not one of Polder Hub",
             "Sign in with Polder Hub and try again",
         ));
     }
@@ -143,23 +144,24 @@ async fn set_everyone(
 }
 
 /// Asks Hub, so this is not on the way of anything that must work without it. Only the
-/// people of the Hub workspace that belongs to the workspace here.
+/// people of the Hub organisation that belongs to the organisation here.
 async fn people_in_hub(
     pool: &PgPool,
     sign_in: &SignIn,
-    workspace_id: &str,
+    organisation_id: &str,
 ) -> Result<Vec<HubPerson>, ApiError> {
-    let theirs: Option<String> =
-        sqlx::query_scalar("SELECT hub_workspace_id FROM hub_workspaces WHERE workspace_id = $1")
-            .bind(workspace_id)
-            .fetch_optional(pool)
-            .await?;
+    let theirs: Option<String> = sqlx::query_scalar(
+        "SELECT hub_organisation_id FROM hub_organisations WHERE organisation_id = $1",
+    )
+    .bind(organisation_id)
+    .fetch_optional(pool)
+    .await?;
     let hub = Hub::of(sign_in)?;
     let caller = hub.caller().map_err(Failure::into_error)?;
     let mut people = super::people(caller, hub.secret)
         .await
         .map_err(Failure::into_error)?;
-    people.retain(|person| Some(&person.workspace_id) == theirs.as_ref());
+    people.retain(|person| Some(&person.organisation_id) == theirs.as_ref());
     Ok(people)
 }
 
@@ -181,15 +183,15 @@ async fn list(
     actor: Actor,
 ) -> Result<Json<Value>, ApiError> {
     check_reader(&actor)?;
-    let people = people_in_hub(&pool, &sign_in, &actor.workspace_id).await?;
+    let people = people_in_hub(&pool, &sign_in, &actor.organisation_id).await?;
     let here: Vec<(String, Option<String>, bool)> = sqlx::query_as(
         "SELECT p.key, l.subject, a.person_id IS NOT NULL
          FROM people p
          LEFT JOIN linked_people l ON l.person_id = p.id
          LEFT JOIN local_accounts a ON a.person_id = p.id
-         WHERE p.workspace_id = $1",
+         WHERE p.organisation_id = $1",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .fetch_all(&pool)
     .await?;
     let mut by_subject = HashMap::new();
@@ -239,7 +241,7 @@ async fn give_access(
     actor.require(MANAGE)?;
     let permissions = accounts::from_names(new.permissions, sign_in.product)?;
     // Who this is comes from Hub, and not from whoever asks.
-    let people = people_in_hub(&pool, &sign_in, &actor.workspace_id).await?;
+    let people = people_in_hub(&pool, &sign_in, &actor.organisation_id).await?;
     let person = people.into_iter().find(|person| person.subject == subject);
     let person = person.ok_or_else(|| {
         ApiError::not_found(
@@ -271,9 +273,9 @@ async fn give_access(
         }
         (None, None) => {
             let is_taken: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM people WHERE workspace_id = $1 AND key = $2)",
+                "SELECT EXISTS (SELECT 1 FROM people WHERE organisation_id = $1 AND key = $2)",
             )
-            .bind(&actor.workspace_id)
+            .bind(&actor.organisation_id)
             .bind(&login)
             .fetch_one(&mut **connection)
             .await?;
@@ -285,9 +287,9 @@ async fn give_access(
                      \"someone_new\": true when it is somebody else",
                 ));
             }
-            let workspace = &actor.workspace_id;
+            let organisation = &actor.organisation_id;
             let (person_id, key) =
-                people::add_with_free_key(connection, workspace, &login, &name).await?;
+                people::add_with_free_key(connection, organisation, &login, &name).await?;
             save_link(connection, &person_id, &subject).await?;
             key
         }
@@ -328,7 +330,7 @@ async fn save_permissions(
     if loses {
         accounts::check_someone_stays(
             connection,
-            &actor.workspace_id,
+            &actor.organisation_id,
             &target.person_id,
             &target.permissions,
         )

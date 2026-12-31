@@ -97,14 +97,14 @@ pub(crate) fn not_null<T>(field: &str, value: Option<T>) -> Result<T, ApiError> 
     })
 }
 
-/// One change at a time per workspace. That keeps the order of pages without
+/// One change at a time per organisation. That keeps the order of pages without
 /// gaps, the tree without cycles, and lets a suggestion be accepted only once.
-pub(crate) async fn lock_workspace(
+pub(crate) async fn lock_organisation(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(workspace_id)
+    sqlx::query("SELECT 1 FROM organisations WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(organisation_id)
         .execute(connection)
         .await?;
     Ok(())

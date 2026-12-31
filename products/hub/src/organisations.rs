@@ -1,4 +1,4 @@
-//! The workspaces of one GitHub account. It is another person in each of them, and a
+//! The organisations of one GitHub account. It is another person in each of them, and a
 //! session is for one of those.
 
 use std::sync::Arc;
@@ -24,8 +24,8 @@ use sqlx::{PgConnection, PgPool};
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new()
-        .route("/session/workspaces", get(list))
-        .route("/session/workspace", put(switch))
+        .route("/session/organisations", get(list))
+        .route("/session/organisation", put(switch))
 }
 
 fn no_access() -> ApiError {
@@ -36,7 +36,7 @@ fn no_access() -> ApiError {
     )
 }
 
-/// Take this before the lock on a workspace, so that sign-ins do not wait for each other
+/// Take this before the lock on an organisation, so that sign-ins do not wait for each other
 /// in a circle.
 pub(crate) async fn lock_accounts(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("LOCK TABLE github_accounts IN SHARE ROW EXCLUSIVE MODE")
@@ -74,13 +74,13 @@ pub(crate) async fn enter(
     sign_in: &SignIn,
     person_id: &str,
 ) -> Result<(Actor, String), ApiError> {
-    let (workspace_id, key): (String, String) =
-        sqlx::query_as("SELECT workspace_id, key FROM people WHERE id = $1")
+    let (organisation_id, key): (String, String) =
+        sqlx::query_as("SELECT organisation_id, key FROM people WHERE id = $1")
             .bind(person_id)
             .fetch_one(&mut *connection)
             .await?;
     // So that nobody blocks them in the meantime.
-    accounts::lock(connection, &workspace_id).await?;
+    accounts::lock(connection, &organisation_id).await?;
     let permissions: Option<Permissions> = sqlx::query_scalar(
         "SELECT permissions FROM local_accounts a WHERE person_id = $1
            AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = a.person_id)",
@@ -90,7 +90,7 @@ pub(crate) async fn enter(
     .await?;
     let account = Account {
         person_id: person_id.to_owned(),
-        workspace_id,
+        organisation_id,
         permissions: permissions.ok_or_else(no_access)?,
     };
     sqlx::query("UPDATE github_accounts SET used_at = now() WHERE person_id = $1")
@@ -101,7 +101,7 @@ pub(crate) async fn enter(
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-struct Workspace {
+struct Organisation {
     name: String,
     /// The one of this session.
     current: bool,
@@ -110,59 +110,59 @@ struct Workspace {
 }
 
 /// Where the person of this session can sign in with the same GitHub account.
-async fn find_workspaces(
+async fn find_organisations(
     connection: &mut PgConnection,
     actor: &Actor,
-) -> Result<Vec<Workspace>, ApiError> {
+) -> Result<Vec<Organisation>, ApiError> {
     Ok(sqlx::query_as(
-        "SELECT w.name, w.id = me.workspace_id AS current, p.id AS person_id
+        "SELECT o.name, o.id = me.organisation_id AS current, p.id AS person_id
          FROM people me
          JOIN github_accounts mine ON mine.person_id = me.id
          JOIN github_accounts g ON g.github_id = mine.github_id
          JOIN people p ON p.id = g.person_id
          JOIN local_accounts a ON a.person_id = p.id
-         JOIN workspaces w ON w.id = p.workspace_id
-         WHERE me.workspace_id = $1 AND me.key = $2
+         JOIN organisations o ON o.id = p.organisation_id
+         WHERE me.organisation_id = $1 AND me.key = $2
            AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)
-         ORDER BY w.name",
+         ORDER BY o.name",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(actor.person()?)
     .fetch_all(connection)
     .await?)
 }
 
 async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
-    actor.require_session("Only a person who is signed in has workspaces to switch between")?;
+    actor.require_session("Only a person who is signed in has organisations to switch between")?;
     let mut connection = pool.acquire().await?;
-    let items = find_workspaces(&mut connection, &actor).await?;
+    let items = find_organisations(&mut connection, &actor).await?;
     Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Switch {
-    workspace: String,
+    organisation: String,
 }
 
-/// Ends this session and starts one in another workspace.
+/// Ends this session and starts one in another organisation.
 async fn switch(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
     actor: Actor,
     Body(asked): Body<Switch>,
 ) -> Result<Response, ApiError> {
-    actor.require_session("Only a person who is signed in can switch workspaces")?;
+    actor.require_session("Only a person who is signed in can switch organisations")?;
     let mut transaction = pool.begin().await?;
     lock_accounts(&mut transaction).await?;
-    let found = find_workspaces(&mut transaction, &actor).await?;
+    let found = find_organisations(&mut transaction, &actor).await?;
     let found = found
         .into_iter()
-        .find(|workspace| workspace.name == asked.workspace)
+        .find(|organisation| organisation.name == asked.organisation)
         .ok_or_else(|| {
             ApiError::not_found(
-                "You are not in a workspace with this name",
-                "Look up yours with GET /v1/session/workspaces",
+                "You are not in an organisation with this name",
+                "Look up yours with GET /v1/session/organisations",
             )
         })?;
     let (new_actor, secret) = enter(&mut transaction, &sign_in, &found.person_id).await?;

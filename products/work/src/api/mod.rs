@@ -72,14 +72,14 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// One change at a time per workspace. That gives every item its own number and
+/// One change at a time per organisation. That gives every item its own number and
 /// place, and keeps the rules that look at several rows true.
-pub(crate) async fn lock_workspace(
+pub(crate) async fn lock_organisation(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(workspace_id)
+    sqlx::query("SELECT 1 FROM organisations WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(organisation_id)
         .execute(connection)
         .await?;
     Ok(())

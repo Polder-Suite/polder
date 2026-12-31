@@ -75,18 +75,18 @@ pub async fn receive(
     let open = match &event.dedup_key {
         None => None,
         Some(key) => {
-            let lock = json!([actor.workspace_id, event.service, key]).to_string();
+            let lock = json!([actor.organisation_id, event.service, key]).to_string();
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(lock)
                 .execute(&mut *transaction)
                 .await?;
             sqlx::query_scalar::<_, String>(
                 "SELECT id FROM alerts
-                 WHERE workspace_id = $1 AND service = $2 AND dedup_key = $3
+                 WHERE organisation_id = $1 AND service = $2 AND dedup_key = $3
                    AND status <> 'resolved'
                  FOR UPDATE",
             )
-            .bind(&actor.workspace_id)
+            .bind(&actor.organisation_id)
             .bind(&event.service)
             .bind(key)
             .fetch_optional(&mut *transaction)
@@ -122,7 +122,7 @@ pub async fn receive(
         (Action::Resolve, None) => ("ignored", None),
         (Action::Trigger, None) => {
             let policy =
-                policies::for_service(&mut transaction, &actor.workspace_id, &event.service)
+                policies::for_service(&mut transaction, &actor.organisation_id, &event.service)
                     .await?;
             if policy.is_none() {
                 tracing::error!(service = event.service, "An alert has no escalation policy");
@@ -132,12 +132,12 @@ pub async fn receive(
             let alert_id = id::new("alr");
             sqlx::query(
                 "INSERT INTO alerts
-                    (id, workspace_id, service, dedup_key, status, severity, title, details,
+                    (id, organisation_id, service, dedup_key, status, severity, title, details,
                      links, triggered_at, steps, steps_start_at, next_step_at)
                  VALUES ($1, $2, $3, $4, 'triggered', $5, $6, $7, $8, $9, $10, $9, $11)",
             )
             .bind(&alert_id)
-            .bind(&actor.workspace_id)
+            .bind(&actor.organisation_id)
             .bind(&event.service)
             .bind(event.dedup_key.as_ref().unwrap_or(&alert_id))
             .bind(event.severity as i16)
@@ -156,11 +156,11 @@ pub async fn receive(
         }
     };
     sqlx::query(
-        "INSERT INTO events (id, workspace_id, token_id, received_at, event, result, alert_id)
+        "INSERT INTO events (id, organisation_id, token_id, received_at, event, result, alert_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(&event_id)
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&actor.token_id)
     .bind(now)
     .bind(Jsonb(&event))

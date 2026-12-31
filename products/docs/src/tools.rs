@@ -11,7 +11,7 @@ use sqlx::PgPool;
 
 use crate::{
     api::{
-        lock_workspace, not_null,
+        lock_organisation, not_null,
         pages::{self, NewPage, Summary},
         search, suggestions,
     },
@@ -198,7 +198,7 @@ impl Tools {
     async fn read(&self, actor: &Actor, asked: Read) -> Result<Value, ApiError> {
         actor.require("pages:read")?;
         let mut connection = self.pool.acquire().await?;
-        let page = pages::read(&mut connection, &actor.workspace_id, &asked.page).await?;
+        let page = pages::read(&mut connection, &actor.organisation_id, &asked.page).await?;
         let passages = passages::split(&page.body);
         let mut answer = summary(&page.summary);
         let body = match &asked.section {
@@ -222,7 +222,7 @@ impl Tools {
 
     async fn write(&self, actor: &Actor, new: NewPage) -> Result<Value, ApiError> {
         let mut transaction = self.pool.begin().await?;
-        lock_workspace(&mut transaction, &actor.workspace_id).await?;
+        lock_organisation(&mut transaction, &actor.organisation_id).await?;
         let page = pages::create(&mut transaction, actor, new).await?;
         transaction.commit().await?;
         Ok(summary(&page.summary))
@@ -236,7 +236,7 @@ impl Tools {
         let page = not_null("page", page)?;
         let new = parse(arguments)?;
         let mut transaction = self.pool.begin().await?;
-        lock_workspace(&mut transaction, &actor.workspace_id).await?;
+        lock_organisation(&mut transaction, &actor.organisation_id).await?;
         let made = suggestions::create(&mut transaction, actor, &page, new).await?;
         transaction.commit().await?;
         let suggestion = made.suggestion;

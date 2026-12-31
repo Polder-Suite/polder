@@ -64,10 +64,10 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
         "SELECT id, name, kind, person_key AS person, person_name, permissions, made_by,
             created_at, expires_at, last_used_at
          FROM api_tokens
-         WHERE workspace_id = $1 AND ($2 OR id = $3 OR ($4 AND person_key = $5))
+         WHERE organisation_id = $1 AND ($2 OR id = $3 OR ($4 AND person_key = $5))
          ORDER BY created_at DESC, id DESC",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(sees_all)
     .bind(&actor.token_id)
     .bind(actor.is_session)
@@ -79,15 +79,15 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
 
 async fn find(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     id: &str,
 ) -> Result<Token, ApiError> {
     let token: Option<Token> = sqlx::query_as(
         "SELECT id, name, kind, person_key AS person, person_name, permissions, made_by,
             created_at, expires_at, last_used_at
-         FROM api_tokens WHERE workspace_id = $1 AND id = $2",
+         FROM api_tokens WHERE organisation_id = $1 AND id = $2",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(id)
     .fetch_optional(connection)
     .await?;
@@ -157,10 +157,10 @@ async fn make(
     // not leave a working token behind that nobody knows about.
     let is_taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM api_tokens
-         WHERE workspace_id = $1 AND person_key IS NOT DISTINCT FROM $2 AND name = $3
+         WHERE organisation_id = $1 AND person_key IS NOT DISTINCT FROM $2 AND name = $3
            AND (expires_at IS NULL OR expires_at > now()))",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(person_key)
     .bind(name)
     .fetch_one(&mut *transaction)
@@ -173,7 +173,7 @@ async fn make(
         ));
     }
     let token = NewToken {
-        workspace_id: &actor.workspace_id,
+        organisation_id: &actor.organisation_id,
         name,
         kind: new.kind,
         person_key,
@@ -181,7 +181,7 @@ async fn make(
     };
     let (id, secret) =
         auth::create_api_token(&mut transaction, token, days, &manager.person_id).await?;
-    let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+    let token = find(&mut transaction, &actor.organisation_id, &id).await?;
     let details = json!({
         "name": token.name,
         "kind": token.kind,
@@ -203,11 +203,11 @@ async fn revoke(
     let (mut transaction, token) = if id == actor.token_id {
         // Every token may end itself, also when its person has no account.
         let mut transaction = pool.begin().await?;
-        let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+        let token = find(&mut transaction, &actor.organisation_id, &id).await?;
         (transaction, token)
     } else if actor.is_session {
         let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
-        let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+        let token = find(&mut transaction, &actor.organisation_id, &id).await?;
         if token.person != actor.person_key {
             manager.require_manage()?;
             manager.require_covers(&Some(token.permissions.clone()))?;
@@ -216,7 +216,7 @@ async fn revoke(
     } else {
         let (mut transaction, manager) =
             accounts::begin_managing(&pool, &actor, sign_in.product).await?;
-        let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+        let token = find(&mut transaction, &actor.organisation_id, &id).await?;
         manager.require_covers(&Some(token.permissions.clone()))?;
         (transaction, token)
     };

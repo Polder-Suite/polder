@@ -55,7 +55,7 @@ pub(crate) async fn discover(
         "scopes_supported": ["openid", "profile"],
         "claims_supported": [
             "sub", "name", "preferred_username",
-            "polder_workspace_id", "polder_workspace", "polder_admin",
+            "polder_organisation_id", "polder_organisation", "polder_admin",
         ],
     })))
 }
@@ -123,12 +123,12 @@ pub(crate) async fn authorize(
             (hash, client_id, person_id, redirect_uri, challenge, nonce, expires_at)
          SELECT $1, $2, p.id, $5, $6, $7, now() + make_interval(secs => $8)
          FROM people p
-         WHERE p.workspace_id = $3 AND p.key = $4
+         WHERE p.organisation_id = $3 AND p.key = $4
            AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)",
     )
     .bind(auth::hash(&code))
     .bind(&asked.client_id)
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(person)
     .bind(&asked.redirect_uri)
     .bind(&asked.code_challenge)
@@ -190,8 +190,8 @@ type HubIdToken =
 struct Person {
     key: String,
     name: String,
-    workspace_id: String,
-    workspace: String,
+    organisation_id: String,
+    organisation: String,
     is_admin: bool,
 }
 
@@ -240,11 +240,11 @@ pub(crate) async fn token(
         // They may have lost their account in the meantime.
         Some(code) => {
             sqlx::query_as::<_, Person>(
-                "SELECT p.key, p.name, w.id AS workspace_id, w.name AS workspace,
+                "SELECT p.key, p.name, o.id AS organisation_id, o.name AS organisation,
                     a.permissions IS NULL AS is_admin
                  FROM people p
                  JOIN local_accounts a ON a.person_id = p.id
-                 JOIN workspaces w ON w.id = p.workspace_id
+                 JOIN organisations o ON o.id = p.organisation_id
                  WHERE p.id = $1
                    AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)",
             )
@@ -264,9 +264,9 @@ pub(crate) async fn token(
     let who = StandardClaims::new(SubjectIdentifier::new(code.person_id))
         .set_name(Some(EndUserName::new(person.name).into()))
         .set_preferred_username(Some(EndUserUsername::new(person.key)));
-    let workspace = HubClaims {
-        polder_workspace_id: person.workspace_id,
-        polder_workspace: person.workspace,
+    let organisation = HubClaims {
+        polder_organisation_id: person.organisation_id,
+        polder_organisation: person.organisation,
         polder_admin: person.is_admin,
     };
     let now = Utc::now();
@@ -276,7 +276,7 @@ pub(crate) async fn token(
         now + Duration::minutes(TOKEN_MINUTES),
         now,
         who,
-        workspace,
+        organisation,
     )
     .set_nonce(Some(Nonce::new(code.nonce)));
     // The standard asks for one. It opens nothing here, so it is not even stored.

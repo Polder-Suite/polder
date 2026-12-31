@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::{Page, PageQuery, cursor, items, lock_workspace, page, required};
+use super::{Page, PageQuery, cursor, items, lock_organisation, page, required};
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Comment {
@@ -59,13 +59,13 @@ pub async fn post(
     Body(new): Body<NewComment>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let comment = add(&mut transaction, &actor, &key, &new.text).await?;
     transaction.commit().await?;
     Ok((StatusCode::CREATED, Json(comment)))
 }
 
-/// The caller holds the lock of the workspace.
+/// The caller holds the lock of the organisation.
 pub(crate) async fn add(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -74,15 +74,15 @@ pub(crate) async fn add(
 ) -> Result<Comment, ApiError> {
     actor.require("items:write")?;
     let text = required("text", text, 20_000)?;
-    let item = items::read(connection, &actor.workspace_id, key).await?;
+    let item = items::read(connection, &actor.organisation_id, key).await?;
     let comment: Comment = sqlx::query_as(
         "INSERT INTO comments
-            (id, workspace_id, project, number, text, person_key, actor, created_at)
+            (id, organisation_id, project, number, text, person_key, actor, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id, text, person_key AS person, actor, created_at, position",
     )
     .bind(id::new("cmt"))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&item.project)
     .bind(item.number)
     .bind(&text)
@@ -120,15 +120,15 @@ pub async fn list(
 ) -> Result<Json<Page<Comment>>, ApiError> {
     actor.require("items:read")?;
     let mut connection = pool.acquire().await?;
-    let item = items::read(&mut connection, &actor.workspace_id, &key).await?;
+    let item = items::read(&mut connection, &actor.organisation_id, &key).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let comments: Vec<Comment> = sqlx::query_as(
         "SELECT id, text, person_key AS person, actor, created_at, position FROM comments
-         WHERE workspace_id = $1 AND project = $2 AND number = $3
+         WHERE organisation_id = $1 AND project = $2 AND number = $3
            AND ($4::bigint IS NULL OR position > $4)
          ORDER BY position LIMIT $5",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&item.project)
     .bind(item.number)
     .bind(cursor(query.cursor.as_deref())?)
@@ -152,11 +152,11 @@ pub async fn history(
     let after = cursor(query.cursor.as_deref())?;
     let entries: Vec<Entry> = sqlx::query_as(
         "SELECT at, person_key AS person, actor, kind, changes, position FROM item_history
-         WHERE workspace_id = $1 AND project = $2 AND number = $3
+         WHERE organisation_id = $1 AND project = $2 AND number = $3
            AND ($4::bigint IS NULL OR position > $4)
          ORDER BY position LIMIT $5",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(project)
     .bind(number)
     .bind(after)

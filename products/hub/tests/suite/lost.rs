@@ -124,8 +124,8 @@ async fn whoever_runs_hub_lets_an_administrator_without_github_back_in(pool: PgP
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
     let product = &polder_hub::PRODUCT;
-    let make = async |workspace| {
-        make_sign_in_link(product, &hub.pool, &hub.address(), "noor", workspace).await
+    let make = async |organisation| {
+        make_sign_in_link(product, &hub.pool, &hub.address(), "noor", organisation).await
     };
     // Not for an account that can log in: that would hand it to someone else.
     let error = make(None).await.unwrap_err().to_string();
@@ -140,7 +140,7 @@ async fn whoever_runs_hub_lets_an_administrator_without_github_back_in(pool: PgP
     let answer = Browser::default().join(&hub, secret, "noor").await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(answer.body["person"]["key"], "noor");
-    assert_eq!(answer.body["workspace"]["name"], "acme");
+    assert_eq!(answer.body["organisation"]["name"], "acme");
     assert_eq!(
         answer.body["permissions"],
         json!(polder_hub::PRODUCT.permissions)
@@ -154,10 +154,10 @@ async fn an_administrator_who_lost_their_github_account_uses_a_token(pool: PgPoo
     noor.set_up(&hub, "noor").await;
     // Noor lost the GitHub account. Whoever runs the server makes a token for Noor, and
     // invites Noor as a new person with it.
-    let workspace = hub.text("SELECT id FROM workspaces").await;
+    let organisation = hub.text("SELECT id FROM organisations").await;
     let token = token(
         &hub.pool,
-        &workspace,
+        &organisation,
         ActorKind::Person,
         Some("noor"),
         polder_hub::PRODUCT.permissions,

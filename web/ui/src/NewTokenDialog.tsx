@@ -93,7 +93,7 @@ export function NewTokenDialog({ onClose, onChanged }: { onClose: () => void; on
           label="Who uses it?"
           hint={
             kind === 'service'
-              ? 'Belongs to the workspace, and keeps working when you leave.'
+              ? 'Belongs to the organisation, and keeps working when you leave.'
               : 'Can never do more than you, and stops when your sign-in is removed.'
           }
           value={kind}

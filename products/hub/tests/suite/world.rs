@@ -340,14 +340,14 @@ impl Browser {
         self.send(hub, "POST", "/v1/github/finish", back).await
     }
 
-    /// The first account, in the workspace "acme".
+    /// The first account, in the organisation "acme".
     pub async fn set_up(&self, server: &Server, login: &str) {
-        let start = json!({ "setup": { "code": server.code, "workspace": "acme" } });
+        let start = json!({ "setup": { "code": server.code, "organisation": "acme" } });
         let answer = self.github(server, id_of(login), login, start).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     }
 
-    /// Continues with GitHub. Someone new gets a workspace with their login as its name,
+    /// Continues with GitHub. Someone new gets an organisation with their login as its name,
     /// where Hub allows that.
     pub async fn sign_up(&self, hub: &Server, login: &str) -> Answer {
         self.github(hub, id_of(login), login, json!({})).await

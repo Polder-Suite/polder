@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::{Page, PageQuery, items, lock_workspace, page, required};
+use super::{Page, PageQuery, items, lock_organisation, page, required};
 use crate::status::{self, Existing, Group, Refusal, Wanted};
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -59,10 +59,10 @@ pub async fn list(
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let keys: Vec<String> = sqlx::query_scalar(
-        "SELECT key FROM projects WHERE workspace_id = $1 AND ($2::text IS NULL OR key > $2)
+        "SELECT key FROM projects WHERE organisation_id = $1 AND ($2::text IS NULL OR key > $2)
          ORDER BY key LIMIT $3",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(query.cursor)
     .bind(limit + 1)
     .fetch_all(&mut *connection)
@@ -70,7 +70,7 @@ pub async fn list(
     let keys = page(keys, limit, Clone::clone);
     let mut items = Vec::new();
     for key in keys.items {
-        items.push(read(&mut connection, &actor.workspace_id, &key).await?);
+        items.push(read(&mut connection, &actor.organisation_id, &key).await?);
     }
     Ok(Json(Page {
         items: items.into_iter().flatten().collect(),
@@ -85,7 +85,7 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("projects:read")?;
     let mut connection = pool.acquire().await?;
-    let project = read(&mut connection, &actor.workspace_id, &key)
+    let project = read(&mut connection, &actor.organisation_id, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     Ok((etag(project.version), Json(project)))
@@ -93,23 +93,24 @@ pub async fn get(
 
 pub async fn read(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     key: &str,
 ) -> Result<Option<Project>, sqlx::Error> {
-    let found: Option<(String, i32)> =
-        sqlx::query_as("SELECT name, version FROM projects WHERE workspace_id = $1 AND key = $2")
-            .bind(workspace_id)
-            .bind(key)
-            .fetch_optional(&mut *connection)
-            .await?;
+    let found: Option<(String, i32)> = sqlx::query_as(
+        "SELECT name, version FROM projects WHERE organisation_id = $1 AND key = $2",
+    )
+    .bind(organisation_id)
+    .bind(key)
+    .fetch_optional(&mut *connection)
+    .await?;
     let Some((name, version)) = found else {
         return Ok(None);
     };
     let statuses = sqlx::query_as(
         r#"SELECT id, name, grp AS "group" FROM statuses
-           WHERE workspace_id = $1 AND project = $2 ORDER BY position"#,
+           WHERE organisation_id = $1 AND project = $2 ORDER BY position"#,
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(key)
     .fetch_all(connection)
     .await?;
@@ -139,13 +140,13 @@ pub async fn put(
     }
     let name = required("name", &new.name, 100)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let before = read(&mut transaction, &actor.workspace_id, &key).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    let before = read(&mut transaction, &actor.organisation_id, &key).await?;
     check_version(&headers, before.as_ref().map(|project| project.version))?;
     let in_use: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT status FROM items WHERE workspace_id = $1 AND project = $2",
+        "SELECT DISTINCT status FROM items WHERE organisation_id = $1 AND project = $2",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .fetch_all(&mut *transaction)
     .await?;
@@ -183,30 +184,32 @@ pub async fn put(
     };
     let plan = status::plan(&existing, &wanted).map_err(|refusal| refused(&key, refusal))?;
     sqlx::query(
-        "INSERT INTO projects AS p (workspace_id, key, name) VALUES ($1, $2, $3)
-         ON CONFLICT (workspace_id, key) DO UPDATE
+        "INSERT INTO projects AS p (organisation_id, key, name) VALUES ($1, $2, $3)
+         ON CONFLICT (organisation_id, key) DO UPDATE
          SET name = excluded.name, version = p.version + 1",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .bind(&name)
     .execute(&mut *transaction)
     .await?;
-    sqlx::query("DELETE FROM statuses WHERE workspace_id = $1 AND project = $2 AND id = ANY($3)")
-        .bind(&actor.workspace_id)
-        .bind(&key)
-        .bind(&plan.removed)
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::query(
+        "DELETE FROM statuses WHERE organisation_id = $1 AND project = $2 AND id = ANY($3)",
+    )
+    .bind(&actor.organisation_id)
+    .bind(&key)
+    .bind(&plan.removed)
+    .execute(&mut *transaction)
+    .await?;
     for (position, status) in plan.statuses.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO statuses (id, workspace_id, project, name, grp, position)
+            "INSERT INTO statuses (id, organisation_id, project, name, grp, position)
              VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (id) DO UPDATE
              SET name = excluded.name, grp = excluded.grp, position = excluded.position",
         )
         .bind(status.id.clone().unwrap_or_else(|| id::new("sts")))
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(&key)
         .bind(&status.name)
         .bind(status.group.as_str())
@@ -214,7 +217,7 @@ pub async fn put(
         .execute(&mut *transaction)
         .await?;
     }
-    let project = read(&mut transaction, &actor.workspace_id, &key)
+    let project = read(&mut transaction, &actor.organisation_id, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     audit::record(
@@ -294,14 +297,14 @@ pub async fn board(
     let mut transaction = pool
         .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .await?;
-    let project = read(&mut transaction, &actor.workspace_id, &key)
+    let project = read(&mut transaction, &actor.organisation_id, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     let mut columns = Vec::new();
     for status in &project.statuses {
         let (cards, total) = items::column(
             &mut transaction,
-            &actor.workspace_id,
+            &actor.organisation_id,
             &key,
             &status.id,
             query.cycle.as_deref(),

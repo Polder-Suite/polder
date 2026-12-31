@@ -67,7 +67,14 @@ fn has_code(error: &Error, codes: &[&str]) -> bool {
         .is_some_and(|code| codes.contains(&code.as_ref()))
 }
 
+/// The name of the migration with which a product starts to use the word organisation.
+/// What it has before that one was written for the tables that core had before 0007.
+const ORGANISATIONS: &str = "organisations";
+
 /// Creates or updates the tables: first the shared ones, then the product's own.
+///
+/// Core renamed tables that older product migrations name. On an empty database those
+/// migrations run first, on the tables as they were then.
 pub async fn migrate(pool: &PgPool, mut product: Migrator) -> Result<(), MigrateError> {
     // On a connection of its own that is closed afterwards. A migration that fails keeps
     // its lock, and another try on another connection would wait for it forever.
@@ -79,12 +86,25 @@ pub async fn migrate(pool: &PgPool, mut product: Migrator) -> Result<(), Migrate
     // Both sets are recorded in one table, so each must accept the other's versions.
     core.set_ignore_missing(true);
     product.set_ignore_missing(true);
-    let result = match core.run(&own).await {
-        Ok(()) => product.run(&own).await,
-        Err(error) => Err(error),
-    };
+    let result = run_in_order(&own, &core, &product).await;
     own.close().await;
     result
+}
+
+async fn run_in_order(
+    pool: &PgPool,
+    core: &Migrator,
+    product: &Migrator,
+) -> Result<(), MigrateError> {
+    let renamed = product
+        .iter()
+        .find(|migration| migration.description == ORGANISATIONS);
+    if let Some(renamed) = renamed {
+        core.run_to(6, pool).await?;
+        product.run_to(renamed.version - 1, pool).await?;
+    }
+    core.run(pool).await?;
+    product.run(pool).await
 }
 
 /// Whether Postgres answers a query within two seconds.

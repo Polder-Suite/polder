@@ -20,11 +20,11 @@ async fn only_someone_signed_in_sees_the_products(pool: PgPool) {
     polder_core::database::migrate(&pool, (ON_CALL.migrations)())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO workspaces (id, name) VALUES ('wsp_1', 'acme')")
+    sqlx::query("INSERT INTO organisations (id, name) VALUES ('org_1', 'acme')")
         .execute(&pool)
         .await
         .unwrap();
-    let token = token(&pool, "wsp_1", ActorKind::Service, None, &[]).await;
+    let token = token(&pool, "org_1", ActorKind::Service, None, &[]).await;
     let products = suite::from_lookup(ON_CALL.command, |name| match name {
         "CATALOG_URL" => Some("https://catalog.acme.example".to_owned()),
         "HUB_URL" => Some("https://hub.acme.example".to_owned()),

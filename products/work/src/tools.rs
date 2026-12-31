@@ -14,7 +14,7 @@ use crate::{
     api::{
         comments, items,
         items::{Changes, Item, Move, NewItem, take},
-        lock_workspace,
+        lock_organisation,
     },
     next::{self, Candidate, Priority},
     status::Group,
@@ -167,17 +167,17 @@ impl Tools {
     async fn get(&self, actor: &Actor, key: String) -> Result<Value, ApiError> {
         actor.require("items:read")?;
         let mut connection = self.pool.acquire().await?;
-        let row = items::read(&mut connection, &actor.workspace_id, &key).await?;
+        let row = items::read(&mut connection, &actor.organisation_id, &key).await?;
         let (project, number) = (row.project.clone(), row.number);
         // The latest ones, shown oldest first.
         let said: Vec<comments::Comment> = sqlx::query_as(
             "SELECT id, text, person_key AS person, actor, created_at, position FROM (
                 SELECT * FROM comments
-                WHERE workspace_id = $1 AND project = $2 AND number = $3
+                WHERE organisation_id = $1 AND project = $2 AND number = $3
                 ORDER BY position DESC LIMIT $4) AS latest
              ORDER BY position",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(&project)
         .bind(number)
         .bind(RECENT)
@@ -186,11 +186,11 @@ impl Tools {
         let happened: Vec<comments::Entry> = sqlx::query_as(
             "SELECT at, person_key AS person, actor, kind, changes, position FROM (
                 SELECT * FROM item_history
-                WHERE workspace_id = $1 AND project = $2 AND number = $3
+                WHERE organisation_id = $1 AND project = $2 AND number = $3
                 ORDER BY position DESC LIMIT $4) AS latest
              ORDER BY position",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(&project)
         .bind(number)
         .bind(RECENT)
@@ -225,7 +225,7 @@ impl Tools {
         let mut connection = self.pool.acquire().await?;
         check_people(
             &mut connection,
-            &actor.workspace_id,
+            &actor.organisation_id,
             std::slice::from_ref(&person),
         )
         .await?;
@@ -244,11 +244,11 @@ impl Tools {
              FROM items i
              JOIN statuses s ON s.id = i.status
              LEFT JOIN cycles c ON c.id = i.cycle
-             WHERE i.workspace_id = $1 AND s.grp <> 'done'
+             WHERE i.organisation_id = $1 AND s.grp <> 'done'
                AND (i.assignee = $2 OR i.assignee IS NULL)
                AND ($3::text IS NULL OR i.project = $3)",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(&person)
         .bind(&asked.project)
         .fetch_all(&mut *connection)
@@ -270,7 +270,7 @@ impl Tools {
             .collect();
         let mut picked = Vec::new();
         for (candidate, why) in next::pick(&person, &candidates).into_iter().take(5) {
-            let row = items::read(&mut connection, &actor.workspace_id, &candidate.key).await?;
+            let row = items::read(&mut connection, &actor.organisation_id, &candidate.key).await?;
             let mut item = summary(&row.into());
             item["why"] = json!(why);
             picked.push(item);
@@ -280,7 +280,7 @@ impl Tools {
 
     async fn create(&self, actor: &Actor, new: NewItem) -> Result<Value, ApiError> {
         let mut transaction = self.pool.begin().await?;
-        lock_workspace(&mut transaction, &actor.workspace_id).await?;
+        lock_organisation(&mut transaction, &actor.organisation_id).await?;
         let saved = items::create(&mut transaction, actor, new).await?;
         transaction.commit().await?;
         let mut answer = summary(&saved.item);
@@ -317,11 +317,11 @@ impl Tools {
                 SELECT count(*) AS shared
                 FROM unnest(tsvector_to_array(to_tsvector('english', i.title))) AS word
                 WHERE word = ANY(asked.words)) AS overlap
-             WHERE i.workspace_id = $1 AND i.project = $2 AND i.number <> $3 AND s.grp <> 'done'
+             WHERE i.organisation_id = $1 AND i.project = $2 AND i.number <> $3 AND s.grp <> 'done'
                AND overlap.shared > 0 AND overlap.shared * 2 >= cardinality(asked.words)
              ORDER BY overlap.shared DESC, i.seq DESC LIMIT 5",
         )
-        .bind(&actor.workspace_id)
+        .bind(&actor.organisation_id)
         .bind(&item.project)
         .bind(crate::status::parse_item_key(&item.key).map_or(0, |(_, number)| number))
         .bind(&item.title)
@@ -330,7 +330,7 @@ impl Tools {
         let mut connection = self.pool.acquire().await?;
         let mut items = Vec::new();
         for key in found {
-            let row = items::read(&mut connection, &actor.workspace_id, &key).await?;
+            let row = items::read(&mut connection, &actor.organisation_id, &key).await?;
             items.push(summary(&row.into()));
         }
         Ok(items)
@@ -363,7 +363,7 @@ impl Tools {
         }
         let changes_to_make: Changes = parse(fields.into())?;
         let mut transaction = self.pool.begin().await?;
-        lock_workspace(&mut transaction, &actor.workspace_id).await?;
+        lock_organisation(&mut transaction, &actor.organisation_id).await?;
         let mut warnings = Vec::new();
         if changes {
             let saved = items::change(&mut transaction, actor, &key, changes_to_make, None).await?;
@@ -375,7 +375,7 @@ impl Tools {
         if let Some(text) = &comment {
             comments::add(&mut transaction, actor, &key, text).await?;
         }
-        let row = items::read(&mut transaction, &actor.workspace_id, &key).await?;
+        let row = items::read(&mut transaction, &actor.organisation_id, &key).await?;
         transaction.commit().await?;
         let mut answer = summary(&row.into());
         answer["warnings"] = json!(warnings);

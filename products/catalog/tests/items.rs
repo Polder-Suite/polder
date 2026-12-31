@@ -3,7 +3,7 @@
 use axum::http::StatusCode;
 use polder_catalog::PRODUCT;
 use polder_core::auth::ActorKind;
-use polder_testing::{Api, token};
+use polder_testing::{Api, before_organisations, token};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -620,7 +620,7 @@ async fn an_agent_can_register_and_find_items(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_workspace_has_its_own_items(pool: PgPool) {
+async fn a_organisation_has_its_own_items(pool: PgPool) {
     let api = catalog(pool).await;
     item(
         &api,
@@ -632,7 +632,7 @@ async fn a_workspace_has_its_own_items(pool: PgPool) {
     relate(&api, "web", &[("needs", "db")]).await;
     let other = token(
         &api.pool,
-        "wsp_2",
+        "org_2",
         ActorKind::Person,
         Some("noor"),
         PRODUCT.permissions,
@@ -672,15 +672,11 @@ async fn a_workspace_has_its_own_items(pool: PgPool) {
 /// The database of an installation from before items, with something in it.
 #[sqlx::test(migrations = false)]
 async fn the_migration_keeps_what_was_there(pool: PgPool) {
-    // Only the shared tables, and then the first migration of Catalog.
-    let none = sqlx::migrate::Migrator::with_migrations(Vec::new());
-    polder_core::database::migrate(&pool, none).await.unwrap();
-    let mut first = (PRODUCT.migrations)();
-    first.set_ignore_missing(true);
-    first.run_to(2001, &pool).await.unwrap();
-    sqlx::raw_sql(
-        "INSERT INTO workspaces (id, name) VALUES ('wsp_old', 'old');
-         INSERT INTO teams (workspace_id, key, name, members)
+    before_organisations(
+        &pool,
+        &PRODUCT,
+        2001,
+        "INSERT INTO teams (workspace_id, key, name, members)
              VALUES ('wsp_old', 'orders', 'Orders', '{}');
          INSERT INTO services (workspace_id, key, by_hand, name, owner, version) VALUES
              ('wsp_old', 'web', true, 'Web shop', 'orders', 3),
@@ -693,9 +689,7 @@ async fn the_migration_keeps_what_was_there(pool: PgPool) {
          INSERT INTO changes (id, workspace_id, service, at, title)
              VALUES ('chg_1', 'wsp_old', 'web', now(), 'Release');",
     )
-    .execute(&pool)
-    .await
-    .unwrap();
+    .await;
 
     // Runs the other migrations.
     let api = Api::new(&PRODUCT, pool).await;

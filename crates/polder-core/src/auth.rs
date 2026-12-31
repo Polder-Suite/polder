@@ -33,10 +33,10 @@ impl ActorKind {
     }
 }
 
-/// Who sent the request. The token or session decides the workspace.
+/// Who sent the request. The token or session decides the organisation.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Actor {
-    pub workspace_id: String,
+    pub organisation_id: String,
     pub token_id: String,
     pub kind: ActorKind,
     /// The person, or the person an agent acts for. Empty for a service.
@@ -164,7 +164,7 @@ struct FoundToken {
 /// `api_tokens` keeps a token within the account of its person.
 async fn find_actor(pool: &PgPool, secret: &str) -> Result<Actor, ApiError> {
     let found: Option<FoundToken> = sqlx::query_as(
-        "SELECT workspace_id, id AS token_id, kind, person_key, permissions,
+        "SELECT organisation_id, id AS token_id, kind, person_key, permissions,
             false AS is_session,
             coalesce(last_used_at > now() - interval '1 hour', false) AS is_use_noted
          FROM api_tokens
@@ -206,10 +206,10 @@ pub(crate) async fn find_session(
     secret: &str,
 ) -> Result<Actor, ApiError> {
     sqlx::query_as(
-        "SELECT t.workspace_id, t.id AS token_id, t.kind, t.person_key,
+        "SELECT t.organisation_id, t.id AS token_id, t.kind, t.person_key,
             coalesce(a.permissions, $2) AS permissions, t.is_session
          FROM tokens t
-         JOIN people p ON p.workspace_id = t.workspace_id AND p.key = t.person_key
+         JOIN people p ON p.organisation_id = t.organisation_id AND p.key = t.person_key
          JOIN local_accounts a ON a.person_id = p.id
          WHERE t.hash = $1 AND t.is_session AND t.revoked_at IS NULL AND t.expires_at > now()",
     )
@@ -234,7 +234,7 @@ pub fn hash(token: &str) -> Vec<u8> {
 }
 
 pub struct NewToken<'a> {
-    pub workspace_id: &'a str,
+    pub organisation_id: &'a str,
     pub name: &'a str,
     pub kind: ActorKind,
     pub person_key: Option<&'a str>,
@@ -280,12 +280,12 @@ async fn insert(
     let token = new_secret()?;
     let id = id::new("tok");
     sqlx::query(
-        "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions,
+        "INSERT INTO tokens (id, organisation_id, name, hash, kind, person_key, permissions,
             is_session, expires_at, made_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9), $10)",
     )
     .bind(&id)
-    .bind(new.workspace_id)
+    .bind(new.organisation_id)
     .bind(new.name)
     .bind(hash(&token))
     .bind(new.kind.as_str())

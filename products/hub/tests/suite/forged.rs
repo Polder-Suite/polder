@@ -81,9 +81,9 @@ struct Token {
 impl Token {
     fn claims(self) -> IdTokenClaims<HubClaims, CoreGenderClaim> {
         let now = Utc::now();
-        let workspace = HubClaims {
-            polder_workspace_id: "wsp_there".to_owned(),
-            polder_workspace: "old".to_owned(),
+        let organisation = HubClaims {
+            polder_organisation_id: "org_there".to_owned(),
+            polder_organisation: "old".to_owned(),
             polder_admin: false,
         };
         IdTokenClaims::new(
@@ -92,13 +92,13 @@ impl Token {
             now + Duration::minutes(self.minutes),
             now,
             StandardClaims::new(SubjectIdentifier::new("per_noor".to_owned())),
-            workspace,
+            organisation,
         )
         .set_nonce(self.nonce.map(Nonce::new))
     }
 
     /// As the standard has it, without what Hub adds.
-    fn sign_without_workspace(self, seed: u8) -> String {
+    fn sign_without_organisation(self, seed: u8) -> String {
         let claims = self.claims();
         let claims = CoreIdTokenClaims::new(
             claims.issuer().clone(),
@@ -129,10 +129,10 @@ async fn a_token_that_is_not_right_opens_nothing(pool: PgPool) {
     let mut work = Server::product(&pool, &WORK, 4001, &hub).await;
     work.use_hub_at(&WORK, &address).await;
     work.sql(
-        "INSERT INTO workspaces (id, name) VALUES ('wsp_1', 'acme');
-         INSERT INTO people (id, workspace_id, key, name) VALUES ('per_1', 'wsp_1', 'noor', 'N');
+        "INSERT INTO organisations (id, name) VALUES ('org_1', 'acme');
+         INSERT INTO people (id, organisation_id, key, name) VALUES ('per_1', 'org_1', 'noor', 'N');
          INSERT INTO local_accounts (person_id) VALUES ('per_1');
-         INSERT INTO hub_workspaces VALUES ('wsp_there', 'wsp_1');
+         INSERT INTO hub_organisations VALUES ('org_there', 'org_1');
          INSERT INTO linked_people (subject, person_id) VALUES ('per_noor', 'per_1');",
     )
     .await;
@@ -151,8 +151,8 @@ async fn a_token_that_is_not_right_opens_nothing(pool: PgPool) {
     let cases: [(&str, Make, bool); 10] = [
         ("right", &|nonce| good(nonce).sign(1), true),
         (
-            "no workspace",
-            &|nonce| good(nonce).sign_without_workspace(1),
+            "no organisation",
+            &|nonce| good(nonce).sign_without_organisation(1),
             false,
         ),
         ("another key", &|nonce| good(nonce).sign(2), false),

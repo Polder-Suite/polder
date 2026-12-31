@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::{List, ListQuery, cut, limited, lock_workspace, nullable, required};
+use super::{List, ListQuery, cut, limited, lock_organisation, nullable, required};
 use crate::tree;
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -54,10 +54,10 @@ pub async fn list(
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let spaces: Vec<Space> = sqlx::query_as(
         "SELECT key, name, description, agents_edit_directly, version FROM spaces
-         WHERE workspace_id = $1 AND ($2::text IS NULL OR key > $2)
+         WHERE organisation_id = $1 AND ($2::text IS NULL OR key > $2)
          ORDER BY key LIMIT $3",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(query.cursor)
     .bind(limit + 1)
     .fetch_all(&pool)
@@ -72,7 +72,7 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("spaces:read")?;
     let mut connection = pool.acquire().await?;
-    let space = read(&mut connection, &actor.workspace_id, &key)
+    let space = read(&mut connection, &actor.organisation_id, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     Ok((etag(space.version), Json(space)))
@@ -80,14 +80,14 @@ pub async fn get(
 
 pub(crate) async fn read(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     key: &str,
 ) -> Result<Option<Space>, sqlx::Error> {
     sqlx::query_as(
         "SELECT key, name, description, agents_edit_directly, version FROM spaces
-         WHERE workspace_id = $1 AND key = $2",
+         WHERE organisation_id = $1 AND key = $2",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(key)
     .fetch_optional(connection)
     .await
@@ -110,8 +110,8 @@ pub async fn put(
         limited("description", description, 1000)?;
     }
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let before = read(&mut transaction, &actor.workspace_id, &key).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    let before = read(&mut transaction, &actor.organisation_id, &key).await?;
     check_version(&headers, before.as_ref().map(|space| space.version))?;
     let (old_description, old_direct) = before.map_or((None, false), |space| {
         (space.description, space.agents_edit_directly)
@@ -121,14 +121,14 @@ pub async fn put(
         .unwrap_or(old_description)
         .filter(|text| !text.trim().is_empty());
     let space: Space = sqlx::query_as(
-        "INSERT INTO spaces AS s (workspace_id, key, name, description, agents_edit_directly)
+        "INSERT INTO spaces AS s (organisation_id, key, name, description, agents_edit_directly)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (workspace_id, key) DO UPDATE
+         ON CONFLICT (organisation_id, key) DO UPDATE
          SET name = excluded.name, description = excluded.description,
              agents_edit_directly = excluded.agents_edit_directly, version = s.version + 1
          RETURNING key, name, description, agents_edit_directly, version",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .bind(&name)
     .bind(&description)
@@ -166,15 +166,15 @@ pub async fn tree(
     actor.require("spaces:read")?;
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    read(&mut connection, &actor.workspace_id, &key)
+    read(&mut connection, &actor.organisation_id, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     let pages: Vec<TreePage> = sqlx::query_as(
         "SELECT id, title, kind, '/pages/' || id AS link, parent FROM pages
-         WHERE workspace_id = $1 AND space = $2 AND archived_at IS NULL
+         WHERE organisation_id = $1 AND space = $2 AND archived_at IS NULL
          ORDER BY position, id",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .fetch_all(&mut *connection)
     .await?;

@@ -1,4 +1,4 @@
-//! The people in a workspace.
+//! The people in an organisation.
 
 use crate::{
     audit,
@@ -62,9 +62,9 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
-         WHERE p.workspace_id = $1 ORDER BY p.key",
+         WHERE p.organisation_id = $1 ORDER BY p.key",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .fetch_all(&pool)
     .await?;
     Ok(Json(json!({ "items": people, "next_cursor": null })))
@@ -84,13 +84,13 @@ async fn put(
     }
     let mut transaction = pool.begin().await?;
     let person: Person = sqlx::query_as(
-        "INSERT INTO people (id, workspace_id, key, name, email) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (workspace_id, key)
+        "INSERT INTO people (id, organisation_id, key, name, email) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (organisation_id, key)
          DO UPDATE SET name = excluded.name, email = excluded.email
          RETURNING id, key, name, email",
     )
     .bind(id::new("per"))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .bind(new.name.trim())
     .bind(&new.email)
@@ -101,17 +101,19 @@ async fn put(
     Ok(Json(person))
 }
 
-/// Returns the id of the workspace, and makes it when it is new.
-pub async fn ensure_workspace(
+/// Returns the id of the organisation, and makes it when it is new.
+pub async fn ensure_organisation(
     connection: &mut PgConnection,
     name: &str,
 ) -> Result<String, sqlx::Error> {
-    sqlx::query("INSERT INTO workspaces (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING")
-        .bind(id::new("wsp"))
-        .bind(name)
-        .execute(&mut *connection)
-        .await?;
-    sqlx::query_scalar("SELECT id FROM workspaces WHERE name = $1")
+    sqlx::query(
+        "INSERT INTO organisations (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
+    )
+    .bind(id::new("org"))
+    .bind(name)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query_scalar("SELECT id FROM organisations WHERE name = $1")
         .bind(name)
         .fetch_one(connection)
         .await
@@ -120,15 +122,15 @@ pub async fn ensure_workspace(
 /// Someone new gets the key as a name.
 pub async fn ensure_person(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     key: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO people (id, workspace_id, key, name) VALUES ($1, $2, $3, $3)
-         ON CONFLICT (workspace_id, key) DO NOTHING",
+        "INSERT INTO people (id, organisation_id, key, name) VALUES ($1, $2, $3, $3)
+         ON CONFLICT (organisation_id, key) DO NOTHING",
     )
     .bind(id::new("per"))
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(key)
     .execute(connection)
     .await?;
@@ -139,7 +141,7 @@ pub async fn ensure_person(
 /// the key is free. Returns the id and the key.
 pub(crate) async fn add_with_free_key(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     wanted: &str,
     name: &str,
 ) -> Result<(String, String), ApiError> {
@@ -150,11 +152,11 @@ pub(crate) async fn add_with_free_key(
             _ => format!("{wanted}-{number}"),
         };
         let added = sqlx::query(
-            "INSERT INTO people (id, workspace_id, key, name) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (workspace_id, key) DO NOTHING",
+            "INSERT INTO people (id, organisation_id, key, name) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (organisation_id, key) DO NOTHING",
         )
         .bind(&person_id)
-        .bind(workspace_id)
+        .bind(organisation_id)
         .bind(&key)
         .bind(name)
         .execute(&mut *connection)
@@ -166,19 +168,19 @@ pub(crate) async fn add_with_free_key(
     Err(ApiError::internal("no free key for a person"))
 }
 
-/// Every name must be a person in this workspace.
+/// Every name must be a person in this organisation.
 pub async fn check_people(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     keys: &[String],
 ) -> Result<(), ApiError> {
     let missing: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT key FROM unnest($2::text[]) AS key
          WHERE NOT EXISTS
-            (SELECT 1 FROM people WHERE people.workspace_id = $1 AND people.key = key.key)
+            (SELECT 1 FROM people WHERE people.organisation_id = $1 AND people.key = key.key)
          ORDER BY key",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(keys)
     .fetch_all(connection)
     .await?;

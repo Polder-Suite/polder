@@ -75,7 +75,7 @@ impl SignIn {
         })
     }
 
-    /// Only for Hub: from now on anybody can make a workspace, see `OPEN_SIGN_UP`.
+    /// Only for Hub: from now on anybody can make an organisation, see `OPEN_SIGN_UP`.
     pub fn allow_sign_up(&self) {
         self.open_sign_up.store(true, Ordering::Relaxed);
     }
@@ -291,7 +291,7 @@ pub(crate) fn routes() -> Router<PgPool> {
 #[derive(sqlx::FromRow)]
 pub struct Account {
     pub person_id: String,
-    pub workspace_id: String,
+    pub organisation_id: String,
     pub permissions: Option<Vec<String>>,
 }
 
@@ -307,7 +307,7 @@ pub async fn start_session(
         all.map(|permission| (*permission).to_owned()).collect()
     });
     let new = NewToken {
-        workspace_id: &account.workspace_id,
+        organisation_id: &account.organisation_id,
         name: "Browser session",
         kind: ActorKind::Person,
         person_key: Some(key),
@@ -315,7 +315,7 @@ pub async fn start_session(
     };
     let (token_id, secret) = auth::create_session(connection, new, SESSION_DAYS).await?;
     let actor = Actor {
-        workspace_id: account.workspace_id,
+        organisation_id: account.organisation_id,
         token_id,
         kind: ActorKind::Person,
         person_key: Some(key.to_owned()),
@@ -344,12 +344,12 @@ pub async fn session_body(
     sign_in: &SignIn,
     actor: &Actor,
 ) -> Result<Value, sqlx::Error> {
-    let (workspace, name): (String, Option<String>) = sqlx::query_as(
-        "SELECT w.name, p.name FROM workspaces w
-         LEFT JOIN people p ON p.workspace_id = w.id AND p.key = $2
-         WHERE w.id = $1",
+    let (organisation, name): (String, Option<String>) = sqlx::query_as(
+        "SELECT o.name, p.name FROM organisations o
+         LEFT JOIN people p ON p.organisation_id = o.id AND p.key = $2
+         WHERE o.id = $1",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&actor.person_key)
     .fetch_one(pool)
     .await?;
@@ -357,7 +357,7 @@ pub async fn session_body(
     let person = name.map(|name| json!({ "key": actor.person_key, "name": name }));
     Ok(json!({
         "product": sign_in.product.name,
-        "workspace": { "name": workspace },
+        "organisation": { "name": organisation },
         "person": person,
         "permissions": actor.permissions,
         "products": sign_in.products,

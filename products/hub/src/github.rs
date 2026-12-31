@@ -28,7 +28,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{blocking, workspaces};
+use crate::{blocking, organisations};
 
 /// Keeps these flows apart from signing in to a product.
 const PURPOSE: &str = "github";
@@ -79,8 +79,8 @@ struct Start {
 struct Setup {
     /// From the log of the server.
     code: String,
-    /// The name of the first workspace.
-    workspace: String,
+    /// The name of the first organisation.
+    organisation: String,
 }
 
 /// What a flow is for, kept with it on the server while the browser is at GitHub.
@@ -88,7 +88,7 @@ enum Wanted<'a> {
     SignIn,
     /// The hash of the secret, because the secret is not kept, like with the link itself.
     Invitation(&'a str),
-    /// The first account, with the name of its workspace. The setup code was right.
+    /// The first account, with the name of its organisation. The setup code was right.
     Setup(&'a str),
 }
 
@@ -96,7 +96,7 @@ impl<'a> Wanted<'a> {
     fn read(stored: &'a str) -> Self {
         match stored.split_once(':') {
             Some(("invitation", hash)) => Self::Invitation(hash),
-            Some(("setup", workspace)) => Self::Setup(workspace),
+            Some(("setup", organisation)) => Self::Setup(organisation),
             _ => Self::SignIn,
         }
     }
@@ -129,7 +129,7 @@ async fn start(
                     )),
                 };
             }
-            format!("setup:{}", check_name("workspace", &setup.workspace)?)
+            format!("setup:{}", check_name("organisation", &setup.organisation)?)
         }
         (Some(_), Some(_)) => {
             return Err(ApiError::invalid(
@@ -292,7 +292,7 @@ async fn who_is(
 /// An open invitation.
 #[derive(sqlx::FromRow)]
 struct Invitation {
-    workspace_id: String,
+    organisation_id: String,
     person_id: String,
     key: String,
 }
@@ -302,7 +302,7 @@ async fn find_invitation(
     hash: &str,
 ) -> Result<Option<Invitation>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.workspace_id, p.id AS person_id, p.key FROM sign_in_links l
+        "SELECT p.organisation_id, p.id AS person_id, p.key FROM sign_in_links l
          JOIN people p ON p.id = l.person_id
          WHERE encode(l.hash, 'hex') = $1 AND l.expires_at > now()",
     )
@@ -335,35 +335,35 @@ async fn sign_in_as(
 ) -> Result<(Actor, String, bool), ApiError> {
     let mut transaction = pool.begin().await?;
     // Of two sign-ins of one new person, the second waits here and finds them.
-    workspaces::lock_accounts(&mut transaction).await?;
+    organisations::lock_accounts(&mut transaction).await?;
     sqlx::query("UPDATE github_accounts SET login = $2 WHERE github_id = $1")
         .bind(who.id)
         .bind(&who.login)
         .execute(&mut *transaction)
         .await?;
     let (actor, secret, is_new) = match wanted {
-        Wanted::Setup(workspace) => {
-            let (actor, secret) = set_up(&mut transaction, sign_in, who, workspace).await?;
+        Wanted::Setup(organisation) => {
+            let (actor, secret) = set_up(&mut transaction, sign_in, who, organisation).await?;
             (actor, secret, true)
         }
         Wanted::Invitation(hash) => {
             let invited = find_invitation(&mut transaction, hash)
                 .await?
                 .ok_or_else(not_valid)?;
-            // Someone who is in this workspace already gets no second account there, also
+            // Someone who is in this organisation already gets no second account there, also
             // not when they are blocked. The invitation then stays.
             let here: Option<String> = sqlx::query_scalar(
                 "SELECT p.id FROM github_accounts g JOIN people p ON p.id = g.person_id
-                 WHERE g.github_id = $1 AND p.workspace_id = $2",
+                 WHERE g.github_id = $1 AND p.organisation_id = $2",
             )
             .bind(who.id)
-            .bind(&invited.workspace_id)
+            .bind(&invited.organisation_id)
             .fetch_optional(&mut *transaction)
             .await?;
             match here {
                 Some(person_id) => {
                     let (actor, secret) =
-                        workspaces::enter(&mut transaction, sign_in, &person_id).await?;
+                        organisations::enter(&mut transaction, sign_in, &person_id).await?;
                     (actor, secret, false)
                 }
                 None => {
@@ -373,14 +373,14 @@ async fn sign_in_as(
                 }
             }
         }
-        Wanted::SignIn => match workspaces::last_used(&mut transaction, who.id).await? {
+        Wanted::SignIn => match organisations::last_used(&mut transaction, who.id).await? {
             Some(person_id) => {
                 let (actor, secret) =
-                    workspaces::enter(&mut transaction, sign_in, &person_id).await?;
+                    organisations::enter(&mut transaction, sign_in, &person_id).await?;
                 (actor, secret, false)
             }
             None => {
-                let (actor, secret) = new_workspace(&mut transaction, sign_in, who).await?;
+                let (actor, secret) = new_organisation(&mut transaction, sign_in, who).await?;
                 (actor, secret, true)
             }
         },
@@ -392,11 +392,11 @@ async fn sign_in_as(
 async fn link(connection: &mut PgConnection, who: &Who, actor: &Actor) -> Result<(), ApiError> {
     sqlx::query(
         "INSERT INTO github_accounts (github_id, person_id, login)
-         SELECT $1, id, $2 FROM people WHERE workspace_id = $3 AND key = $4",
+         SELECT $1, id, $2 FROM people WHERE organisation_id = $3 AND key = $4",
     )
     .bind(who.id)
     .bind(&who.login)
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&actor.person_key)
     .execute(connection)
     .await?;
@@ -412,7 +412,7 @@ async fn join(
     invited: Invitation,
     hash: &str,
 ) -> Result<(Actor, String), ApiError> {
-    accounts::lock(connection, &invited.workspace_id).await?;
+    accounts::lock(connection, &invited.organisation_id).await?;
     // Of two uses at once, only one finds the link to delete. By its hash, because it can
     // be replaced or withdrawn while this waits for the lock.
     let permissions: Option<Permissions> = sqlx::query_scalar(
@@ -453,10 +453,10 @@ async fn join(
             .bind(&invited.person_id)
             .fetch_one(&mut *connection)
             .await?;
-    end_sessions(connection, &invited.workspace_id, &invited.key, None).await?;
+    end_sessions(connection, &invited.organisation_id, &invited.key, None).await?;
     let account = Account {
         person_id: invited.person_id,
-        workspace_id: invited.workspace_id,
+        organisation_id: invited.organisation_id,
         permissions,
     };
     let (actor, secret) =
@@ -472,8 +472,8 @@ async fn join(
     Ok((actor, secret))
 }
 
-/// A new person with a workspace of their own, named after their login.
-async fn new_workspace(
+/// A new person with an organisation of their own, named after their login.
+async fn new_organisation(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     who: &Who,
@@ -482,34 +482,34 @@ async fn new_workspace(
     if !sign_in.is_sign_up_allowed() {
         return Err(ApiError::forbidden(
             "sign_up_closed",
-            "Making a new workspace is not possible on this Hub",
+            "Making a new organisation is not possible on this Hub",
             "Ask someone who has an account to invite you",
         ));
     }
     // Of two with one name, the second waits here and gets a number.
-    sqlx::query("LOCK TABLE workspaces IN SHARE ROW EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE organisations IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *connection)
         .await?;
     let login: String = who.login.trim().chars().take(90).collect();
-    let workspace = free_name(connection, &login).await?;
-    let workspace_id = people::ensure_workspace(connection, &workspace).await?;
+    let organisation = free_name(connection, &login).await?;
+    let organisation_id = people::ensure_organisation(connection, &organisation).await?;
     add_administrator(
         connection,
         sign_in,
         who,
-        &workspace_id,
-        &workspace,
+        &organisation_id,
+        &organisation,
         "signup.done",
     )
     .await
 }
 
-/// The first account on this server, in a workspace with the chosen name.
+/// The first account on this server, in an organisation with the chosen name.
 async fn set_up(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     who: &Who,
-    workspace: &str,
+    organisation: &str,
 ) -> Result<(Actor, String), ApiError> {
     // Of two people who do this at once, the second waits here and is refused.
     sqlx::query("LOCK TABLE local_accounts IN SHARE ROW EXCLUSIVE MODE")
@@ -522,25 +522,25 @@ async fn set_up(
         return Err(already_set_up());
     }
     // It can exist already, because the `token` command makes it too.
-    let workspace_id = people::ensure_workspace(connection, workspace).await?;
+    let organisation_id = people::ensure_organisation(connection, organisation).await?;
     add_administrator(
         connection,
         sign_in,
         who,
-        &workspace_id,
-        workspace,
+        &organisation_id,
+        organisation,
         "setup.done",
     )
     .await
 }
 
-/// Makes the first account of a workspace, with all permissions, and signs them in.
+/// Makes the first account of an organisation, with all permissions, and signs them in.
 async fn add_administrator(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     who: &Who,
-    workspace_id: &str,
-    workspace: &str,
+    organisation_id: &str,
+    organisation: &str,
     action: &str,
 ) -> Result<(Actor, String), ApiError> {
     let login: String = who.login.trim().chars().take(90).collect();
@@ -551,11 +551,11 @@ async fn add_administrator(
         .collect();
     let key = key_from(&login);
     // The person can exist already, because the `token` command makes people too.
-    people::ensure_person(connection, workspace_id, &key).await?;
+    people::ensure_person(connection, organisation_id, &key).await?;
     let person_id: String = sqlx::query_scalar(
-        "UPDATE people SET name = $3 WHERE workspace_id = $1 AND key = $2 RETURNING id",
+        "UPDATE people SET name = $3 WHERE organisation_id = $1 AND key = $2 RETURNING id",
     )
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(&key)
     .bind(&name)
     .fetch_one(&mut *connection)
@@ -566,11 +566,11 @@ async fn add_administrator(
         .await?;
     let account = Account {
         person_id,
-        workspace_id: workspace_id.to_owned(),
+        organisation_id: organisation_id.to_owned(),
         permissions: None,
     };
     let (actor, secret) = sign_in::start_session(connection, sign_in, account, &key).await?;
-    let details = json!({ "workspace": workspace, "name": name });
+    let details = json!({ "organisation": organisation, "name": name });
     audit::record(connection, &actor, action, &key, details).await?;
     link(connection, who, &actor).await?;
     Ok((actor, secret))
@@ -583,7 +583,7 @@ async fn free_name(connection: &mut PgConnection, wanted: &str) -> Result<String
             _ => format!("{wanted} {number}"),
         };
         let is_taken: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM workspaces WHERE lower(btrim(name)) = lower($1))",
+            "SELECT EXISTS (SELECT 1 FROM organisations WHERE lower(btrim(name)) = lower($1))",
         )
         .bind(&name)
         .fetch_one(&mut *connection)
@@ -592,7 +592,7 @@ async fn free_name(connection: &mut PgConnection, wanted: &str) -> Result<String
             return Ok(name);
         }
     }
-    Err(ApiError::internal("no free name for a workspace"))
+    Err(ApiError::internal("no free name for an organisation"))
 }
 
 /// A valid key for a person, from a GitHub login.

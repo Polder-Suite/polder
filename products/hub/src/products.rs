@@ -100,7 +100,7 @@ struct Person {
     subject: String,
     key: String,
     name: String,
-    workspace_id: String,
+    organisation_id: String,
     blocked: bool,
 }
 
@@ -126,7 +126,7 @@ pub(crate) async fn people(
         );
     }
     let people: Vec<Person> = sqlx::query_as(
-        "SELECT p.id AS subject, p.key, p.name, p.workspace_id,
+        "SELECT p.id AS subject, p.key, p.name, p.organisation_id,
             b.person_id IS NOT NULL AS blocked
          FROM people p
          LEFT JOIN blocked_people b ON b.person_id = p.id

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use super::{
-    List, apply_edits, cursor, cut, edits_of, lock_workspace, note_of,
+    List, apply_edits, cursor, cut, edits_of, lock_organisation, note_of,
     pages::{self, Full, Why},
     revision_etag, revisions,
 };
@@ -31,7 +31,7 @@ macro_rules! select_suggestions {
             s.note, s.state, s.person_key AS person, s.actor, s.created_at, s.decided_by,
             s.decided_at, s.decision_note, s.accepted_revision
          FROM suggestions s
-         JOIN pages p ON p.workspace_id = s.workspace_id AND p.id = s.page"
+         JOIN pages p ON p.organisation_id = s.organisation_id AND p.id = s.page"
     };
 }
 
@@ -98,14 +98,14 @@ pub struct NewSuggestion {
 
 async fn read(
     connection: &mut PgConnection,
-    workspace_id: &str,
+    organisation_id: &str,
     id: &str,
 ) -> Result<Suggestion, ApiError> {
     let suggestion: Option<Suggestion> = sqlx::query_as(concat!(
         select_suggestions!(),
-        " WHERE s.workspace_id = $1 AND s.id = $2"
+        " WHERE s.organisation_id = $1 AND s.id = $2"
     ))
-    .bind(workspace_id)
+    .bind(organisation_id)
     .bind(id)
     .fetch_optional(connection)
     .await?;
@@ -126,7 +126,7 @@ fn check(suggestion: Suggestion, body: &str) -> Checked {
     }
 }
 
-/// The caller holds the lock of the workspace.
+/// The caller holds the lock of the organisation.
 pub(crate) async fn create(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -134,13 +134,13 @@ pub(crate) async fn create(
     new: NewSuggestion,
 ) -> Result<Checked, ApiError> {
     actor.require("pages:write")?;
-    let workspace = &actor.workspace_id;
+    let organisation = &actor.organisation_id;
     let edits = edits_of(new.edits)?;
     let note = note_of(new.note)?;
-    let current = pages::read(connection, workspace, page).await?;
+    let current = pages::read(connection, organisation, page).await?;
     pages::check_not_archived(&current)?;
     let revision = new.revision.unwrap_or(current.summary.revision);
-    let base = revisions::read(connection, workspace, page, &revision.to_string()).await?;
+    let base = revisions::read(connection, organisation, page, &revision.to_string()).await?;
     // Checked now, so that the writer hears about a mistake and not the reader.
     if apply_edits("edit_does_not_apply", page, &base.body, &edits)? == base.body {
         return Err(ApiError::invalid(
@@ -151,11 +151,11 @@ pub(crate) async fn create(
     let id = id::new("sug");
     sqlx::query(
         "INSERT INTO suggestions
-            (id, workspace_id, page, revision, edits, note, person_key, actor, created_at)
+            (id, organisation_id, page, revision, edits, note, person_key, actor, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(&id)
-    .bind(workspace)
+    .bind(organisation)
     .bind(page)
     .bind(revision)
     .bind(json!(edits))
@@ -167,7 +167,7 @@ pub(crate) async fn create(
     .await?;
     let details = json!({ "page": page, "revision": revision });
     audit::record(connection, actor, "suggestion.created", &id, details).await?;
-    let suggestion = read(connection, workspace, &id).await?;
+    let suggestion = read(connection, organisation, &id).await?;
     Ok(check(suggestion, &current.body))
 }
 
@@ -178,7 +178,7 @@ pub async fn post(
     Body(new): Body<NewSuggestion>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let suggestion = create(&mut transaction, &actor, &page, new).await?;
     transaction.commit().await?;
     Ok((StatusCode::CREATED, Json(suggestion)))
@@ -202,14 +202,14 @@ async fn find(
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let suggestions: Vec<Suggestion> = sqlx::query_as(concat!(
         select_suggestions!(),
-        " WHERE s.workspace_id = $1
+        " WHERE s.organisation_id = $1
             AND ($2::text IS NULL OR s.page = $2)
             AND ($3::text IS NULL OR s.state = $3)
             AND ($4::text IS NULL OR p.space = $4)
             AND ($5::bigint IS NULL OR s.seq < $5)
           ORDER BY s.seq DESC LIMIT $6"
     ))
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(page)
     .bind(filter.state.map(Stage::as_str))
     .bind(filter.space)
@@ -238,7 +238,7 @@ pub async fn list_of_page(
 ) -> Result<Json<List<Suggestion>>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    pages::read(&mut connection, &actor.workspace_id, &page).await?;
+    pages::read(&mut connection, &actor.organisation_id, &page).await?;
     find(&mut connection, &actor, Some(&page), filter)
         .await
         .map(Json)
@@ -251,8 +251,8 @@ pub async fn get(
 ) -> Result<Json<Checked>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    let suggestion = read(&mut connection, &actor.workspace_id, &id).await?;
-    let page = pages::read(&mut connection, &actor.workspace_id, &suggestion.page).await?;
+    let suggestion = read(&mut connection, &actor.organisation_id, &id).await?;
+    let page = pages::read(&mut connection, &actor.organisation_id, &suggestion.page).await?;
     Ok(Json(check(suggestion, &page.body)))
 }
 
@@ -292,9 +292,9 @@ async fn decide(
     sqlx::query(
         "UPDATE suggestions SET state = $3, decided_by = $4, decided_at = $5,
              decision_note = $6, accepted_revision = $7
-         WHERE workspace_id = $1 AND id = $2 AND state = 'open'",
+         WHERE organisation_id = $1 AND id = $2 AND state = 'open'",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(id)
     .bind(stage.as_str())
     .bind(&actor.person_key)
@@ -303,7 +303,7 @@ async fn decide(
     .bind(accepted_revision)
     .execute(&mut *connection)
     .await?;
-    let suggestion = read(connection, &actor.workspace_id, id).await?;
+    let suggestion = read(connection, &actor.organisation_id, id).await?;
     let action = format!("suggestion.{}", stage.as_str());
     let details = json!({ "page": suggestion.page, "revision": accepted_revision });
     audit::record(connection, actor, &action, id, details).await?;
@@ -317,12 +317,12 @@ pub async fn accept(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     decider(&actor)?;
-    let workspace = &actor.workspace_id;
+    let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, workspace).await?;
-    let suggestion = read(&mut transaction, workspace, &id).await?;
+    lock_organisation(&mut transaction, organisation).await?;
+    let suggestion = read(&mut transaction, organisation, &id).await?;
     check_open(&suggestion)?;
-    let old = pages::read(&mut transaction, workspace, &suggestion.page).await?;
+    let old = pages::read(&mut transaction, organisation, &suggestion.page).await?;
     pages::check_not_archived(&old)?;
     let mut new = old.clone();
     new.body = apply_edits(
@@ -375,8 +375,8 @@ pub async fn reject(
     decider(&actor)?;
     let note = note_of(body.note)?;
     let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let suggestion = read(&mut transaction, &actor.workspace_id, &id).await?;
+    lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    let suggestion = read(&mut transaction, &actor.organisation_id, &id).await?;
     check_open(&suggestion)?;
     let suggestion = decide(&mut transaction, &actor, &id, Stage::Rejected, note, None).await?;
     transaction.commit().await?;

@@ -33,11 +33,12 @@ pub struct NewTeam {
 
 pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
     actor.require("teams:read")?;
-    let teams: Vec<Team> =
-        sqlx::query_as("SELECT key, name, members FROM teams WHERE workspace_id = $1 ORDER BY key")
-            .bind(&actor.workspace_id)
-            .fetch_all(&pool)
-            .await?;
+    let teams: Vec<Team> = sqlx::query_as(
+        "SELECT key, name, members FROM teams WHERE organisation_id = $1 ORDER BY key",
+    )
+    .bind(&actor.organisation_id)
+    .fetch_all(&pool)
+    .await?;
     Ok(Json(json!({ "items": teams, "next_cursor": null })))
 }
 
@@ -53,22 +54,22 @@ pub async fn put(
     actor.refuse_agent()?;
     check_key("team", &key)?;
     let mut transaction = pool.begin().await?;
-    check_people(&mut transaction, &actor.workspace_id, &new.members).await?;
+    check_people(&mut transaction, &actor.organisation_id, &new.members).await?;
     let current: Option<i32> = sqlx::query_scalar(
-        "SELECT version FROM teams WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
+        "SELECT version FROM teams WHERE organisation_id = $1 AND key = $2 FOR UPDATE",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .fetch_optional(&mut *transaction)
     .await?;
     check_version(&headers, current)?;
     let version: i32 = sqlx::query_scalar(
-        "INSERT INTO teams AS t (workspace_id, key, name, members) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (workspace_id, key) DO UPDATE
+        "INSERT INTO teams AS t (organisation_id, key, name, members) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (organisation_id, key) DO UPDATE
          SET name = excluded.name, members = excluded.members, version = t.version + 1
          RETURNING version",
     )
-    .bind(&actor.workspace_id)
+    .bind(&actor.organisation_id)
     .bind(&key)
     .bind(&new.name)
     .bind(&new.members)

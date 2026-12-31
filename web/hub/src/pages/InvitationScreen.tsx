@@ -6,7 +6,7 @@ export const INVITATION_PATH = '/invitation';
 
 /** The body of `POST /v1/sign-in-links/look-up`. */
 interface Invitation {
-  workspace: { name: string };
+  organisation: { name: string };
   person: { key: string; name: string };
 }
 
@@ -34,15 +34,15 @@ export function InvitationScreen({ product, current }: DoorProps) {
     );
   }
 
-  const { person, workspace } = link.data;
+  const { person, organisation } = link.data;
   return (
     <Gate product={product} title={title}>
       <p>
-        For {person.name} in the workspace {workspace.name}.
+        For {person.name} in the organisation {organisation.name}.
       </p>
       {current && (
         <Banner tone="warning">
-          This browser is now signed in as {current.person.name} in {current.workspace.name}. That changes when you
+          This browser is now signed in as {current.person.name} in {current.organisation.name}. That changes when you
           log in.
         </Banner>
       )}
