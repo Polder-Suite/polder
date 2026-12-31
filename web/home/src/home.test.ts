@@ -41,7 +41,7 @@ test('sign-up and sign-in go to the Hub', () => {
   showHubLinks('https://hub.example/');
   const links = screen.getAllByRole('link', { name: 'Sign up' });
   expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(3).fill('https://hub.example/sign-up'));
-  expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('https://hub.example/');
+  expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('https://hub.example/sign-in');
   expect(screen.getByRole('link', { name: 'See what you get' }).classList.contains('main')).toBe(false);
 });
 
