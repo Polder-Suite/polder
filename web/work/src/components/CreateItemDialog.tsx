@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, Banner, Button, Dialog, ErrorState, LinkButton, Select, TextArea, TextField, useSearch, useSession } from '@polder/ui';
+import { api, Banner, Button, Dialog, ErrorState, LinkButton, Select, TextArea, TextField, usePath, useSearch, useSession } from '@polder/ui';
 import {
   announceChange,
   itemHref,
@@ -26,7 +26,7 @@ export function CreateItemDialog({ projects, current, onClose }: {
   const { people } = useNames();
   const { person: me } = useSession();
   const scope = useSearch().get('scope');
-  const onBoard = window.location.pathname === '/' && (scope === null || scope === 'cycle');
+  const onBoard = usePath() === '/' && (scope === null || scope === 'cycle');
   const [project, setProject] = useState(current);
   const [title, setTitle] = useState('');
   const [type, setType] = useState<ItemType>('task');

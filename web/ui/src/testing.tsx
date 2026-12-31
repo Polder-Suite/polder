@@ -42,6 +42,17 @@ export function mockApi(routes: Record<string, Reply | ((call: Call) => Reply)>)
   return calls;
 }
 
+/** Puts the app under a path, as the server does, at the app path `page`. Undone after each test. */
+export function serveUnder(base: string, page = '/') {
+  if (base) {
+    const meta = document.createElement('meta');
+    meta.name = 'polder-base';
+    meta.content = base;
+    document.head.append(meta);
+  }
+  window.history.replaceState(null, '', base + page);
+}
+
 export const TEST_SESSION: Session = {
   product: 'Polder On-call',
   workspace: { name: 'Acme' },

@@ -1,4 +1,5 @@
 /** Calls to the product's own API, on the same origin. The cookie does the signing in. */
+import { withBase } from './base';
 
 export class ApiError extends Error {
   constructor(
@@ -56,7 +57,7 @@ async function send<T>(
   let response: Response;
   let text: string;
   try {
-    response = await fetch(path, {
+    response = await fetch(withBase(path), {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

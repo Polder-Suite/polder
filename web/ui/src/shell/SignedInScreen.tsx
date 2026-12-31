@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
+import { withBase } from '../base';
 import { Button, LinkButton } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
 import { browser, HUB, SIGNED_IN_PATH, type Redirect, type SignedIn } from '../hub';
@@ -17,7 +18,7 @@ export function SignedInScreen({ product, name, onDone }: DoorProps) {
     started.current = true;
     const asked = new URLSearchParams(window.location.search);
     // Out of the address bar and the history.
-    window.history.replaceState(null, '', SIGNED_IN_PATH);
+    window.history.replaceState(null, '', withBase(SIGNED_IN_PATH));
     const body = { state: asked.get('state') ?? '', code: asked.get('code') ?? '' };
     api.post<SignedIn>('/v1/hub/finish', body).then(({ session, return_to: page }) => {
       onDone(session);

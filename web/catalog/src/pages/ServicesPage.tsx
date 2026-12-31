@@ -18,6 +18,7 @@ import {
   TextArea,
   TextField,
   useSearch,
+  withBase,
   useSession,
 } from '@polder/ui';
 import { serviceHref, servicePath, usePaged, useTeams, type Service, type Team } from '../data';
@@ -167,7 +168,7 @@ function syncExample(workspace: string) {
   return `# Prints a token. Run it where the server runs.
 just run catalog token ${name} service ci sources:write
 
-curl -X PUT ${window.location.origin}/v1/sources/aws/services \\
+curl -X PUT ${window.location.origin}${withBase('/v1/sources/aws/services')} \\
   -H "Authorization: Bearer <token>" \\
   -H "Content-Type: application/json" \\
   -d '{"services":[{"key":"checkout-api","depends_on":["ledger"]},{"key":"ledger"}]}'`;

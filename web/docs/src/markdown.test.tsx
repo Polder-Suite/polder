@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { serveUnder } from '@polder/ui/testing';
 import { Markdown, target } from './markdown';
 
 const show = (text: string, sections?: Parameters<typeof Markdown>[0]['sections']) =>
@@ -74,5 +75,25 @@ describe('Markdown', () => {
     screen.getByRole('img', { name: 'Not done' });
     expect(container.querySelector('td')?.className).toBe('dc-center');
     expect(container.querySelector('s')?.textContent).toBe('2');
+  });
+});
+
+describe.each(['', '/docs'])('links when Docs is served under "%s"', (base) => {
+  beforeEach(() => serveUnder(base));
+  const href = (markdown: string) => show(markdown).querySelector('a')!.getAttribute('href');
+  const here = window.location.origin;
+
+  it('keeps links to pages in Docs, however they are written', () => {
+    expect(target('/pages/pag_2#x')).toEqual({ kind: 'app', href: '/pages/pag_2#x' });
+    expect(target(`${here}${base}/pages/pag_2`)).toEqual({ kind: 'app', href: '/pages/pag_2' });
+    expect(href('[in](/pages/pag_2)')).toBe(`${base}/pages/pag_2`);
+    expect(href(`[in](${base}/pages/pag_2)`)).toBe(`${base}/pages/pag_2`);
+    expect(href('[up](#roll-back)')).toBe(`${base}/pages/pag_1#roll-back`);
+  });
+
+  it('loads another product and the API as usual', () => {
+    expect(target('/work/items/A-1')).toEqual({ kind: 'file', href: '/work/items/A-1' });
+    expect(target(`${base}/v1/pages/pag_1`)).toEqual({ kind: 'file', href: `${base}/v1/pages/pag_1` });
+    expect(href('[item](/work/items/A-1)')).toBe('/work/items/A-1');
   });
 });

@@ -10,6 +10,7 @@ import {
   navigate,
   type DoorProps,
   type Session,
+  withBase,
 } from '@polder/ui';
 import { GITHUB_PATH, GitHubButton, started, useGitHub } from '../github';
 
@@ -45,7 +46,7 @@ export function GitHubPage({ product, onDone }: DoorProps) {
     once.current = true;
     const asked = new URLSearchParams(window.location.search);
     // Out of the address bar and the history.
-    window.history.replaceState(null, '', GITHUB_PATH);
+    window.history.replaceState(null, '', withBase(GITHUB_PATH));
     const [state, code] = [asked.get('state'), asked.get('code')];
     if (asked.has('error') || !state || !code) {
       setFailure({ denied: asked.get('error') === 'access_denied' });

@@ -6,5 +6,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   localStorage.clear();
+  sessionStorage.clear();
+  document.querySelector('meta[name="polder-base"]')?.remove();
   window.history.replaceState(null, '', '/');
 });

@@ -11,6 +11,9 @@ export function appConfig({ address, port }: { address: string; port: number }) 
     const target = listen && `http://${listen.replace('0.0.0.0', '127.0.0.1')}`;
     return {
       plugins: [react()],
+      // Addresses of files in the build are relative. The server puts the path of the product
+      // before those in `index.html`, so one build works under any path.
+      base: './',
       build: {
         // The server only allows files from itself, so nothing may be inlined as a data URL or a script.
         assetsInlineLimit: 0,

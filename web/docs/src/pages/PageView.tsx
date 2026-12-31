@@ -16,6 +16,7 @@ import {
   Time,
   useData,
   useSearch,
+  withBase,
   useSession,
   type Page,
 } from '@polder/ui';
@@ -137,7 +138,7 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
   }, [hash, page]);
 
   async function copy(anchor?: string) {
-    const link = `${window.location.origin}${pageHref(page.id)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
+    const link = `${window.location.origin}${withBase(pageHref(page.id))}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
     if (anchor) {
       navigate(`${pageHref(page.id)}#${encodeURIComponent(anchor)}`, { replace: true });
       scrolled.current = anchor;

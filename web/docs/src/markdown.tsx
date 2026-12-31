@@ -7,7 +7,7 @@
  */
 import MarkdownIt from 'markdown-it';
 import { createElement, Fragment, memo, useMemo, type ReactNode } from 'react';
-import { Icon, Link } from '@polder/ui';
+import { appPath, Icon, Link } from '@polder/ui';
 import type { Section } from './data';
 
 type Token = ReturnType<InstanceType<typeof MarkdownIt>['parse']>[number];
@@ -67,8 +67,12 @@ export function target(href: string): Target | null {
   // Without a scheme, only a path from the root has a meaning.
   if (!absolute && !trimmed.startsWith('/')) return null;
   const path = `${url.pathname}${url.search}${url.hash}`;
-  // The API and MCP are not screens.
-  return { kind: /^\/(v1|mcp|health)(\/|$)/.test(url.pathname) ? 'file' : 'app', href: path };
+  // The API gives the link to a page without the path of Docs, so that is how people write it.
+  if (!absolute && url.pathname.startsWith('/pages/')) return { kind: 'app', href: path };
+  const inApp = appPath(path);
+  // Another program on this server, such as Work beside Docs, or the API and MCP, which are not screens.
+  if (inApp === null || /^\/(v1|mcp|health)([/?#]|$)/.test(inApp)) return { kind: 'file', href: path };
+  return { kind: 'app', href: inApp };
 }
 
 interface Options {

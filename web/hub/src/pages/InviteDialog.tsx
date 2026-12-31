@@ -9,6 +9,7 @@ import {
   ShownOnce,
   Time,
   useSession,
+  withBase,
   type Choice,
   type Person,
 } from '@polder/ui';
@@ -21,7 +22,7 @@ interface NewLink {
 }
 
 function invitationLink(secret: string): string {
-  return `${window.location.origin}${INVITATION_PATH}#${secret}`;
+  return `${window.location.origin}${withBase(INVITATION_PATH)}#${secret}`;
 }
 
 /** Invites someone to Hub, or blocks or unblocks them. */

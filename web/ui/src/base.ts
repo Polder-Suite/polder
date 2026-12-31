@@ -1,0 +1,44 @@
+/**
+ * Where this app lives. A product runs at the root of its own address, or under a
+ * path such as `/on-call`. The server says which in the page it sends.
+ *
+ * The paths in the screens, such as in `Link`, `navigate` and calls to the API,
+ * are app paths: they never have the path of the product in them.
+ */
+
+/** Empty at the root, otherwise such as `/on-call`, without a slash at the end. */
+export function basePath(): string {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="polder-base"]');
+  return meta?.content.replace(/\/+$/, '') ?? '';
+}
+
+/**
+ * The other products of a server that runs them all on one address. Hub is at the
+ * root of it, and no screen of any product starts like this.
+ */
+const PRODUCT_PATH = /^\/(on-call|catalog|work|docs)(?=[/?#]|$)/;
+
+/**
+ * The app path of a path on this server, or null when it belongs to another
+ * program there. It may have a query and a hash.
+ */
+export function appPath(path: string): string | null {
+  const base = basePath();
+  if (!base) return PRODUCT_PATH.test(path) ? null : path;
+  if (!path.startsWith(base)) return null;
+  const rest = path.slice(base.length);
+  if (rest.startsWith('/')) return rest;
+  // `/on-callx` only starts with the same letters.
+  return rest === '' || rest.startsWith('?') || rest.startsWith('#') ? `/${rest}` : null;
+}
+
+/** Whether a link is to a screen of this app, and not to another address or program. */
+export function isAppLink(href: string): boolean {
+  if (!href.startsWith('/') || href.startsWith('//')) return false;
+  return basePath() !== '' || appPath(href) !== null;
+}
+
+/** The path on the server of an app path, for the address bar and the API. */
+export function withBase(path: string): string {
+  return isAppLink(path) ? basePath() + path : path;
+}

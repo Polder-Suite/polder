@@ -5,6 +5,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
+import { appPath, isAppLink, withBase } from './base';
 
 const CHANGE = 'pl:navigate';
 
@@ -17,13 +18,19 @@ function subscribe(onChange: () => void) {
   };
 }
 
+/** Goes to an app path. A path of another program on the server is loaded from it. */
 export function navigate(to: string, options: { replace?: boolean } = {}) {
-  window.history[options.replace ? 'replaceState' : 'pushState'](null, '', to);
+  if (to.startsWith('/') && !isAppLink(to)) {
+    window.location[options.replace ? 'replace' : 'assign'](to);
+    return;
+  }
+  window.history[options.replace ? 'replaceState' : 'pushState'](null, '', withBase(to));
   window.dispatchEvent(new Event(CHANGE));
 }
 
+/** The app path of the page, without the path of the product. */
 export function usePath(): string {
-  return useSyncExternalStore(subscribe, () => window.location.pathname);
+  return useSyncExternalStore(subscribe, () => appPath(window.location.pathname) ?? window.location.pathname);
 }
 
 /** The values after the question mark, for filters. Change them with `navigate`. */
@@ -31,17 +38,18 @@ export function useSearch(): URLSearchParams {
   return new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search));
 }
 
+/** `href` is an app path, or a full address that is loaded as usual. */
 export type LinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & { href: string };
 
 export function Link({ href, onClick, ...rest }: LinkProps) {
   function follow(event: MouseEvent<HTMLAnchorElement>) {
     onClick?.(event);
     const elsewhere = event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
-    if (event.defaultPrevented || elsewhere || rest.target || !href.startsWith('/')) return;
+    if (event.defaultPrevented || elsewhere || rest.target || !isAppLink(href)) return;
     event.preventDefault();
     navigate(href);
   }
-  return <a href={href} onClick={follow} {...rest} />;
+  return <a href={withBase(href)} onClick={follow} {...rest} />;
 }
 
 export type Params = Record<string, string>;

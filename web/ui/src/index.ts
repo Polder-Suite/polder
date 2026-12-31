@@ -1,4 +1,5 @@
 export { api, ApiError, newIdempotencyKey, onUnauthorized, type Page, type RequestOptions } from './api';
+export { appPath, basePath, withBase } from './base';
 export { useData, type Data } from './useData';
 export * from './time';
 export { Link, navigate, usePath, useSearch, matchPath, type Route, type Params, type LinkProps } from './router';
