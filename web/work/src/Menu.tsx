@@ -12,9 +12,10 @@ import {
   useSearch,
   useSession,
   type IconName,
+  WorkspaceName,
 } from '@polder/ui';
 import { ProjectForm } from './components/ProjectForm';
-import { remember, remembered, useProjects } from './Frame';
+import { remember, remembered, useProjects, useShownProjects } from './Frame';
 
 const VIEWS: { label: string; icon: IconName; path: string }[] = [
   { label: 'Board', icon: 'board', path: '/' },
@@ -31,10 +32,11 @@ export function WorkMenu() {
 
   // An item belongs to its project, which its key starts with.
   const ofItem = /^\/items\/(.+)-\d+$/.exec(path)?.[1];
+  const here = useShownProjects(projects.data);
   const wanted = ofItem ?? inAddress ?? remembered();
-  const current = projects.data?.find((project) => project.key === wanted) ?? projects.data?.[0];
+  const current = here.find((project) => project.key === wanted) ?? here[0];
   const view = VIEWS.find((each) => each.path === path)?.path ?? (path.startsWith('/items/') ? '/' : undefined);
-  const { shown, more } = useFolded(projects.data ?? [], (project) => project.key === current?.key);
+  const { shown, more } = useFolded(here, (project) => project.key === current?.key);
   const to = (page: string, key: string) => `${page}?project=${encodeURIComponent(key)}`;
 
   async function saved(key: string) {
@@ -58,6 +60,7 @@ export function WorkMenu() {
           <li key={project.key}>
             <Link href={to(view ?? '/', project.key)} aria-current={project === current ? 'true' : undefined}>
               {project.name}
+              <WorkspaceName workspace={project.workspace} />
             </Link>
             {project === current && (
               <ul className="pl-side__sub" aria-label={`Pages of ${project.name}`}>

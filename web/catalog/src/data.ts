@@ -1,6 +1,6 @@
 /** The shapes of the Catalog API and the loading that more than one page needs. */
 import { useState } from 'react';
-import { api, useData, usePeople, useSession, type Page } from '@polder/ui';
+import { api, useData, usePeople, useSession, type Page, inWorkspace } from '@polder/ui';
 
 export const KINDS = {
   service: 'Service',
@@ -40,6 +40,7 @@ export type Properties = Record<string, PropertyValue>;
 
 export interface Item {
   key: string;
+  workspace: string;
   name: string;
   description: string | null;
   owner: string | null;
@@ -83,6 +84,7 @@ export interface Team {
 
 export interface Affected {
   key: string;
+  workspace: string;
   kind: Kind;
   depth: number;
   owner: string | null;
@@ -91,6 +93,7 @@ export interface Affected {
 
 export interface Change {
   id: string;
+  workspace: string;
   service: string;
   at: string;
   title: string;
@@ -114,9 +117,10 @@ export function usePersonName() {
   return { people, personName: (key: string) => people.data?.find((person) => person.key === key)?.name ?? key };
 }
 
-/** Every item that is not retired. */
-export function useAllItems() {
-  return useData('all-items', (signal) => api.all<Item>('/v1/items?limit=200', { signal }));
+/** Every item that is not retired, of one workspace or of all of them. */
+export function useAllItems(workspace: string | null = null) {
+  const path = inWorkspace('/v1/items?limit=200', workspace);
+  return useData(path, (signal) => api.all<Item>(path, { signal }));
 }
 
 /** A list that grows with `more()`. `path` runs once for every new `key`, and may hold a moment in time. */

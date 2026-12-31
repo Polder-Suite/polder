@@ -15,6 +15,7 @@ export interface Status {
 
 export interface Project {
   key: string;
+  workspace: string;
   name: string;
   statuses: Status[];
   version: number;
@@ -22,6 +23,7 @@ export interface Project {
 
 export interface Item {
   key: string;
+  workspace: string;
   project: string;
   type: ItemType;
   title: string;

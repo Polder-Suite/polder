@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, Button, Link, Loaded, PageHeader, StatusTag, useData, useSession } from '@polder/ui';
+import { api, Button, Link, Loaded, PageHeader, StatusTag, useData, useSession, useOpenedWorkspace, WorkspaceName } from '@polder/ui';
 import { Announce } from '../common';
 import { PolicyChain } from '../components/PolicyChain';
 import { PolicyForm } from '../components/PolicyForm';
@@ -22,6 +22,7 @@ export function PolicyPage({ id }: { id: string }) {
   const [editing, setEditing] = useState<{ policy: Policy; etag: string | null }>();
   const [news, setNews] = useState('');
   const policy = data.data?.policy;
+  useOpenedWorkspace(id, policy?.workspace);
 
   return (
     <>
@@ -66,6 +67,7 @@ export function PolicyPage({ id }: { id: string }) {
             <>
               <div className="pl-row">
                 {saved.default && <StatusTag tone="progress">Default</StatusTag>}
+                <WorkspaceName workspace={saved.workspace} always />
                 <Link href="/policies">All policies</Link>
               </div>
               <PolicyChain steps={saved.steps} schedules={schedules} />

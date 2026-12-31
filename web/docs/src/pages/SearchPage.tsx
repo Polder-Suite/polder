@@ -4,39 +4,33 @@ import {
   EmptyState,
   Link,
   Loaded,
+  inWorkspace,
   navigate,
   PageHeader,
-  Select,
   TextField,
   useSearch,
   useSession,
+  useWorkspaces,
+  WorkspaceName,
 } from '@polder/ui';
-import { usePaged, type Found, type Space } from '../data';
+import { usePaged, type Found } from '../data';
 import { KindTag, LoadMore } from '../parts';
 
-export function SearchPage({ spaces }: { spaces: Space[] }) {
+export function SearchPage() {
   const allowed = useSession().can('pages:read');
   const search = useSearch();
   const q = (search.get('q') ?? '').trim();
-  const space = search.get('workspace') ?? '';
+  const { chosen } = useWorkspaces();
   const [text, setText] = useState(q);
   useEffect(() => setText(q), [q]);
 
-  function show(nextQ: string, nextSpace: string) {
-    const query = new URLSearchParams();
-    if (nextQ) query.set('q', nextQ);
-    if (nextSpace) query.set('workspace', nextSpace);
-    navigate(`/search?${query}`);
-  }
-
   function submit(event: FormEvent) {
     event.preventDefault();
-    show(text.trim(), space);
+    navigate(text.trim() ? `/search?${new URLSearchParams({ q: text.trim() })}` : '/search');
   }
 
-  const query = new URLSearchParams({ q, ...(space ? { workspace: space } : {}) });
-  const results = usePaged<Found>(allowed && q ? `/v1/search?${query}` : null);
-  const spaceName = (key: string) => spaces.find((one) => one.key === key)?.name ?? key;
+  const query = new URLSearchParams({ q });
+  const results = usePaged<Found>(allowed && q ? inWorkspace(`/v1/search?${query}`, chosen) : null);
 
   return (
     <>
@@ -56,14 +50,6 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
               required
               autoFocus={!q}
             />
-            <Select label="In workspace" value={space} onChange={(event) => show(q, event.target.value)}>
-              <option value="">All workspaces</option>
-              {spaces.map((one) => (
-                <option key={one.key} value={one.key}>
-                  {one.name}
-                </option>
-              ))}
-            </Select>
             <Button type="submit" icon="search">
               Search
             </Button>
@@ -79,7 +65,7 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
                   </p>
                   {found.length === 0 ? (
                     <EmptyState title={`Nothing found for “${q}”`}>
-                      Try fewer words, another spelling{space ? ', or all workspaces' : ''}.
+                      Try fewer words, another spelling{chosen === null ? '' : ', or all workspaces'}.
                     </EmptyState>
                   ) : (
                     <ul className="dc-list">
@@ -90,7 +76,7 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
                               {one.title}
                               {one.heading && <span className="dc-result__heading"> › {one.heading}</span>}
                             </Link>
-                            <span className="pl-muted">{spaceName(one.workspace)}</span>
+                            <WorkspaceName workspace={one.workspace} />
                             {/* Plain text, as the server says: never read as Markdown or HTML. */}
                             <span>{one.excerpt}</span>
                           </div>

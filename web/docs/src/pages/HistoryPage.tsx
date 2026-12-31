@@ -16,6 +16,7 @@ import {
   useData,
   useSearch,
   useSession,
+  useOpenedWorkspace,
 } from '@polder/ui';
 import {
   actorName,
@@ -32,7 +33,7 @@ import {
   type Revision,
 } from '../data';
 import { diffLines } from '../diff';
-import { SpaceFrame } from '../Frame';
+import { DocsFrame } from '../Frame';
 import { Markdown } from '../markdown';
 import { Actions, DiffView, LoadMore } from '../parts';
 import { Breadcrumb, NotFound } from './PageView';
@@ -44,6 +45,7 @@ const FIELDS: Record<string, string> = {
   position: 'position',
   kind: 'kind',
   services: 'services',
+  workspace: 'workspace',
 };
 
 /** `Changed the title and text` */
@@ -68,6 +70,7 @@ export function what(entry: Entry): string {
 
 export function HistoryPage({ id }: { id: string }) {
   const page = usePage(id);
+  useOpenedWorkspace(id, page.data?.data.workspace);
   if (!page.data) {
     if (page.error instanceof ApiError && page.error.status === 404) return <NotFound id={id} />;
     return (
@@ -79,9 +82,9 @@ export function HistoryPage({ id }: { id: string }) {
   }
   const { data, etag } = page.data;
   return (
-    <SpaceFrame asked={data.workspace}>
+    <DocsFrame>
       <History key={data.revision} page={data} etag={etag} reload={page.refetch} />
-    </SpaceFrame>
+    </DocsFrame>
   );
 }
 
@@ -210,6 +213,7 @@ function Changes({ before, after }: { before: Revision; after: Revision }) {
       {after.changed.some((field) => field === 'parent' || field === 'position') && (
         <p>The place in the tree changed.</p>
       )}
+      {after.changed.includes('workspace') && <p>The page moved to another workspace.</p>}
       {after.changed.includes('archived_at') && <p>The page was archived or brought back.</p>}
       <DiffView parts={diffLines(before.body, after.body)} label="Changes in the text" />
     </div>

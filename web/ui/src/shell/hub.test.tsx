@@ -68,7 +68,7 @@ describe('signing in with Hub', () => {
     const calls = show('/#sign-in', { 'GET /v1/session': { body: ADMIN } });
     await screen.findByRole('heading', { name: 'Alerts' });
     await waitFor(() => expect(window.location.hash).toBe(''));
-    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+    expect(calls.some((call) => call.method === 'POST' && call.path !== '/v1/hub/refresh')).toBe(false);
   });
 
   it('finishes once, without the code in the address, and shows the product', async () => {
@@ -117,7 +117,7 @@ describe('emergency sign-in link', () => {
     expect(window.location.hash).toBe('');
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));
     await screen.findByRole('heading', { name: 'Alerts' });
-    expect(last(calls, 'POST')!.body).toEqual({ secret: 'polder_abc' });
+    expect(calls.find((call) => call.path === '/v1/sign-in-links/use')!.body).toEqual({ secret: 'polder_abc' });
   });
 });
 

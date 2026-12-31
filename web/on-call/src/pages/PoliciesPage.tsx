@@ -11,6 +11,8 @@ import {
   useData,
   useSearch,
   useSession,
+  useWorkspaces,
+  WorkspaceName,
 } from '@polder/ui';
 import { PolicyChain } from '../components/PolicyChain';
 import { PolicyForm } from '../components/PolicyForm';
@@ -27,6 +29,8 @@ export function PoliciesPage() {
     return { policies, schedules };
   });
   const canWrite = session.can('policies:write');
+  const { chosen } = useWorkspaces();
+  const here = (policy: ListedPolicy) => chosen === null || policy.workspace === chosen;
   const creating = useSearch().has('new') && canWrite;
   const add = canWrite && !creating && (
     <Button icon="plus" onClick={() => navigate('/policies?new')}>
@@ -48,9 +52,11 @@ export function PoliciesPage() {
               onCancel={() => navigate('/policies', { replace: true })}
               onSaved={(id) => navigate(`/policies/${id}`)}
             />
-          ) : policies.length === 0 ? (
-            <EmptyState title="There are no policies yet" action={add}>
-              Without a policy, an alert pages nobody.
+          ) : policies.filter(here).length === 0 ? (
+            <EmptyState title={chosen === null ? 'There are no policies yet' : 'This workspace has no policies'} action={add}>
+              {policies.length === 0
+                ? 'Without a policy, an alert pages nobody.'
+                : 'A service is handled by the policy that lists it, in whichever workspace that is.'}
             </EmptyState>
           ) : (
             <>
@@ -59,13 +65,14 @@ export function PoliciesPage() {
                   An alert for a service that no policy lists pages nobody.
                 </Banner>
               )}
-              {policies.map((policy) => (
+              {policies.filter(here).map((policy) => (
                 <section key={policy.id} className="pl-stack" aria-labelledby={`policy-${policy.id}`}>
                   <div className="oc-section">
                     <h2 id={`policy-${policy.id}`}>
                       <Link href={`/policies/${policy.id}`}>{policy.name}</Link>
                     </h2>
                     {policy.default && <StatusTag tone="progress">Default</StatusTag>}
+                    <WorkspaceName workspace={policy.workspace} />
                     <p className="pl-muted">{usedBy(policy)}</p>
                   </div>
                   <PolicyChain steps={policy.steps} schedules={schedules} />

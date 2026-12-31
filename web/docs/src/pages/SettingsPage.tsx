@@ -1,29 +1,58 @@
 import { useState, type FormEvent } from 'react';
-import { api, Banner, Button, Checkbox, ErrorState, Loaded, navigate, PageHeader, Select, useData, useSession } from '@polder/ui';
-import { settingsPath, useSpaces, type Settings, type Space } from '../data';
+import {
+  api,
+  Banner,
+  Button,
+  Checkbox,
+  EmptyState,
+  ErrorState,
+  Loaded,
+  navigate,
+  PageHeader,
+  Select,
+  useData,
+  useSearch,
+  useSession,
+  useWorkspaces,
+} from '@polder/ui';
+import { settingsPath, type Settings } from '../data';
 
-export function SettingsPage({ space }: { space: Space }) {
-  const spaces = useSpaces();
-  const path = settingsPath(space.key);
-  const settings = useData(path, (signal) => api.get<Settings>(path, { signal }));
+export function SettingsPage() {
+  const { all, open, many, chosen } = useWorkspaces();
+  const asked = useSearch().get('workspace');
+  // The one asked for, the chosen one, or the first. With one workspace there is only that.
+  const key = many ? (all.find((one) => one.key === asked)?.key ?? chosen ?? open[0]?.key) : open[0]?.key;
   return (
     <>
-      <PageHeader title="Workspace settings">What Docs keeps about a workspace. Workspaces are made in Polder Hub.</PageHeader>
-      <div className="dc-choose">
-        <Select
-          label="Workspace"
-          value={space.key}
-          onChange={(event) => navigate(`/settings?workspace=${encodeURIComponent(event.target.value)}`)}
-          options={(spaces.data ?? [space]).map((one) => ({ value: one.key, label: one.name }))}
-        />
-      </div>
-      <Loaded data={settings}>{(found) => <AgentsForm key={found.workspace} settings={found} />}</Loaded>
+      <PageHeader title="Agent settings">What agents may do with the pages in Docs.</PageHeader>
+      {many && (
+        <div className="dc-choose">
+          <Select
+            label="Workspace"
+            value={key}
+            onChange={(event) => navigate(`/settings?workspace=${encodeURIComponent(event.target.value)}`)}
+            options={all.map((one) => ({ value: one.key, label: one.archived ? `${one.name} (archived)` : one.name }))}
+          />
+        </div>
+      )}
+      {key === undefined ? (
+        <EmptyState title="These settings cannot be shown">The workspaces could not be loaded.</EmptyState>
+      ) : (
+        <WorkspaceSettings key={key} workspace={key} />
+      )}
     </>
   );
 }
 
+function WorkspaceSettings({ workspace }: { workspace: string }) {
+  const path = settingsPath(workspace);
+  const settings = useData(path, (signal) => api.get<Settings>(path, { signal }));
+  return <Loaded data={settings}>{(found) => <AgentsForm key={found.workspace} settings={found} />}</Loaded>;
+}
+
 function AgentsForm({ settings }: { settings: Settings }) {
   const canWrite = useSession().can('spaces:write');
+  const { many } = useWorkspaces();
   const [saved, setSaved] = useState(settings.agents_edit_directly);
   const [chosen, setChosen] = useState(saved);
   const [busy, setBusy] = useState(false);
@@ -50,7 +79,7 @@ function AgentsForm({ settings }: { settings: Settings }) {
       {error !== undefined && <ErrorState error={error} />}
       <Checkbox
         label="Agents may change pages directly"
-        hint="Off: an agent can write new pages, and only suggests changes to pages that exist. A person accepts or rejects them. On: an agent can also change the pages of this workspace and restore revisions, without anyone looking first. It can never accept a suggestion, archive a page or change these settings."
+        hint={`Off: an agent can write new pages, and only suggests changes to pages that exist. A person accepts or rejects them. On: an agent can also change ${many ? 'the pages of this workspace' : 'pages'} and restore revisions, without anyone looking first. It can never accept a suggestion, archive a page or change these settings.`}
         checked={chosen}
         disabled={!canWrite}
         onChange={(event) => {

@@ -93,7 +93,7 @@ describe('sign-in state', () => {
     cleanup();
     show();
     await screen.findByRole('button', { name: 'Sign in' });
-    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+    expect(calls.some((call) => call.method === 'POST' && call.path !== '/v1/hub/refresh')).toBe(false);
   });
 
   it('does not start again when signing in did not stick', async () => {

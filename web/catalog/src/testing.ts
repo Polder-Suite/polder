@@ -14,4 +14,5 @@ export const ALL = [
   'accounts:write',
 ];
 
-export const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET');
+/** What a person changed. Copying the workspaces from Hub is not that. */
+export const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET' && call.path !== '/v1/hub/refresh');

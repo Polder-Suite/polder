@@ -4,7 +4,8 @@ import type { Board, Card } from './board';
 import type { Cycle, Item, Project } from './data';
 
 export const list = (...items: unknown[]): Reply => ({ body: { items, next_cursor: null } });
-export const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET');
+/** What a person changed. Copying the workspaces from Hub is not that. */
+export const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET' && call.path !== '/v1/hub/refresh');
 
 export const ALL = ['items:read', 'items:write', 'projects:read', 'projects:write', 'people:read'];
 export const SESSION = { ...TEST_SESSION, permissions: ALL };
@@ -12,6 +13,7 @@ export const SESSION = { ...TEST_SESSION, permissions: ALL };
 export const PAY: Project = {
   key: 'PAY',
   name: 'Payments',
+  workspace: 'general',
   version: 1,
   statuses: [
     { id: 'sts_todo', name: 'To do', group: 'todo' },
@@ -36,6 +38,7 @@ export function item(number: number, more: Partial<Item> = {}): Item {
   return {
     key: `PAY-${number}`,
     project: 'PAY',
+    workspace: 'general',
     type: 'task',
     title: `Item ${number}`,
     description: null,

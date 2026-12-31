@@ -1,6 +1,6 @@
-/** The pages of a workspace. Arrow keys move through it, right and left open and close. */
+/** Pages under each other. Arrow keys move through it, right and left open and close. */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Icon, Link, type Data } from '@polder/ui';
+import { Icon, Link } from '@polder/ui';
 import { pageHref, store, type TreeNode } from '../data';
 
 /** The pages from the top down to this one, or nothing. */
@@ -20,11 +20,11 @@ export function flatten(nodes: TreeNode[], skip?: string, depth = 0): { node: Tr
     .flatMap((node) => [{ node, depth }, ...flatten(node.children, skip, depth + 1)]);
 }
 
-const storedKey = (space: string) => `polder-docs.closed.${space}`;
+const storedKey = (workspace: string) => `polder-docs.closed.${workspace}`;
 
-function readClosed(space: string): string[] {
+function readClosed(workspace: string): string[] {
   try {
-    const found: unknown = JSON.parse(store.get(storedKey(space)) ?? '[]');
+    const found: unknown = JSON.parse(store.get(storedKey(workspace)) ?? '[]');
     return Array.isArray(found) ? found.filter((one) => typeof one === 'string') : [];
   } catch {
     return [];
@@ -32,16 +32,17 @@ function readClosed(space: string): string[] {
 }
 
 interface Props {
-  space: string;
-  name: string;
+  workspace: string;
+  /** For a screen reader. */
+  label: string;
   current?: string;
-  tree: Data<{ items: TreeNode[] }>;
+  /** Not there while they load. */
+  items: TreeNode[] | undefined;
 }
 
-export function Tree({ space, name, current, tree }: Props) {
-  const [closed, setClosed] = useState(() => readClosed(space));
+export function Tree({ workspace, label, current, items }: Props) {
+  const [closed, setClosed] = useState(() => readClosed(workspace));
   const list = useRef<HTMLDivElement>(null);
-  const items = tree.data?.items;
 
   // The page that is open is never hidden in a closed branch.
   const above = items && current ? pathTo(items, current)?.slice(0, -1).map((node) => node.id) : undefined;
@@ -53,7 +54,7 @@ export function Tree({ space, name, current, tree }: Props) {
   function set(id: string, open: boolean) {
     setClosed((old) => {
       const next = open ? old.filter((one) => one !== id) : [...old.filter((one) => one !== id), id];
-      store.set(storedKey(space), JSON.stringify(next));
+      store.set(storedKey(workspace), JSON.stringify(next));
       return next;
     });
   }
@@ -121,15 +122,11 @@ export function Tree({ space, name, current, tree }: Props) {
     );
   }
 
-  // While the pages load, or when they cannot, the menu just does without them.
   return (
-    <nav className="dc-tree" aria-label={`Pages in ${name}`}>
+    <nav className="dc-tree" aria-label={label}>
       <div ref={list} onKeyDown={onKeyDown}>
         {items && (items.length === 0 ? <p className="dc-tree__none">No pages yet.</p> : branch(items))}
       </div>
-      <Link href={`/archived?workspace=${encodeURIComponent(space)}`} className="dc-tree__archived">
-        Archived pages
-      </Link>
     </nav>
   );
 }

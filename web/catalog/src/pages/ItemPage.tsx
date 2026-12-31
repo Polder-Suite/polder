@@ -18,6 +18,9 @@ import {
   useProductUrl,
   useSession,
   type Page,
+  useOpenedWorkspace,
+  useWorkspaces,
+  WorkspaceName,
 } from '@polder/ui';
 import {
   itemHref,
@@ -55,6 +58,8 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
   const changes = useData(changesPath, (signal) => api.get<Page<Change>>(changesPath, { signal }));
   const [dialog, setDialog] = useState<'edit' | 'relations' | 'change' | 'delete' | null>(null);
   const close = () => setDialog(null);
+  const { carry } = useWorkspaces();
+  useOpenedWorkspace(itemKey, item.data?.data.workspace);
 
   if (item.data === undefined) {
     if (item.error instanceof ApiError && item.error.status === 404) {
@@ -88,7 +93,7 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
           actions={
             <div className="pl-row">
               {onCall && found.kind === 'service' && (
-                <LinkButton variant="secondary" href={`${onCall}/?${new URLSearchParams({ service: found.key })}`}>
+                <LinkButton variant="secondary" href={carry(`${onCall}/?${new URLSearchParams({ service: found.key })}`)}>
                   See alerts in On-call
                 </LinkButton>
               )}
@@ -148,12 +153,14 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
                       <ImpactList
                         title="Affected if it breaks"
                         items={up}
+                        own={found.workspace}
                         none="Nothing is known to be affected."
                         teamName={teamName}
                       />
                       <ImpactList
                         title="What it depends on"
                         items={down}
+                        own={found.workspace}
                         none="It is not known to depend on anything."
                         teamName={teamName}
                       />
@@ -310,11 +317,14 @@ function Relations({ item }: { item: ItemDetail }) {
 function ImpactList({
   title,
   items,
+  own,
   none,
   teamName,
 }: {
   title: string;
   items: Affected[];
+  /** The workspace of the item on screen. Only other ones are named. */
+  own: string;
   none: string;
   teamName: (key: string) => string;
 }) {
@@ -331,7 +341,8 @@ function ImpactList({
                 <Link className="code cat-wrap" href={itemHref(item.key)}>
                   {item.key}
                 </Link>{' '}
-                <span className="pl-muted">{KINDS[item.kind]}</span>
+                <span className="pl-muted">{KINDS[item.kind]}</span>{' '}
+                {item.workspace !== own && <WorkspaceName workspace={item.workspace} always />}
               </span>
               <span>{item.depth === 1 ? 'Direct' : `${item.depth} steps away`}</span>
               <span>{KNOWN_FROM[item.known_from]}</span>
@@ -344,6 +355,18 @@ function ImpactList({
   );
 }
 
+/** Only there when there is more than one workspace. */
+function WorkspaceRow({ workspace }: { workspace: string }) {
+  const { many, name } = useWorkspaces();
+  if (!many) return null;
+  return (
+    <>
+      <dt className="pl-muted">Workspace</dt>
+      <dd className="cat-wrap">{name(workspace)}</dd>
+    </>
+  );
+}
+
 function Details({ item }: { item: ItemDetail }) {
   const properties = Object.entries(item.properties).sort(([a], [b]) => a.localeCompare(b));
   return (
@@ -352,6 +375,7 @@ function Details({ item }: { item: ItemDetail }) {
         Details
       </h2>
       <dl className="cat-properties">
+        <WorkspaceRow workspace={item.workspace} />
         <dt className="pl-muted">Kind</dt>
         <dd>{KINDS[item.kind]}</dd>
         <dt className="pl-muted">Lifecycle</dt>

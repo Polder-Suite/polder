@@ -19,6 +19,6 @@ export const routes: Route[] = [
   { path: '/backlog', render: () => <ProjectFrame>{(project) => <BacklogPage project={project} />}</ProjectFrame> },
   { path: '/cycles', render: () => <ProjectFrame>{(project) => <CyclesPage project={project} />}</ProjectFrame> },
   { path: '/settings', render: () => <ProjectFrame bar={false}>{(project) => <SettingsPage project={project} />}</ProjectFrame> },
-  { path: '/items/:key', render: ({ key }) => <ItemPage itemKey={key!} /> },
+  { path: '/items/:key', leave: '/', render: ({ key }) => <ItemPage itemKey={key!} /> },
   { path: '/people', render: () => <PeoplePage /> },
 ];

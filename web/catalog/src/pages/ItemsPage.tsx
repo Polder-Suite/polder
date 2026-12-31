@@ -21,6 +21,11 @@ import {
   useSearch,
   withBase,
   useSession,
+  inWorkspace,
+  useWorkspaces,
+  useWorkspaceValue,
+  WorkspaceField,
+  WorkspaceName,
 } from '@polder/ui';
 import {
   itemHref,
@@ -56,6 +61,7 @@ export function ItemsPage() {
   const kind = search.get('kind') ?? '';
   const lifecycle = search.get('lifecycle') ?? '';
   const canWrite = useSession().can('services:write');
+  const { chosen } = useWorkspaces();
   const { teams, teamName } = useTeams();
   const [adding, setAdding] = useState(false);
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'tiles' ? 'tiles' : 'list'));
@@ -78,7 +84,7 @@ export function ItemsPage() {
   if (kind) query.set('kind', kind);
   if (owner) query.set('owner', owner);
   if (lifecycle) query.set('lifecycle', lifecycle);
-  const path = `/v1/items?${query}`;
+  const path = inWorkspace(`/v1/items?${query}`, chosen);
   const list = usePaged<Item>(path, () => path);
   const filtered = Boolean(q || kind || owner || lifecycle);
   const empty = !filtered && list.first.data?.length === 0;
@@ -142,7 +148,11 @@ export function ItemsPage() {
       )}
       <Loaded data={list.first}>
         {(items) =>
-          empty ? (
+          empty && chosen !== null ? (
+            <EmptyState title="This workspace has no items" action={add}>
+              Add one here, or move one that exists to this workspace.
+            </EmptyState>
+          ) : empty ? (
             <FirstSteps add={add} />
           ) : items.length === 0 ? (
             <EmptyState
@@ -177,6 +187,7 @@ export function ItemsPage() {
                       </span>
                       {item.lifecycle !== 'live' && <StatusTag>{LIFECYCLES[item.lifecycle]}</StatusTag>}
                       {item.missing && <MissingTag />}
+                      <WorkspaceName workspace={item.workspace} />
                     </div>
                   </li>
                 ))}
@@ -262,6 +273,7 @@ function NewItemForm({ kind: first, teams, onCancel }: { kind: Kind; teams: Team
   const [kind, setKind] = useState<string>(first);
   const [lifecycle, setLifecycle] = useState<string>('live');
   const properties = useProperties();
+  const where = useWorkspaceValue();
   const [busy, setBusy] = useState(false);
   const [taken, setTaken] = useState<string>();
   const [error, setError] = useState<unknown>();
@@ -269,6 +281,7 @@ function NewItemForm({ kind: first, teams, onCancel }: { kind: Kind; teams: Team
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (where.missing) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -286,6 +299,7 @@ function NewItemForm({ kind: first, teams, onCancel }: { kind: Kind; teams: Team
         return;
       }
       await api.put(itemPath(key), {
+        ...where.body,
         name: name.trim() || undefined,
         description: description.trim() || undefined,
         owner: owner || undefined,
@@ -304,6 +318,7 @@ function NewItemForm({ kind: first, teams, onCancel }: { kind: Kind; teams: Team
     <form className="pl-stack" onSubmit={save}>
       {error !== undefined && <ErrorState error={error} />}
       <TextField label="Name" value={name} onChange={(event) => setName(event.target.value)} required />
+      <WorkspaceField value={where.value} onChange={where.setValue} />
       <TextField
         label="Key"
         hint="Lowercase letters, digits, hyphens and underscores. Sources use it to find this item."

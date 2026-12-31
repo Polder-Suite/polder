@@ -12,8 +12,10 @@ import {
   TextField,
   useSearch,
   useSession,
+  inWorkspace,
+  useWorkspaces,
 } from '@polder/ui';
-import { pagePath, usePaged, type Space, type Summary } from '../data';
+import { pagePath, usePaged, type Summary } from '../data';
 import { LoadMore, Services } from '../parts';
 import { PageList } from './HomePage';
 
@@ -23,7 +25,8 @@ export function RunbooksPage() {
   const [text, setText] = useState(service);
   useEffect(() => setText(service), [service]);
   const query = new URLSearchParams({ kind: 'runbook', ...(service ? { service } : {}) });
-  const list = usePaged<Summary>(allowed ? `/v1/pages?${query}` : null);
+  const { chosen } = useWorkspaces();
+  const list = usePaged<Summary>(allowed ? inWorkspace(`/v1/pages?${query}`, chosen) : null);
 
   function filter(event: FormEvent) {
     event.preventDefault();
@@ -32,7 +35,7 @@ export function RunbooksPage() {
 
   return (
     <>
-      <PageHeader title="Runbooks">Pages for when something breaks, in every workspace.</PageHeader>
+      <PageHeader title="Runbooks">Pages for when something breaks.</PageHeader>
       {!allowed ? (
         <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
       ) : (
@@ -77,11 +80,10 @@ export function RunbooksPage() {
   );
 }
 
-export function ArchivedPage({ space }: { space: Space }) {
+export function ArchivedPage() {
   const { can } = useSession();
-  const list = usePaged<Summary>(
-    can('pages:read') ? `/v1/pages?workspace=${encodeURIComponent(space.key)}&archived=true` : null,
-  );
+  const { chosen } = useWorkspaces();
+  const list = usePaged<Summary>(can('pages:read') ? inWorkspace('/v1/pages?archived=true', chosen) : null);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [done, setDone] = useState<string>();
@@ -102,7 +104,7 @@ export function ArchivedPage({ space }: { space: Space }) {
 
   return (
     <>
-      <PageHeader title="Archived pages">Of the workspace {space.name}. Nothing here is lost.</PageHeader>
+      <PageHeader title="Archived pages">Nothing here is lost.</PageHeader>
       <p role="status" className="pl-muted">
         {done && `“${done}” is back in the tree.`}
       </p>

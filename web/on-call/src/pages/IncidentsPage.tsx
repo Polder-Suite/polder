@@ -12,9 +12,13 @@ import {
   useSearch,
   useSession,
   type Page,
+  inWorkspace,
+  useWorkspaces,
+  WorkspaceName,
 } from '@polder/ui';
 import { IncidentStatusTag, SeverityTag, useNames, when } from '../common';
 import { DeclareDialog } from '../components/DeclareDialog';
+import { Elsewhere } from '../components/Elsewhere';
 import type { Incident } from '../model';
 
 const FILTERS = [
@@ -26,6 +30,7 @@ export function IncidentsPage() {
   const status = useSearch().get('status') === 'resolved' ? 'resolved' : 'open';
   const session = useSession();
   const [declaring, setDeclaring] = useState(false);
+  const { chosen } = useWorkspaces();
   return (
     <>
       <PageHeader
@@ -36,13 +41,14 @@ export function IncidentsPage() {
       >
         Serious problems that people are working on together, and earlier ones.
       </PageHeader>
+      <Elsewhere />
       <Tabs
         label="Status"
         items={FILTERS.map((filter) => filter.label)}
         value={FILTERS.find((filter) => filter.value === status)!.label}
         onChange={(label) => navigate(FILTERS.find((filter) => filter.label === label)!.href)}
       >
-        <IncidentList key={status} status={status} />
+        <IncidentList key={`${status} ${chosen}`} status={status} />
       </Tabs>
       <DeclareDialog open={declaring} onClose={() => setDeclaring(false)} />
     </>
@@ -51,20 +57,20 @@ export function IncidentsPage() {
 
 function IncidentList({ status }: { status: string }) {
   const { name } = useNames();
+  const { chosen } = useWorkspaces();
   // How many pages are shown. Each refresh loads them all again.
   const wanted = useRef(1);
   const [loadingMore, setLoadingMore] = useState(false);
   const list = useData(
-    `incidents ${status}`,
+    `incidents ${status} ${chosen}`,
     async (signal) => {
       const items: Incident[] = [];
       let cursor: string | null = null;
       let pages = 0;
       do {
         const query: string = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
-        const page: Page<Incident> = await api.get<Page<Incident>>(`/v1/incidents?status=${status}${query}`, {
-          signal,
-        });
+        const path = `${inWorkspace(`/v1/incidents?status=${status}`, chosen)}${query}`;
+        const page: Page<Incident> = await api.get<Page<Incident>>(path, { signal });
         items.push(...page.items);
         cursor = page.next_cursor;
         pages += 1;
@@ -107,7 +113,8 @@ function IncidentList({ status }: { status: string }) {
                       ]
                         .filter(Boolean)
                         .join(' · ')}
-                    </span>
+                    </span>{' '}
+                    <WorkspaceName workspace={incident.workspace} />
                   </div>
                   <IncidentStatusTag status={incident.status} />
                 </li>

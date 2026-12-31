@@ -1,13 +1,25 @@
-import { EmptyState, Link, LinkButton, Loaded, PageHeader, Time, useSession } from '@polder/ui';
-import { actorName, pageHref, useNames, usePaged, type Space, type Summary } from '../data';
+import {
+  EmptyState,
+  inWorkspace,
+  Link,
+  LinkButton,
+  Loaded,
+  PageHeader,
+  Time,
+  useSession,
+  useWorkspaces,
+  WorkspaceName,
+} from '@polder/ui';
+import { actorName, pageHref, useNames, usePaged, type Summary } from '../data';
 import { KindTag, LoadMore } from '../parts';
 
-export function HomePage({ space }: { space: Space }) {
+export function HomePage() {
   const { can } = useSession();
-  const list = usePaged<Summary>(can('pages:read') ? `/v1/pages?workspace=${encodeURIComponent(space.key)}` : null);
+  const { chosen, name } = useWorkspaces();
+  const list = usePaged<Summary>(can('pages:read') ? inWorkspace('/v1/pages', chosen) : null);
   return (
     <>
-      <PageHeader title={space.name} />
+      <PageHeader title={chosen === null ? 'Pages' : name(chosen)} />
       {!can('pages:read') ? (
         <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
       ) : (
@@ -15,10 +27,10 @@ export function HomePage({ space }: { space: Space }) {
           {(pages) =>
             pages.length === 0 ? (
               <EmptyState
-                title="This workspace has no pages yet"
+                title={chosen === null ? 'There are no pages yet' : 'This workspace has no pages yet'}
                 action={
-                  can('pages:write') && !space.archived && (
-                    <LinkButton size="large" href={`/new?workspace=${encodeURIComponent(space.key)}`}>
+                  can('pages:write') && (
+                    <LinkButton size="large" href="/new">
                       Write the first page
                     </LinkButton>
                   )
@@ -54,6 +66,7 @@ export function PageList({ pages, extra }: { pages: Summary[]; extra?: (page: Su
               Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
             </span>
           </div>
+          <WorkspaceName workspace={page.workspace} />
           <KindTag kind={page.kind} />
           {extra?.(page)}
         </li>

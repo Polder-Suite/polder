@@ -11,21 +11,24 @@ import {
   PageHeader,
   useSearch,
   useSession,
+  useWorkspaces,
 } from '@polder/ui';
 import { PageFields } from '../components/PageFields';
 import { siblingsOf } from '../components/Placement';
-import { homeHref, pageHref, serviceList, store, useAttempt, useTree, type FullPage, type Space, type TreeNode } from '../data';
+import { pathTo } from '../components/Tree';
+import { pageHref, serviceList, store, useAttempt, useTree, type FullPage, type TreeNode } from '../data';
 import { draftKey, readDraft, useDraft, writeDraft, type Stored } from '../draft';
 import { useLeaveGuard } from '../guard';
 
 /** Past the end, so that a page is last until someone chooses. */
 const LAST = '1000000';
 
-export function NewPage({ space }: { space: Space }) {
+export function NewPage() {
   const { can, person } = useSession();
-  const tree = useTree(space.key);
+  // All pages, also to find the workspace of the one that this goes under.
+  const tree = useTree(null);
   const parent = useSearch().get('parent') ?? '';
-  const key = draftKey(person.key, `new.${space.key}`);
+  const key = draftKey(person.key, 'new');
   const [found, setFound] = useState(() => readDraft(key));
   const [start, setStart] = useState<Stored>();
   const [round, setRound] = useState(0);
@@ -35,9 +38,9 @@ export function NewPage({ space }: { space: Space }) {
   }
   return (
     <>
-      <PageHeader title="New page">In the workspace {space.name}.</PageHeader>
+      <PageHeader title="New page" />
       {found && (
-        <Banner tone="progress" title="You have an unsaved new page in this workspace.">
+        <Banner tone="progress" title="You have an unsaved new page.">
           <div className="pl-row">
             <Button
               onClick={() => {
@@ -63,7 +66,7 @@ export function NewPage({ space }: { space: Space }) {
       {!found && (
         <Loaded data={tree}>
           {({ items }) => (
-            <Writer key={round} space={space.key} tree={items} parent={parent} storeKey={key} start={start} />
+            <Writer key={round} tree={items} parent={parent} storeKey={key} start={start} />
           )}
         </Loaded>
       )}
@@ -71,14 +74,29 @@ export function NewPage({ space }: { space: Space }) {
   );
 }
 
-function Writer({ space, tree, parent, storeKey, start }: {
-  space: string;
+function Writer({ tree, parent, storeKey, start }: {
   tree: TreeNode[];
   parent: string;
   storeKey: string;
   start: Stored | undefined;
 }) {
-  const draft = useDraft({ title: '', body: '', kind: 'page', services: '', parent, position: LAST }, start?.typed);
+  const { open, many, chosen } = useWorkspaces();
+  const above = parent ? pathTo(tree, parent)?.at(-1) : undefined;
+  const draft = useDraft(
+    {
+      title: '',
+      body: '',
+      kind: 'page',
+      services: '',
+      parent,
+      position: LAST,
+      workspace: above?.workspace ?? chosen ?? '',
+    },
+    start?.typed,
+  );
+  const workspace = many ? draft.value('workspace') : open[0]?.key;
+  // Without a workspace to filter on, such as when the list did not load, all pages.
+  const pages = workspace === undefined ? tree : tree.filter((node) => node.workspace === workspace);
   const [note, setNote] = useState(start?.note ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -98,13 +116,14 @@ function Writer({ space, tree, parent, storeKey, start }: {
     const under = draft.value('parent');
     const position = Number(draft.value('position'));
     const body = {
-      workspace: space,
+      // A page under another one goes where that one is.
+      ...(many && !under ? { workspace } : {}),
       title: draft.value('title').trim(),
       body: draft.value('body'),
       kind: draft.value('kind'),
       services: serviceList(draft.value('services')),
       parent: under || null,
-      ...(position < siblingsOf(tree, under).length ? { position } : {}),
+      ...(position < siblingsOf(pages, under).length ? { position } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
     };
     try {
@@ -123,12 +142,24 @@ function Writer({ space, tree, parent, storeKey, start }: {
   return (
     <form className="pl-stack dc-form" onSubmit={save}>
       {error !== undefined && <ErrorState error={error} />}
-      <PageFields draft={draft} tree={tree} base="/new" note={note} onNote={setNote} autoFocus />
+      <PageFields
+        draft={draft}
+        tree={pages}
+        onWorkspace={(key) => {
+          draft.set('workspace', key);
+          draft.set('parent', '');
+          draft.set('position', LAST);
+        }}
+        base="/new"
+        note={note}
+        onNote={setNote}
+        autoFocus
+      />
       <div className="pl-row">
         <Button type="submit" busy={busy}>
           Make page
         </Button>
-        <LinkButton variant="quiet" href={parent ? pageHref(parent) : homeHref(space)}>
+        <LinkButton variant="quiet" href={parent ? pageHref(parent) : '/'}>
           Cancel
         </LinkButton>
       </div>

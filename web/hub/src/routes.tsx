@@ -21,6 +21,7 @@ import { INVITATION_PATH, InvitationScreen } from './pages/InvitationScreen';
 import { InviteDialog } from './pages/InviteDialog';
 import { ProductsPage } from './pages/ProductsPage';
 import { ORGANISATIONS_PATH, OrganisationsPage } from './pages/OrganisationsPage';
+import { WorkspacesPage } from './pages/WorkspacesPage';
 import { SIGN_IN_PATH, SIGN_UP_PATH } from './paths';
 
 /** What someone may do in Hub itself. Each product decides what they may do there. */
@@ -96,11 +97,14 @@ function SignInTag({ person, blocked, withoutGitHub }: { person: Person; blocked
 export const nav: NavItem[] = [
   { label: 'Products', icon: 'list', href: '/' },
   { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
+  // Products link to it.
+  { label: 'Workspaces', icon: 'apps', href: '/workspaces', permission: 'accounts:write' },
 ];
 
 export const routes: Route[] = [
   { path: '/', render: () => <ProductsPage /> },
   { path: '/people', render: () => <HubPeoplePage /> },
+  { path: '/workspaces', render: () => <WorkspacesPage /> },
 ];
 
 export const account: AccountPage[] = [

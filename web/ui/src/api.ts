@@ -101,7 +101,9 @@ async function send<T>(
     );
   }
   // Signing in and out changes nothing that a page shows.
-  if (method !== 'GET' && !path.startsWith('/v1/session')) writers.forEach((listener) => listener());
+  // Copying from Hub says itself whether there is something to load again.
+  const quiet = path.startsWith('/v1/session') || path === '/v1/hub/refresh';
+  if (method !== 'GET' && !quiet) writers.forEach((listener) => listener());
 
   if (data === null) {
     throw new ApiError(response.status, 'unexpected_response', 'The server sent an answer that cannot be read', 'Reload the page');

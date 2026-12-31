@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Button, ErrorState, StatusTag, useProductUrl } from '@polder/ui';
+import { Button, ErrorState, StatusTag, useProductUrl, useWorkspaces } from '@polder/ui';
 import type { Part } from './diff';
 import type { Kind } from './data';
 
@@ -10,12 +10,13 @@ export function KindTag({ kind }: { kind: Kind }) {
 /** The keys of services, with a link to Catalog when this installation has it. */
 export function Services({ keys }: { keys: string[] }) {
   const catalog = useProductUrl('catalog');
+  const { carry } = useWorkspaces();
   return (
     <span className="code dc-wrap">
       {keys.map((key, index) => (
         <span key={key}>
           {index > 0 && ', '}
-          {catalog ? <a href={`${catalog}/services/${encodeURIComponent(key)}`}>{key}</a> : key}
+          {catalog ? <a href={carry(`${catalog}/services/${encodeURIComponent(key)}`)}>{key}</a> : key}
         </span>
       ))}
     </span>

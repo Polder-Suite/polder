@@ -19,13 +19,14 @@ import {
   withBase,
   useSession,
   type Page,
+  useOpenedWorkspace,
+  useWorkspaces,
 } from '@polder/ui';
 import { MoveDialog } from '../components/MoveDialog';
 import { pathTo } from '../components/Tree';
 import {
   actorName,
   hasCode,
-  homeHref,
   isConflict,
   pageHref,
   pagePath,
@@ -33,13 +34,12 @@ import {
   useHash,
   useNames,
   usePage,
-  useSpaces,
   useTree,
   type FullPage,
   type Suggestion,
 } from '../data';
 import { draftKey, readDraft } from '../draft';
-import { SpaceFrame } from '../Frame';
+import { DocsFrame } from '../Frame';
 import { Markdown } from '../markdown';
 import { Actions, Crumbs, KindTag, Services } from '../parts';
 
@@ -56,6 +56,7 @@ export function NotFound({ id }: { id: string }) {
 
 export function PageView({ id }: { id: string }) {
   const page = usePage(id);
+  useOpenedWorkspace(id, page.data?.data.workspace);
   if (!page.data) {
     if (page.error instanceof ApiError && page.error.status === 404) return <NotFound id={id} />;
     return (
@@ -67,10 +68,10 @@ export function PageView({ id }: { id: string }) {
   }
   const found = page.data.data;
   return (
-    <SpaceFrame asked={found.workspace} page={found.id}>
+    <DocsFrame page={found.id}>
       {page.error !== undefined && <ErrorState error={page.error} onRetry={() => void page.refetch()} />}
       <Found page={found} etag={page.data.etag} reload={page.refetch} />
-    </SpaceFrame>
+    </DocsFrame>
   );
 }
 
@@ -83,15 +84,14 @@ function scrollToSection(anchor: string) {
 }
 
 export function Breadcrumb({ page, current }: { page: FullPage; current?: string }) {
-  const spaces = useSpaces();
+  const { many, name } = useWorkspaces();
   const tree = useTree(page.workspace);
-  const name = spaces.data?.find((space) => space.key === page.workspace)?.name ?? page.workspace;
   const above = (tree.data && pathTo(tree.data.items, page.id)?.slice(0, -1)) ?? [];
   return (
     <Crumbs>
       {[
-        <Link key="space" href={homeHref(page.workspace)}>
-          {name}
+        <Link key="home" href="/">
+          {many ? name(page.workspace) : 'Pages'}
         </Link>,
         ...above.map((node) => (
           <Link key={node.id} href={pageHref(node.id)}>
@@ -192,7 +192,7 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
           tone="progress"
           title={waiting === 1 ? '1 suggestion is waiting.' : `${waiting}${open.data?.next_cursor ? ' or more' : ''} suggestions are waiting.`}
           action={
-            <LinkButton variant="secondary" href={`/suggestions?page=${encodeURIComponent(page.id)}&workspace=${encodeURIComponent(page.workspace)}`}>
+            <LinkButton variant="secondary" href={`/suggestions?page=${encodeURIComponent(page.id)}`}>
               Read them
             </LinkButton>
           }

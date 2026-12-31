@@ -1,6 +1,6 @@
 /** Which project a page shows, and the button to make an item. */
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, Button, Dialog, EmptyState, Loaded, navigate, PageHeader, usePath, useSearch, useSession, useSharedData } from '@polder/ui';
+import { api, Button, Dialog, EmptyState, Loaded, navigate, PageHeader, usePath, useSearch, useSession, useSharedData, useOpenedWorkspace, useWorkspaces } from '@polder/ui';
 import { CreateItemDialog } from './components/CreateItemDialog';
 import { ProjectForm } from './components/ProjectForm';
 import type { Project } from './data';
@@ -46,9 +46,15 @@ function Bar({ projects, current }: { projects: Project[]; current: Project }) {
   );
 }
 
+/** The projects of the chosen workspace, or all of them. */
+export function useShownProjects(projects: Project[] | undefined) {
+  const { chosen } = useWorkspaces();
+  return (projects ?? []).filter((project) => chosen === null || project.workspace === chosen);
+}
+
 /**
  * Loads the projects and picks one: the one asked for, the one in the address,
- * the last one used, or the first.
+ * the last one used, or the first. The last two are of the chosen workspace.
  */
 function Projects({ asked, required, bar: withBar = true, children }: {
   asked?: string;
@@ -63,8 +69,19 @@ function Projects({ asked, required, bar: withBar = true, children }: {
   const inAddress = useSearch().get('project');
   const path = usePath();
   const list = projects.data;
-  const wanted = asked ?? inAddress ?? remembered();
-  const current = list?.find((project) => project.key === wanted) ?? list?.[0];
+  const shown = useShownProjects(list);
+  const { chosen, open: workspaces } = useWorkspaces();
+  const named = list?.find((project) => project.key === (asked ?? inAddress));
+  const current = named ?? shown.find((project) => project.key === remembered()) ?? shown[0];
+  // A link to a project leads into its workspace. An item page does that itself.
+  const linked = asked === undefined ? named : undefined;
+  useOpenedWorkspace(linked?.key ?? '', linked?.workspace);
+  // No new items go into a project of an archived workspace.
+  const open = (list ?? []).filter(
+    (project) =>
+      (chosen === null || project.workspace === chosen || project.key === current?.key) &&
+      (workspaces.length === 0 || workspaces.some((one) => one.key === project.workspace)),
+  );
 
   useEffect(() => {
     if (current) remember(current.key);
@@ -76,7 +93,8 @@ function Projects({ asked, required, bar: withBar = true, children }: {
     navigate(`${path}?project=${encodeURIComponent(key)}`);
   }
 
-  const bar = withBar && current && <Bar projects={list!} current={current} />;
+  const into = open.find((project) => project.key === current?.key) ?? open[0];
+  const bar = withBar && into && <Bar projects={open} current={into} />;
   if (!required) {
     return (
       <>
@@ -99,15 +117,20 @@ function Projects({ asked, required, bar: withBar = true, children }: {
             </div>
           </>
         ) : (
-          <FirstProject onSaved={(key) => void saved(key)} />
+          <FirstProject projects={list!} onSaved={(key) => void saved(key)} />
         )
       }
     </Loaded>
   );
 }
 
-function FirstProject({ onSaved }: { onSaved: (key: string) => void }) {
+function FirstProject({ projects, onSaved }: {
+  /** Those of other workspaces, whose keys are taken. */
+  projects: Project[];
+  onSaved: (key: string) => void;
+}) {
   const allowed = useSession().can('projects:write');
+  const { chosen } = useWorkspaces();
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -115,7 +138,7 @@ function FirstProject({ onSaved }: { onSaved: (key: string) => void }) {
         A project holds your tasks, bugs and stories, with its own board.
       </PageHeader>
       <EmptyState
-        title="There are no projects yet"
+        title={chosen === null ? 'There are no projects yet' : 'This workspace has no projects yet'}
         action={
           allowed && (
             <Button size="large" onClick={() => setOpen(true)}>
@@ -127,7 +150,7 @@ function FirstProject({ onSaved }: { onSaved: (key: string) => void }) {
         {allowed ? 'It gets the columns To do, In progress, In review and Done. You can change them later.' : 'Ask someone who can manage projects to make one.'}
       </EmptyState>
       <Dialog open={open} title="Make a project" onClose={() => setOpen(false)}>
-        <ProjectForm projects={[]} onCancel={() => setOpen(false)} onSaved={onSaved} />
+        <ProjectForm projects={projects} onCancel={() => setOpen(false)} onSaved={onSaved} />
       </Dialog>
     </>
   );

@@ -11,9 +11,11 @@ import {
   TextField,
   useData,
   useSession,
+  useWorkspaces,
+  WorkspaceField,
 } from '@polder/ui';
 import type { Board } from '../board';
-import { useProjects } from '../Frame';
+import { useProjects, useShownProjects } from '../Frame';
 import { etagOf, GROUP_WORDS, isConflict, projectPath, type Group, type Project } from '../data';
 
 interface Row {
@@ -27,11 +29,13 @@ interface Row {
 
 interface Form {
   name: string;
+  workspace: string;
   statuses: Row[];
 }
 
 const formOf = (project: Project): Form => ({
   name: project.name,
+  workspace: project.workspace,
   statuses: project.statuses.map((status) => ({ ...status, row: status.id })),
 });
 
@@ -39,6 +43,8 @@ export function SettingsPage({ project: first }: { project: Project }) {
   const canWrite = useSession().can('projects:write');
   const canCount = useSession().can('items:read');
   const projects = useProjects();
+  const here = useShownProjects(projects.data);
+  const { many, name: workspaceName } = useWorkspaces();
   const [saved, setSaved] = useState<Project>();
   // The newest we know of.
   const project = [first, projects.data?.find((one) => one.key === first.key), saved]
@@ -80,8 +86,12 @@ export function SettingsPage({ project: first }: { project: Project }) {
     setError(undefined);
     const body = {
       name: form.name.trim(),
+      // Left out keeps it where it is.
+      ...(form.workspace === draft.base.workspace ? {} : { workspace: form.workspace }),
       statuses: form.statuses.map(({ id, name, group }) => ({ id, name: name.trim(), group })),
     };
+    // Keeps showing this project when it moves to another workspace.
+    if (body.workspace) navigate(`/settings?project=${encodeURIComponent(project.key)}`, { replace: true });
     try {
       const answer = await api.put<Project>(projectPath(project.key), body, { ifMatch: etagOf(draft.base.version) });
       setSaved(answer);
@@ -112,7 +122,10 @@ export function SettingsPage({ project: first }: { project: Project }) {
           label="Project"
           value={project.key}
           onChange={(event) => navigate(`/settings?project=${encodeURIComponent(event.target.value)}`)}
-          options={(projects.data ?? [project]).map((one) => ({ value: one.key, label: `${one.name} (${one.key})` }))}
+          options={(here.some((one) => one.key === project.key) ? here : [...here, project]).map((one) => ({
+            value: one.key,
+            label: `${one.name} (${one.key})`,
+          }))}
         />
       </div>
       <form className="pl-stack wk-settings" onSubmit={save}>
@@ -120,7 +133,8 @@ export function SettingsPage({ project: first }: { project: Project }) {
         {outdated ? (
           <Banner tone="warning" title="Someone else changed these settings.">
             <p>
-              Now saved: {project.name}, with {project.statuses.map((status) => status.name).join(', ')}. Your changes are
+              Now saved: {project.name}
+              {many && ` in ${workspaceName(project.workspace)}`}, with {project.statuses.map((status) => status.name).join(', ')}. Your changes are
               still below.
             </p>
             <div className="pl-row">
@@ -156,6 +170,13 @@ export function SettingsPage({ project: first }: { project: Project }) {
           readOnly={!canWrite}
           maxLength={100}
           required
+        />
+        <WorkspaceField
+          value={form.workspace}
+          onChange={(workspace) => change({ ...form, workspace })}
+          current={project.workspace}
+          hint="Its items and cycles move along."
+          disabled={!canWrite}
         />
         <fieldset className="wk-statuses">
           <legend>Statuses, in the order of the board</legend>

@@ -5,6 +5,8 @@ export type Severity = 1 | 2 | 3 | 4;
 
 export interface Alert {
   id: string;
+  /** Null when no policy handles it. */
+  workspace: string | null;
   service: string;
   status: Status;
   severity: Severity;
@@ -28,6 +30,8 @@ export interface Entry {
 
 export interface Rotation {
   name: string;
+  /** Left out in a `PUT` keeps the schedule where it is. */
+  workspace?: string;
   time_zone: string;
   /** `2027-01-04` */
   starts_on: string;
@@ -40,6 +44,7 @@ export interface Rotation {
 /** One item of `GET /v1/schedules`. */
 export interface Schedule {
   id: string;
+  workspace: string;
   name: string;
   time_zone: string;
   shift_days: number;
@@ -69,15 +74,18 @@ export type Step = { after_minutes: number; notify: Method[] } & (
 
 export interface Policy {
   name: string;
+  /** Left out in a `PUT` keeps the policy where it is. */
+  workspace?: string;
   services: string[];
   default: boolean;
   steps: Step[];
 }
 
-export type ListedPolicy = Policy & { id: string };
+export type ListedPolicy = Policy & { id: string; workspace: string };
 
 export interface OnCallAnswer {
   service: string;
+  workspace: string;
   at: string;
   policy: string;
   steps: { after_minutes: number; person: string | null; until: string | null }[];
@@ -90,6 +98,7 @@ export type Audience = 'internal' | 'public';
 /** One item of `GET /v1/incidents`. */
 export interface Incident {
   key: string;
+  workspace: string | null;
   title: string;
   severity: Severity;
   status: IncidentStatus;

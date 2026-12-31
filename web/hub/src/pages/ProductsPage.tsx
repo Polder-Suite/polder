@@ -1,4 +1,4 @@
-import { api, EmptyState, LinkButton, Loaded, PageHeader, useData, useSession } from '@polder/ui';
+import { api, EmptyState, LinkButton, Loaded, PageHeader, useData, useSession, useWorkspaces } from '@polder/ui';
 
 /** One item of `GET /v1/products`. */
 interface Product {
@@ -11,6 +11,7 @@ interface Product {
 /** The products of this server. */
 export function ProductsPage() {
   const { can, products: installed } = useSession();
+  const { carry } = useWorkspaces();
   const products = useData('/v1/products', (signal) => api.all<Product>('/v1/products', { signal }));
   return (
     <>
@@ -46,7 +47,7 @@ export function ProductsPage() {
                       <th scope="row">{product.name}</th>
                       <td>{installed.find(({ key }) => key === product.id)?.description}</td>
                       <td>
-                        <LinkButton href={`${product.address}/#sign-in`}>
+                        <LinkButton href={carry(`${product.address}/#sign-in`)}>
                           Open<span className="pl-hidden"> {product.name}</span>
                         </LinkButton>
                       </td>

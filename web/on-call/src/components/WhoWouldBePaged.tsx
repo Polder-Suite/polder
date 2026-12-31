@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, Button, ComboField, ErrorState, LoadingState, useData, useSession } from '@polder/ui';
+import { api, Button, ComboField, ErrorState, LoadingState, useData, useSession, WorkspaceName } from '@polder/ui';
 import { useNames, when } from '../common';
 import type { OnCallAnswer } from '../model';
 import { waitText } from './PolicyChain';
@@ -43,7 +43,7 @@ export function WhoWouldBePaged({ services, initial = '' }: { services: string[]
           <>
             <p>
               For <span className="pl-key">{answer.data.service}</span>, with the policy{' '}
-              <span className="pl-key">{answer.data.policy}</span>:
+              <span className="pl-key">{answer.data.policy}</span> <WorkspaceName workspace={answer.data.workspace} always />:
             </p>
             <ol className="oc-list">
               {answer.data.steps.map((step, index) => (

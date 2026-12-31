@@ -18,6 +18,8 @@ import {
   useSession,
   type IconName,
   type Page,
+  useOpenedWorkspace,
+  WorkspaceName,
 } from '@polder/ui';
 import { Announce, SeverityTag, useNames, useNow, when } from '../common';
 import { DeclareDialog } from '../components/DeclareDialog';
@@ -75,6 +77,7 @@ function Detail({
 }) {
   const session = useSession();
   const { name } = useNames();
+  useOpenedWorkspace(alert.id, alert.workspace);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<unknown>();
   const [takenBy, setTakenBy] = useState<string>();
@@ -158,6 +161,7 @@ function Detail({
       </PageHeader>
       <div className="pl-row">
         <SeverityTag severity={alert.severity} />
+        <WorkspaceName workspace={alert.workspace} always />
         {alert.status === 'resolved' ? (
           <StatusTag tone="success">Resolved</StatusTag>
         ) : holder ? (

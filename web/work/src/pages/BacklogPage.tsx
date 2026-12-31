@@ -12,6 +12,7 @@ import {
   Select,
   StatusTag,
   useSession,
+  WorkspaceName,
 } from '@polder/ui';
 import {
   isConflict,
@@ -86,6 +87,9 @@ export function BacklogPage({ project }: { project: Project }) {
   return (
     <>
       <PageHeader title="Backlog">Items that are not in a cycle, newest first.</PageHeader>
+      <div>
+        <WorkspaceName workspace={project.workspace} />
+      </div>
       {moved && <Banner tone="success">{moved}</Banner>}
       {isConflict(error) ? (
         <Banner tone="warning" title="Someone else changed one of these items.">

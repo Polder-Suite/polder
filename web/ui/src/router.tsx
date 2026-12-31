@@ -58,6 +58,8 @@ export interface Route {
   /** Such as `/alerts/:id`. */
   path: string;
   render: (params: Params) => ReactNode;
+  /** Where to go when another workspace is chosen, for the page of one thing. */
+  leave?: string;
 }
 
 export function matchPath(pattern: string, path: string): Params | null {

@@ -1,26 +1,27 @@
-/** The workspaces in the menu of Docs, with the pages of the one that is open. */
+/** The tree of pages in the menu of Docs. */
 import { useEffect, useRef } from 'react';
 import {
   api,
   Link,
   MenuCount,
   MenuSection,
-  useFolded,
+  inWorkspace,
   usePath,
-  useSearch,
   useSession,
   useSharedData,
+  useWorkspaces,
   type Page,
 } from '@polder/ui';
 import { Tree } from './components/Tree';
-import { homeHref, store, STORED_SPACE, useShownSpace, useSpaces, useTree, type Suggestion } from './data';
+import { useTree, type Suggestion } from './data';
 
 const WAITING = '/v1/suggestions?state=open&limit=100';
 
 /** The suggestions that wait for someone. */
 export function SuggestionCount() {
   const allowed = useSession().can('pages:read');
-  const found = useSharedData(allowed ? WAITING : null, (signal) => api.get<Page<Suggestion>>(WAITING, { signal }), {
+  const path = inWorkspace(WAITING, useWorkspaces().chosen);
+  const found = useSharedData(allowed ? path : null, (signal) => api.get<Page<Suggestion>>(path, { signal }), {
     pollMs: 30_000,
   });
   if (!found.data) return null;
@@ -28,15 +29,11 @@ export function SuggestionCount() {
 }
 
 export function DocsMenu() {
-  const spaces = useSpaces();
+  const allowed = useSession().can('pages:read');
+  const { all, open, many, chosen, name } = useWorkspaces();
+  const pages = useTree(chosen);
   const path = usePath();
-  const inAddress = useSearch().get('workspace');
-  const shownSpace = useShownSpace();
-  const wanted = shownSpace ?? inAddress ?? store.get(STORED_SPACE);
-  const current = spaces.data?.find((space) => space.key === wanted) ?? spaces.data?.[0];
-  const pages = useTree(current?.key);
   const page = /^\/pages\/([^/]+)/.exec(path)?.[1];
-  const { shown, more } = useFolded(spaces.data ?? [], (space) => space.key === current?.key);
 
   // Others change pages too, so the tree is asked again on a change of page.
   const before = useRef(path);
@@ -45,27 +42,40 @@ export function DocsMenu() {
     before.current = path;
   }, [path]);
 
-  if (!spaces.data) return null;
+  if (!allowed) return null;
+  const items = pages.data?.items;
+  // All workspaces, each with its pages. An archived one only when it still has some.
+  const grouped = many && chosen === null;
+  const groups = grouped
+    ? all.filter((workspace) => !workspace.archived || items?.some((node) => node.workspace === workspace.key))
+    : [];
+  const only = chosen ?? open[0]?.key ?? '';
 
+  // While the pages load, or when they cannot, the menu just does without them.
   return (
-    <MenuSection title="Workspaces">
-      <ul>
-        {shown.map((space) => (
-          <li key={space.key}>
-            <Link
-              href={homeHref(space.key)}
-              aria-current={space === current ? (path === '/' ? 'page' : 'true') : undefined}
-            >
-              {space.name}
-              {space.archived && ' (archived)'}
-            </Link>
-            {space === current && (
-              <Tree key={space.key} space={space.key} name={space.name} current={page} tree={pages} />
-            )}
-          </li>
-        ))}
-      </ul>
-      {more}
+    <MenuSection title="Pages">
+      {grouped ? (
+        items &&
+        groups.map((workspace) => (
+          <div key={workspace.key}>
+            <h3 className="dc-tree__workspace">
+              {workspace.name}
+              {workspace.archived && ' (archived)'}
+            </h3>
+            <Tree
+              workspace={workspace.key}
+              label={`Pages in ${workspace.name}`}
+              current={page}
+              items={items.filter((node) => node.workspace === workspace.key)}
+            />
+          </div>
+        ))
+      ) : (
+        <Tree key={only} workspace={only} label={chosen === null ? 'Pages' : `Pages in ${name(chosen)}`} current={page} items={items} />
+      )}
+      <Link href="/archived" className="dc-tree__archived" aria-current={path === '/archived' ? 'page' : undefined}>
+        Archived pages
+      </Link>
     </MenuSection>
   );
 }

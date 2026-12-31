@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type ComponentType, type MouseEvent } from 'react';
 import { Button } from '../components/Button';
-import { Avatar } from '../components/display';
+import { Avatar, Banner } from '../components/display';
 import { Icon, type IconName } from '../components/Icon';
 import type { Product } from '../components/ProductIcon';
-import { EmptyState } from '../components/states';
+import { EmptyState, LoadingState } from '../components/states';
 import { SIGN_IN_SETTINGS_PATH } from '../hub';
-import { Link, matchPath, usePath, useSearch, type Route } from '../router';
+import { Link, matchPath, navigate, usePath, useSearch, type Route } from '../router';
 import { useSession } from '../session';
 import { SignInSettingsPage } from '../SignInSettingsPage';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
+import { useWorkspaces } from '../workspaces';
 import { MenuSection } from './Menu';
 import { PersonMenu } from './PersonMenu';
 import { ProductMenu } from './ProductMenu';
+import { WorkspaceMenu } from './WorkspaceMenu';
 
 export interface NavItem {
   label: string;
@@ -48,6 +50,9 @@ export interface LayoutProps {
   account?: AccountPage[];
 }
 
+/** What in an address belongs to one workspace. */
+const OF_WORKSPACE = ['project', 'parent', 'page', 'workspace'];
+
 /** Every product has these. Hub has its own. */
 const SHARED: { item: NavItem; route: Route }[] = [
   {
@@ -72,6 +77,7 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
   const search = useSearch();
   const session = useSession();
   const { organisation, can } = session;
+  const workspaces = useWorkspaces();
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
   const isShown = (item: { permission?: string }) => !item.permission || can(item.permission);
@@ -92,7 +98,7 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
     <Link key={item.href} href={item.href} aria-current={isCurrent(item, path, search) ? 'page' : undefined}>
       <Icon name={item.icon} />
       {item.label}
-      {item.extra && <item.extra />}
+      {item.extra && !workspaces.loading && <item.extra />}
     </Link>
   );
 
@@ -104,13 +110,29 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
   }, [path]);
 
   let page = <EmptyState title="This page does not exist">Check the address, or choose a page in the menu.</EmptyState>;
+  let leave: string | undefined;
   for (const route of [...routes, ...shared.map((each) => each.route), ...account]) {
     const params = matchPath(route.path, path);
     if (params) {
       // A new path starts a new page, so that no state from the old one stays behind.
       page = <div className="pl-stack" key={path}>{route.render(params)}</div>;
+      leave = route.leave;
       break;
     }
+  }
+
+  // Nothing is asked before it is known which workspace is chosen.
+  if (workspaces.loading) page = <LoadingState />;
+
+  function choose(key: string | null) {
+    workspaces.choose(key);
+    // The page of one thing shows something of the old workspace, so go to the list.
+    if (key !== null && leave !== undefined) return navigate(leave);
+    const query = new URLSearchParams(window.location.search);
+    const before = query.toString();
+    OF_WORKSPACE.forEach((name) => query.delete(name));
+    if (query.toString() === before) return;
+    navigate(query.size ? `${path}?${query}` : path, { replace: true });
   }
 
   return (
@@ -140,13 +162,17 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
           onKeyDown={(event) => event.key === 'Escape' && setMenuOpen(false)}
         >
           <div className="pl-side__inner">
-            <div className="pl-side__head">
-              <Avatar name={organisation.name} kind="thing" size={32} decorative />
-              <div>
-                {organisation.name}
-                <small>{productName}</small>
+            {workspaces.many ? (
+              <WorkspaceMenu onChoose={choose} />
+            ) : (
+              <div className="pl-side__head">
+                <Avatar name={organisation.name} kind="thing" size={32} decorative />
+                <div>
+                  {organisation.name}
+                  <small>{productName}</small>
+                </div>
               </div>
-            </div>
+            )}
             <div className="pl-side__scroll">
               {inSettings ? (
                 <>
@@ -159,7 +185,7 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
               ) : (
                 <>
                   {nav.filter(isShown).map(link)}
-                  {Menu && <Menu />}
+                  {Menu && !workspaces.loading && <Menu />}
                 </>
               )}
             </div>
@@ -174,6 +200,19 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
           </div>
         </nav>
         <main className="pl-main" id="main" ref={main} tabIndex={-1}>
+          {workspaces.error !== undefined && (
+            <Banner
+              tone="warning"
+              title="The workspaces could not be loaded."
+              action={
+                <Button variant="secondary" onClick={workspaces.retry}>
+                  Try again
+                </Button>
+              }
+            >
+              Everything is shown.
+            </Banner>
+          )}
           {page}
         </main>
       </div>

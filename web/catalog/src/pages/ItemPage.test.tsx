@@ -1,7 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession, type Reply, choose } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, WithWorkspaces, type Reply, choose } from '@polder/ui/testing';
 import { ALL, list, writes } from '../testing';
 import { ItemPage } from './ItemPage';
 
@@ -93,6 +93,33 @@ describe('Item page', () => {
     show(ALL, [{ key: 'on-call', name: 'On-call', description: 'Alerts', url: 'https://on-call.example' }]);
     const link = await screen.findByRole('link', { name: 'See alerts in On-call' });
     expect(link.getAttribute('href')).toBe('https://on-call.example/?service=web');
+  });
+
+  it('moves to another workspace without setting anything else by hand', async () => {
+    const user = userEvent.setup();
+    const calls = routes({
+      'GET /v1/workspaces': list(
+        { key: 'general', name: 'General', archived: false },
+        { key: 'shop', name: 'Shop', archived: false },
+      ),
+      'GET /v1/items/web': found({ ...web, workspace: 'general' }),
+      'PUT /v1/items/web': found({ ...web, workspace: 'shop' }, 2),
+    });
+    render(
+      <WithWorkspaces session={{ ...TEST_SESSION, permissions: ALL }}>
+        <ItemPage itemKey="web" />
+      </WithWorkspaces>,
+    );
+    await open(user, 'Edit');
+    await choose(user, screen.getByRole('combobox', { name: /^Workspace/ }), 'shop');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]!.body).toEqual({
+      workspace: 'shop',
+      description: 'The shop',
+      properties: { replicas: 3 },
+      lifecycle: 'live',
+    });
   });
 
   it('saves only what was set by hand or changed, so that sources keep the rest', async () => {

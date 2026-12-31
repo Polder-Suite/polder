@@ -38,7 +38,7 @@ function Redirect({ to, kind }: { to: string; kind?: string }) {
 export const routes: Route[] = [
   { path: '/', render: () => <Redirect to="/items" /> },
   { path: '/items', render: () => <ItemsPage /> },
-  { path: '/items/:key', render: ({ key }) => <ItemPage itemKey={key!} /> },
+  { path: '/items/:key', leave: '/items', render: ({ key }) => <ItemPage itemKey={key!} /> },
   { path: '/services', render: () => <Redirect to="/items" kind="service" /> },
   // On-call links to it.
   { path: '/services/:key', render: ({ key }) => <Redirect to={itemHref(key!)} /> },

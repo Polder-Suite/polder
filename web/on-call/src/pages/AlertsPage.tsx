@@ -17,8 +17,11 @@ import {
   Banner,
   type Page,
   ComboField,
+  useWorkspaces,
+  WorkspaceName,
 } from '@polder/ui';
 import { Announce, useNames, useSchedules } from '../common';
+import { Elsewhere } from '../components/Elsewhere';
 import { ServiceKey } from '../components/ServiceKey';
 import { TestAlertDialog } from '../components/TestAlertDialog';
 import type { Alert, ListedPolicy } from '../model';
@@ -43,6 +46,7 @@ export function AlertsPage() {
   const search = useSearch();
   const status = FILTERS.find((filter) => filter.value === search.get('status'))?.value ?? 'open';
   const service = search.get('service') ?? '';
+  const { chosen } = useWorkspaces();
   const session = useSession();
   const [testing, setTesting] = useState(false);
   // Changes after a test alert, so that the list and the first steps load again.
@@ -62,6 +66,7 @@ export function AlertsPage() {
       <PageHeader title="Alerts" actions={test}>
         What needs someone now, and what happened before.
       </PageHeader>
+      <Elsewhere />
       <FirstSteps key={sent} onTest={() => setTesting(true)} />
       <Tabs
         label="Status"
@@ -71,7 +76,7 @@ export function AlertsPage() {
       >
         <div className="pl-stack">
           <ServiceFilter key={service} status={status} service={service} services={services} />
-          <AlertList key={`${status} ${service} ${sent}`} status={status} service={service} />
+          <AlertList key={`${status} ${service} ${chosen} ${sent}`} status={status} service={service} />
         </div>
       </Tabs>
       <TestAlertDialog
@@ -115,6 +120,7 @@ function ServiceFilter({ status, service, services }: { status: string; service:
 function AlertList({ status, service }: { status: string; service: string }) {
   const session = useSession();
   const { name } = useNames();
+  const { chosen } = useWorkspaces();
   // How many pages are shown. Each refresh loads them all again.
   const wanted = useRef(1);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -125,7 +131,7 @@ function AlertList({ status, service }: { status: string; service: string }) {
   const seen = useRef<Set<string>>(undefined);
 
   const list = useData(
-    `alerts ${status} ${service}`,
+    `alerts ${status} ${service} ${chosen}`,
     async (signal) => {
       const items: Alert[] = [];
       let cursor: string | null = null;
@@ -134,6 +140,7 @@ function AlertList({ status, service }: { status: string; service: string }) {
         const query = new URLSearchParams();
         if (status !== 'all') query.set('status', status);
         if (service) query.set('service', service);
+        if (chosen !== null) query.set('workspace', chosen);
         if (cursor) query.set('cursor', cursor);
         const page: Page<Alert> = await api.get<Page<Alert>>(`/v1/alerts${query.size ? `?${query}` : ''}`, { signal });
         items.push(...page.items);
@@ -202,7 +209,11 @@ function AlertList({ status, service }: { status: string; service: string }) {
                       <AlertRow
                         severity={alert.severity}
                         title={alert.title}
-                        service={<ServiceKey service={alert.service} />}
+                        service={
+                          <>
+                            <ServiceKey service={alert.service} /> <WorkspaceName workspace={alert.workspace} />
+                          </>
+                        }
                         time={formatDateTime(alert.triggered_at)}
                         href={`/alerts/${alert.id}`}
                         resolved={alert.status === 'resolved'}

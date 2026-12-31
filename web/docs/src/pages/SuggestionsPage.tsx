@@ -18,6 +18,9 @@ import {
   useData,
   useSearch,
   useSession,
+  useWorkspaces,
+  WorkspaceName,
+  inWorkspace,
 } from '@polder/ui';
 import {
   actorName,
@@ -27,7 +30,6 @@ import {
   useAttempt,
   useNames,
   usePaged,
-  type Space,
   type Suggestion,
 } from '../data';
 import { diffLines } from '../diff';
@@ -39,21 +41,23 @@ const STATES = [
   { value: 'rejected', label: 'Rejected' },
 ];
 
-export function SuggestionsPage({ spaces }: { spaces: Space[] }) {
+export function SuggestionsPage() {
   const allowed = useSession().can('pages:read');
   const search = useSearch();
   const page = search.get('page') ?? '';
-  const space = search.get('workspace') ?? '';
+  const { chosen } = useWorkspaces();
   const state = STATES.some((one) => one.value === search.get('state')) ? search.get('state')! : 'open';
 
   function show(next: Record<string, string>) {
-    const query = new URLSearchParams({ state, ...(space ? { workspace: space } : {}), ...(page ? { page } : {}), ...next });
+    const query = new URLSearchParams({ state, ...(page ? { page } : {}), ...next });
     for (const [key, value] of [...query]) if (!value) query.delete(key);
     navigate(`/suggestions?${query}`);
   }
 
-  const query = new URLSearchParams({ state, limit: '20', ...(space && !page ? { workspace: space } : {}) });
-  const path = page ? `/v1/pages/${encodeURIComponent(page)}/suggestions?${query}` : `/v1/suggestions?${query}`;
+  const query = new URLSearchParams({ state, limit: '20' });
+  const path = page
+    ? `/v1/pages/${encodeURIComponent(page)}/suggestions?${query}`
+    : inWorkspace(`/v1/suggestions?${query}`, chosen);
   const list = usePaged<Suggestion>(allowed ? path : null);
 
   return (
@@ -64,18 +68,6 @@ export function SuggestionsPage({ spaces }: { spaces: Space[] }) {
       ) : (
         <>
           <div className="dc-filters">
-            <Select
-              label="From workspace"
-              value={page ? '' : space}
-              onChange={(event) => show({ workspace: event.target.value, page: '' })}
-            >
-              <option value="">All workspaces</option>
-              {spaces.map((one) => (
-                <option key={one.key} value={one.key}>
-                  {one.name}
-                </option>
-              ))}
-            </Select>
             <Select label="State" value={state} onChange={(event) => show({ state: event.target.value })} options={STATES} />
           </div>
           {page && (
@@ -148,6 +140,7 @@ export function Card({ listed }: { listed: Suggestion }) {
         <h2 id={`t-${suggestion.id}`} className="subheading dc-wrap">
           <Link href={pageHref(suggestion.page)}>{suggestion.page_title}</Link>
         </h2>
+        <WorkspaceName workspace={suggestion.workspace} />
         {suggestion.actor === 'agent' && <StatusTag tone="warning">By an agent</StatusTag>}
         {!open && (
           <StatusTag tone={suggestion.state === 'accepted' ? 'success' : 'neutral'}>

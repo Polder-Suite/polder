@@ -34,12 +34,12 @@ function withNotice(page: ReactNode) {
 
 export const routes: Route[] = [
   { path: '/', render: () => withNotice(<AlertsPage />) },
-  { path: '/alerts/:id', render: ({ id }) => withNotice(<AlertPage id={id!} />) },
+  { path: '/alerts/:id', leave: '/', render: ({ id }) => withNotice(<AlertPage id={id!} />) },
   { path: '/incidents', render: () => withNotice(<IncidentsPage />) },
-  { path: '/incidents/:key', render: ({ key }) => withNotice(<IncidentPage incidentKey={key!} />) },
+  { path: '/incidents/:key', leave: '/incidents', render: ({ key }) => withNotice(<IncidentPage incidentKey={key!} />) },
   { path: '/schedules', render: () => withNotice(<SchedulesPage />) },
-  { path: '/schedules/:id', render: ({ id }) => withNotice(<SchedulePage id={id!} />) },
+  { path: '/schedules/:id', leave: '/schedules', render: ({ id }) => withNotice(<SchedulePage id={id!} />) },
   { path: '/policies', render: () => withNotice(<PoliciesPage />) },
-  { path: '/policies/:id', render: ({ id }) => withNotice(<PolicyPage id={id!} />) },
+  { path: '/policies/:id', leave: '/policies', render: ({ id }) => withNotice(<PolicyPage id={id!} />) },
   { path: '/people', render: () => withNotice(<PeoplePage />) },
 ];

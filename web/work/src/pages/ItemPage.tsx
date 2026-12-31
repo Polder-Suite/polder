@@ -19,6 +19,8 @@ import {
   Time,
   useData,
   useSession,
+  useOpenedWorkspace,
+  WorkspaceName,
 } from '@polder/ui';
 import {
   etagOf,
@@ -68,6 +70,7 @@ function Found({ itemKey, project }: { itemKey: string; project: Project | undef
     return item.refetch();
   }
   useOnChange(() => void reload());
+  useOpenedWorkspace(itemKey, item.data?.data.workspace);
 
   if (item.data === undefined) {
     if (item.error instanceof ApiError && item.error.status === 404) {
@@ -93,7 +96,8 @@ function Found({ itemKey, project }: { itemKey: string; project: Project | undef
   return (
     <>
       <p>
-        <Link href="/">Board</Link> <span className="pl-muted">/</span> <span className="pl-key">{found.key}</span>
+        <Link href="/">Board</Link> <span className="pl-muted">/</span> <span className="pl-key">{found.key}</span>{' '}
+        <WorkspaceName workspace={found.workspace} always />
       </p>
       {item.error !== undefined && <ErrorState error={item.error} onRetry={() => void item.refetch()} />}
       <PageHeader title={found.title}>

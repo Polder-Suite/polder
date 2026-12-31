@@ -9,7 +9,9 @@ import { Gate, type DoorProps } from './Gate';
 import { Layout, type LayoutProps } from './Layout';
 import { ProductDoor } from './ProductDoor';
 import { SignedInScreen } from './SignedInScreen';
+import { takeCarried } from '../workspaces';
 import { SignInLinkScreen } from './SignInLinkScreen';
+import { WorkspacesProvider } from './WorkspacesProvider';
 
 export interface AppProps extends LayoutProps {
   /** For someone who is not signed in. */
@@ -40,6 +42,8 @@ const PRODUCT_ENTRANCES = { [SIGNED_IN_PATH]: SignedInScreen, [SIGN_IN_LINK_PATH
 /** The doors are those of a product, unless Hub brings its own. */
 export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRANCES, gates = [], ...layout }: AppProps) {
   const { product, productName } = layout;
+  // Before anything reads the address.
+  useState(takeCarried);
   const path = usePath();
   const name = `Polder ${productName}`;
   const [status, setStatus] = useState<Status>({ at: 'loading' });
@@ -130,7 +134,20 @@ export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRAN
         const params = matchPath(route.path, path);
         if (params) page = <>{route.render(params)}</>;
       }
-      return <SessionContext.Provider value={value}>{page}</SessionContext.Provider>;
+      // Pages without the menus, such as signing in somewhere, need no workspaces.
+      const inApp = !gates.some((route) => matchPath(route.path, path));
+      return (
+        <SessionContext.Provider value={value}>
+          {inApp ? (
+            // Another organisation has other workspaces and another choice.
+            <WorkspacesProvider key={session.organisation.name} hub={product === 'hub'}>
+              {page}
+            </WorkspacesProvider>
+          ) : (
+            page
+          )}
+        </SessionContext.Provider>
+      );
     }
   }
 }

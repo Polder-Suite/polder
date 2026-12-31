@@ -17,6 +17,8 @@ import {
   useSession,
   type Page,
   type Shift,
+  useOpenedWorkspace,
+  WorkspaceName,
 } from '@polder/ui';
 import { Announce, useNames, useNow, when } from '../common';
 import { OverrideForm } from '../components/OverrideForm';
@@ -64,6 +66,7 @@ function Detail({
   reload: () => Promise<void>;
 }) {
   const canWrite = useSession().can('schedules:write');
+  useOpenedWorkspace(id, rotation.workspace);
   const { name } = useNames();
   const zone = rotation.time_zone;
   const today = toLocal(useNow(), zone).slice(0, 10);
@@ -137,6 +140,9 @@ function Detail({
         Handoff at {rotation.handoff_time.slice(0, 5)}, {zone} time. Shifts of {days}.
       </PageHeader>
       <Announce>{news}</Announce>
+      <div>
+        <WorkspaceName workspace={rotation.workspace} always />
+      </div>
       {current.data && (
         <section className="oc-hero" aria-label="On call now">
           <Avatar name={now ? name(now.person) : '?'} size={56} decorative />

@@ -5,6 +5,7 @@ import { ProductIcon, type Product } from '../components/ProductIcon';
 import type { InstalledProduct } from '../products';
 import { Link } from '../router';
 import { useSession } from '../session';
+import { useWorkspaces } from '../workspaces';
 import { useDismiss } from './useDismiss';
 
 /** These do not exist yet. One that gets an address is a normal link instead. */
@@ -16,6 +17,7 @@ const ICONS: Record<string, Product> = { 'on-call': 'oncall', catalog: 'catalog'
 
 export function ProductMenu({ product, productName }: { product: Product; productName: string }) {
   const { products } = useSession();
+  const { carry } = useWorkspaces();
   const [open, setOpen] = useState(false);
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -47,7 +49,7 @@ export function ProductMenu({ product, productName }: { product: Product; produc
     key={key}
     role="menuitem"
     tabIndex={-1}
-    href={url ?? '/'}
+    href={url === null ? '/' : carry(url)}
     aria-current={url === null ? 'true' : undefined}
     aria-labelledby={`${id}-${key}`}
     aria-describedby={`${id}-${key}-about`}

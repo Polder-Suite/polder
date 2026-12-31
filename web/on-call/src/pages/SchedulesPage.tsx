@@ -9,6 +9,8 @@ import {
   PageHeader,
   useSearch,
   useSession,
+  useWorkspaces,
+  WorkspaceName,
 } from '@polder/ui';
 import { useNames, useSchedules, when } from '../common';
 import { RotationForm } from '../components/RotationForm';
@@ -24,6 +26,7 @@ export function SchedulesPage() {
     </Button>
   );
   const close = () => navigate('/schedules', { replace: true });
+  const { chosen } = useWorkspaces();
 
   return (
     <>
@@ -31,9 +34,10 @@ export function SchedulesPage() {
         Who takes turns, and who is on call now.
       </PageHeader>
       <Loaded data={schedules}>
-        {(items) =>
-          items.length === 0 ? (
-            <EmptyState title="There are no schedules yet" action={add}>
+        {(all) => {
+          const items = all.filter((schedule) => chosen === null || schedule.workspace === chosen);
+          return items.length === 0 ? (
+            <EmptyState title={chosen === null ? 'There are no schedules yet' : 'This workspace has no schedules'} action={add}>
               A schedule says whose turn it is.
             </EmptyState>
           ) : (
@@ -43,6 +47,9 @@ export function SchedulesPage() {
                   <h2>
                     <Link href={`/schedules/${schedule.id}`}>{schedule.name}</Link>
                   </h2>
+                  <div>
+                    <WorkspaceName workspace={schedule.workspace} />
+                  </div>
                   <div className="oc-who">
                     <Avatar name={schedule.now ? name(schedule.now.person) : '?'} size={36} decorative />
                     <span>
@@ -64,8 +71,8 @@ export function SchedulesPage() {
                 </li>
               ))}
             </ul>
-          )
-        }
+          );
+        }}
       </Loaded>
       <Dialog open={creating} title="New schedule" onClose={close}>
         <RotationForm

@@ -2,13 +2,13 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { WithSession } from '@polder/ui/testing';
-import { list, mockDocs, PAYMENTS, SESSION, suggestion, writes } from '../testing';
+import { list, mockDocs, SESSION, suggestion, writes } from '../testing';
 import { SuggestionsPage } from './SuggestionsPage';
 
 const show = (permissions = SESSION.permissions) =>
   render(
     <WithSession session={{ ...SESSION, permissions }}>
-      <SuggestionsPage spaces={[PAYMENTS]} />
+      <SuggestionsPage />
     </WithSession>,
   );
 const open = 'GET /v1/suggestions?state=open&limit=20';

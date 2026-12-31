@@ -14,6 +14,7 @@ import {
   useData,
   useSearch,
   useSession,
+  WorkspaceName,
 } from '@polder/ui';
 import {
   applyMove,
@@ -252,6 +253,10 @@ function Columns({ project, active, cycles, reloadCycles }: {
         {scope === 'backlog' && 'Items that are not in a cycle.'}
         {scope === 'all' && (active ? 'Every item of this project.' : 'No cycle is active, so this is every item.')}
       </PageHeader>
+
+      <div>
+        <WorkspaceName workspace={project.workspace} />
+      </div>
 
       <div className="wk-scopes" role="group" aria-label="Which items">
         {(

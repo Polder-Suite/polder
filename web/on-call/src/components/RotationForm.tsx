@@ -10,6 +10,8 @@ import {
   suggestKey,
   TextField,
   viewerTimeZone,
+  useWorkspaceValue,
+  WorkspaceField,
 } from '@polder/ui';
 import { useNames } from '../common';
 import type { Rotation } from '../model';
@@ -50,6 +52,7 @@ export function RotationForm({
   const key = id ?? typedKey ?? suggestKey(name);
   const clash = !id && taken.includes(key);
   const stale = error instanceof ApiError && error.status === 412;
+  const where = useWorkspaceValue(id ? rotation?.workspace : undefined);
   const zones = [...new Set([timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort();
 
   function move(from: number, to: number) {
@@ -63,7 +66,7 @@ export function RotationForm({
   async function save(event: FormEvent) {
     event.preventDefault();
     setMissing(order.length === 0);
-    if (order.length === 0 || clash) return;
+    if (order.length === 0 || clash || where.missing) return;
     setBusy(true);
     setError(undefined);
     const body: Rotation = {
@@ -73,6 +76,7 @@ export function RotationForm({
       handoff_time: `${handoff}:00`,
       shift_days: Number(days),
       people: order,
+      ...where.body,
     };
     try {
       await api.put(`/v1/schedules/${encodeURIComponent(key)}`, body, { ifMatch: etag ?? undefined });
@@ -103,6 +107,7 @@ export function RotationForm({
         error !== undefined && <ErrorState error={error} />
       )}
       <TextField label="Name" value={name} onChange={(event) => setName(event.target.value)} required />
+      <WorkspaceField value={where.value} onChange={where.setValue} current={rotation?.workspace} />
       {!id && (
         <TextField
           label="Key"

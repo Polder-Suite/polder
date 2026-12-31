@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, Banner, Button, Dialog, ErrorState, LinkButton, Select, TextArea, TextField, usePath, useSearch, useSession } from '@polder/ui';
+import { api, Banner, Button, Dialog, ErrorState, LinkButton, Select, TextArea, TextField, usePath, useSearch, useSession, useWorkspaceLabel } from '@polder/ui';
 import {
   announceChange,
   itemHref,
@@ -44,6 +44,7 @@ export function CreateItemDialog({ projects, current, onClose }: {
   const active = onBoard ? open.find((cycle) => cycle.state === 'active')?.id : undefined;
   const cycle = typedCycle ?? active ?? '';
   const attempt = useAttempt();
+  const workspace = useWorkspaceLabel();
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -124,7 +125,10 @@ export function CreateItemDialog({ projects, current, onClose }: {
               setProject(event.target.value);
               setCycle(undefined);
             }}
-            options={projects.map((one) => ({ value: one.key, label: one.name }))}
+            options={projects.map((one) => {
+              const where = workspace(one.workspace);
+              return { value: one.key, label: where ? `${one.name} (${where})` : one.name };
+            })}
           />
           <div className="wk-pair">
             <Select

@@ -1,4 +1,4 @@
-import { useProductUrl } from '@polder/ui';
+import { useProductUrl, useWorkspaces } from '@polder/ui';
 
 /** The page of a service in Catalog. The key comes from outside, so it can hold anything. */
 export function catalogHref(catalog: string, service: string): string | null {
@@ -11,7 +11,9 @@ export function catalogHref(catalog: string, service: string): string | null {
 /** The key of a service, and a link when this installation has Catalog. */
 export function ServiceKey({ service, className }: { service: string; className?: string }) {
   const catalog = useProductUrl('catalog');
-  const href = catalog ? catalogHref(catalog, service) : null;
+  const { carry } = useWorkspaces();
+  const found = catalog ? catalogHref(catalog, service) : null;
+  const href = found && carry(found);
   return href ? (
     <a className={className} href={href}>
       {service}

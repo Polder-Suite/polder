@@ -1,16 +1,9 @@
 /** The shapes of the Docs API and the loading that more than one page needs. */
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { api, ApiError, newIdempotencyKey, useData, usePeople, useSession, useSharedData, type Page } from '@polder/ui';
+import { useRef, useState, useSyncExternalStore } from 'react';
+import { api, ApiError, newIdempotencyKey, useData, inWorkspace, usePeople, useSession, useSharedData, type Page } from '@polder/ui';
 
 export type Kind = 'page' | 'runbook';
 export type ActorKind = 'person' | 'agent' | 'service';
-
-/** A workspace. The screens that replace these will use that word everywhere. */
-export interface Space {
-  key: string;
-  name: string;
-  archived: boolean;
-}
 
 export interface Settings {
   workspace: string;
@@ -49,6 +42,7 @@ export interface TreeNode {
   title: string;
   kind: Kind;
   link: string;
+  workspace: string;
   children: TreeNode[];
 }
 
@@ -110,7 +104,6 @@ export const MAX_BODY = 100_000;
 export const pagePath = (id: string) => `/v1/pages/${encodeURIComponent(id)}`;
 export const pageHref = (id: string) => `/pages/${encodeURIComponent(id)}`;
 export const settingsPath = (key: string) => `/v1/workspaces/${encodeURIComponent(key)}/settings`;
-export const homeHref = (space: string) => `/?workspace=${encodeURIComponent(space)}`;
 
 /** `a, b c` becomes `['a', 'b', 'c']`. */
 export const serviceList = (text: string) => text.split(/[\s,]+/).filter(Boolean);
@@ -131,45 +124,12 @@ export function actorName(person: string | null, actor: ActorKind, name: (key: s
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-export function useSpaces() {
-  return useSharedData('/v1/workspaces', (signal) => api.all<Space>('/v1/workspaces', { signal }), { pollMs: 60_000 });
-}
-
-export function useTree(space: string | undefined) {
+/** The pages under each other: of one workspace, or of all of them with `null`. */
+export function useTree(workspace: string | null | undefined) {
   const { can } = useSession();
-  const path = space && can('pages:read') ? `/v1/tree?workspace=${encodeURIComponent(space)}` : null;
+  const path = workspace !== undefined && can('pages:read') ? inWorkspace('/v1/tree', workspace) : null;
   return useSharedData(path, (signal) => api.get<{ items: TreeNode[] }>(path!, { signal }), { pollMs: 30_000 });
 }
-
-/** The space that was chosen last, in the storage of the browser. */
-export const STORED_SPACE = 'polder-docs.workspace';
-
-/** The space of the page on screen, which the menu opens. */
-let shownSpace: string | undefined;
-const watchers = new Set<() => void>();
-
-function show(space: string | undefined) {
-  shownSpace = space;
-  watchers.forEach((watcher) => watcher());
-}
-
-function watch(watcher: () => void) {
-  watchers.add(watcher);
-  return () => {
-    watchers.delete(watcher);
-  };
-}
-
-export function useShowSpace(space: string | undefined) {
-  useEffect(() => {
-    if (!space) return;
-    store.set(STORED_SPACE, space);
-    show(space);
-    return () => show(undefined);
-  }, [space]);
-}
-
-export const useShownSpace = () => useSyncExternalStore(watch, () => shownSpace);
 
 /** One page with the ETag that a change to it needs. */
 export function usePage(id: string, pollMs = 30_000) {

@@ -1,14 +1,16 @@
 /** Answers that the tests of more than one page need. */
 import { mockApi, TEST_SESSION, type Call, type Reply } from '@polder/ui/testing';
-import type { FullPage, Space, Suggestion } from './data';
+import type { Workspace } from '@polder/ui';
+import type { FullPage, Suggestion } from './data';
 
 export const list = (...items: unknown[]): Reply => ({ body: { items, next_cursor: null } });
-export const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET');
+/** What a person changed. Copying the workspaces from Hub is not that. */
+export const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET' && call.path !== '/v1/hub/refresh');
 
 export const ALL = ['pages:read', 'pages:write', 'spaces:read', 'spaces:write', 'people:read'];
 export const SESSION = { ...TEST_SESSION, product: 'Polder Docs', permissions: ALL };
 
-export const PAYMENTS: Space = {
+export const PAYMENTS: Workspace = {
   key: 'payments',
   name: 'Payments',
   archived: false,
@@ -71,8 +73,8 @@ export function mockDocs(routes: Parameters<typeof mockApi>[0] = {}) {
       { id: 'per_2', key: 'eva', name: 'Eva Smit', email: null },
     ),
     'GET /v1/workspaces': list(PAYMENTS),
-    'GET /v1/tree?workspace=payments': {
-      body: { items: [{ id: 'pag_1', title: 'Card payments failing', kind: 'page', link: '/pages/pag_1', children: [] }] },
+    'GET /v1/tree': {
+      body: { items: [{ id: 'pag_1', title: 'Card payments failing', kind: 'page', link: '/pages/pag_1', workspace: 'payments', children: [] }] },
     },
     'GET /v1/pages/pag_1': found(page()),
     'GET /v1/pages/pag_1/suggestions?state=open&limit=200': list(),

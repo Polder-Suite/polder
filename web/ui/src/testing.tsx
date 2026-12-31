@@ -2,6 +2,8 @@
 import type { ReactNode } from 'react';
 import { vi } from 'vitest';
 import { SessionContext, type Session } from './session';
+import { WorkspacesProvider } from './shell/WorkspacesProvider';
+import { useWorkspaces } from './workspaces';
 
 export interface Reply {
   status?: number;
@@ -15,6 +17,12 @@ export interface Call {
   body: unknown;
   headers: Record<string, string>;
 }
+
+/** What the screens of a product ask when they open, answered as with one workspace. */
+const ALWAYS: Record<string, Reply> = {
+  'GET /v1/workspaces': { body: { items: [], next_cursor: null } },
+  'POST /v1/hub/refresh': { body: { refreshed: false } },
+};
 
 /**
  * Replaces `fetch`. The routes are named like `'GET /v1/people'`, including anything after `?`.
@@ -30,7 +38,7 @@ export function mockApi(routes: Record<string, Reply | ((call: Call) => Reply)>)
       headers: (init.headers ?? {}) as Record<string, string>,
     };
     calls.push(call);
-    const route = routes[`${call.method} ${call.path}`];
+    const route = routes[`${call.method} ${call.path}`] ?? ALWAYS[`${call.method} ${call.path}`];
     const reply: Reply = (typeof route === 'function' ? route(call) : route) ?? {
       status: 404,
       body: { code: 'not_found', title: 'No mock for this call', fix: `Add ${call.method} ${call.path}` },
@@ -80,4 +88,20 @@ export function WithSession({ children, session = TEST_SESSION }: { children: Re
     signOut: async () => {},
   };
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+/** As in the shell, a page starts when the workspaces are known. */
+function WhenLoaded({ children }: { children: ReactNode }) {
+  return useWorkspaces().loading ? null : children;
+}
+
+/** Like `WithSession`, and with the workspaces of the organisation, loaded from the mock. */
+export function WithWorkspaces({ children, session }: { children: ReactNode; session?: Session }) {
+  return (
+    <WithSession session={session}>
+      <WorkspacesProvider hub={false}>
+        <WhenLoaded>{children}</WhenLoaded>
+      </WorkspacesProvider>
+    </WithSession>
+  );
 }

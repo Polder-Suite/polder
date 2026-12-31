@@ -18,6 +18,8 @@ import {
   useSession,
   type IconName,
   type Page,
+  useOpenedWorkspace,
+  WorkspaceName,
 } from '@polder/ui';
 import { Announce, IncidentStatusTag, SeverityTag, STATUS_WORDS, useAttempt, useNames, when } from '../common';
 import { FollowUps, Postmortem, Roles } from '../components/IncidentPanels';
@@ -85,6 +87,7 @@ function Detail({
   const session = useSession();
   const { name } = useNames();
   const write = session.can('incidents:write');
+  useOpenedWorkspace(incident.key, incident.workspace);
   const open = incident.status !== 'resolved';
   const [resolving, setResolving] = useState(false);
   const [correcting, setCorrecting] = useState<IncidentEntry>();
@@ -122,6 +125,7 @@ function Detail({
       </PageHeader>
       <div className="pl-row">
         <SeverityTag severity={incident.severity} />
+        <WorkspaceName workspace={incident.workspace} always />
         <IncidentStatusTag status={incident.status} />
         <Link href="/incidents">All incidents</Link>
       </div>

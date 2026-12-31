@@ -10,6 +10,9 @@ import {
   Select,
   suggestKey,
   TextField,
+  useWorkspaces,
+  useWorkspaceValue,
+  WorkspaceField,
 } from '@polder/ui';
 import { useNames } from '../common';
 import { METHODS, type ListedPolicy, type Method, type Policy, type Schedule, type Step } from '../model';
@@ -89,6 +92,8 @@ export function PolicyForm({
   const badService = serviceKeys(services).find((service) => !KEY.test(service));
   const stale = error instanceof ApiError && error.status === 412;
   const currentDefault = others.find((other) => other.default && other.id !== key);
+  const where = useWorkspaceValue(id ? policy?.workspace : undefined);
+  const { many, name: workspaceName } = useWorkspaces();
 
   function change(row: number, values: Partial<Draft>) {
     setSteps(steps.map((step) => (step.row === row ? { ...step, ...values } : step)));
@@ -103,11 +108,12 @@ export function PolicyForm({
     event.preventDefault();
     setTried(true);
     const wrong = found.some((step) => step.after || step.target || step.notify);
-    if (!name.trim() || !KEY.test(key) || clash || badService || wrong) return;
+    if (!name.trim() || !KEY.test(key) || clash || badService || wrong || where.missing) return;
     setBusy(true);
     setError(undefined);
     const body: Policy = {
       name: name.trim(),
+      ...where.body,
       services: serviceKeys(services),
       default: isDefault,
       steps: steps.map((step) => {
@@ -150,6 +156,12 @@ export function PolicyForm({
         value={name}
         error={tried && !name.trim() ? 'Give the policy a name.' : undefined}
         onChange={(event) => setName(event.target.value)}
+      />
+      <WorkspaceField
+        value={where.value}
+        onChange={where.setValue}
+        current={policy?.workspace}
+        error={tried && where.missing ? 'Choose a workspace.' : undefined}
       />
       {!id && (
         <TextField
@@ -208,6 +220,7 @@ export function PolicyForm({
               {schedules.map((schedule) => (
                 <option key={schedule.id} value={`schedule:${schedule.id}`}>
                   Schedule: {schedule.name}
+                  {many ? ` (${workspaceName(schedule.workspace)})` : ''}
                 </option>
               ))}
             </optgroup>
