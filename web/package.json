@@ -1,6 +1,7 @@
 {
   "name": "polder-web",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "workspaces": [
     "ui",

@@ -14,11 +14,11 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 | Product | What it does | Status |
 | --- | --- | --- |
-| **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
-| **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
-| **Work** | Tasks, bugs and sprints | API and MCP tools run, screens are being built |
-| **Docs** | Pages and runbooks | Planned |
-| **Chat** | Team rooms, and a room for every incident | Planned |
+| <img src="assets/on-call.svg" width="20" height="20" alt=""> **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
+| <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
+| <img src="assets/work.svg" width="20" height="20" alt=""> **Work** | Tasks, bugs and sprints | API and MCP tools run, screens are being built |
+| <img src="assets/docs.svg" width="20" height="20" alt=""> **Docs** | Pages and runbooks | Planned |
+| <img src="assets/chat.svg" width="20" height="20" alt=""> **Chat** | Team rooms, and a room for every incident | Planned |
 
 ## How it works
 
@@ -128,3 +128,13 @@ Then set this environment variable, without a database name at the end:
 ```
 POLDER_DEV_POSTGRES=postgres://polder:polder@127.0.0.1:5432
 ```
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to send a change.
+
+## Licence
+
+Polder Suite is free software under the [GNU Affero General Public License, version 3](LICENSE). You may use, change and share it. If you change it and let others use your version over a network, you must offer them its source code too.
+
+The fonts [Figtree](web/ui/src/fonts/Figtree-LICENSE.txt) and [IBM Plex Mono](web/ui/src/fonts/IBMPlexMono-LICENSE.txt) have their own licence, the SIL Open Font License 1.1.

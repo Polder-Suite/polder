@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -20 264 264">
+  <linearGradient id="fold-work" gradientUnits="userSpaceOnUse" x1="88" y1="160" x2="150" y2="118">
+  <stop stop-color="#057544"/>
+  <stop offset="1" stop-color="#057544" stop-opacity="0"/>
+  </linearGradient>
+  <path d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" fill="#5fd08a"/>
+  <path d="M88 0H176A88 88 0 0 1 176 176H88Z" fill="#0e9a59"/>
+  <path d="M88 88H176V176H88Z" fill="url(#fold-work)"/>
+  <path d="M140 90L166 116L214 62" fill="none" stroke="#fff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
