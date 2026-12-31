@@ -58,6 +58,19 @@ pub fn check_key(what: &str, key: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Returns the name without spaces around it.
+pub(crate) fn check_name<'a>(what: &str, name: &'a str) -> Result<&'a str, ApiError> {
+    let name = name.trim();
+    if (1..=100).contains(&name.chars().count()) {
+        Ok(name)
+    } else {
+        Err(ApiError::invalid(
+            format!("The {what} is empty or too long"),
+            "Use 1 to 100 characters",
+        ))
+    }
+}
+
 pub fn etag(version: i32) -> [(header::HeaderName, String); 1] {
     [(header::ETAG, format!("\"{version}\""))]
 }

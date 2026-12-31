@@ -83,7 +83,9 @@ It is a scheme and a host, with a port if there is one, and no path. Every produ
 
 ### Try the API
 
-Make a token for `on-call`, `catalog` or `work`. This also creates the workspace and the person:
+Make a token on the API tokens page, in the menu under your initials. You see it once, and can revoke it there.
+
+You can also make one on the command line, before anyone has an account. This creates the workspace and the person too, and the token never expires:
 
 ```
 just run on-call token acme person noor all

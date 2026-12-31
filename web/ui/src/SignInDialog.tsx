@@ -1,8 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { api } from './api';
 import { Button } from './components/Button';
 import { Dialog } from './components/Dialog';
-import { Select, TextField } from './components/fields';
+import { Select } from './components/fields';
+import { ShownOnce } from './components/ShownOnce';
 import { ErrorState } from './components/states';
 import { Time } from './components/Time';
 import { signInLink, type Person } from './people';
@@ -74,7 +75,15 @@ export function SignInDialog({
   if (link) {
     return (
       <Dialog open title={`Link for ${person.name}`} onClose={onClose}>
-        <NewLinkView person={person} link={link} onDone={onClose} />
+        <ShownOnce
+          label="Link"
+          value={signInLink(link.secret)}
+          hint={`Works once, until ${formatDateTime(link.expires_at)}. You cannot see it again after this.`}
+          onDone={onClose}
+        >
+          Send this link to {person.name} privately. Whoever opens it can choose the password and sign in as{' '}
+          {person.name}.
+        </ShownOnce>
       </Dialog>
     );
   }
@@ -88,7 +97,11 @@ export function SignInDialog({
             {person.name} is signed out everywhere and cannot sign in anymore. Open links for them, and links that they
             made for others, stop working.
           </p>
-          <p>The person stays in the list. Their API tokens keep working.</p>
+          <p>
+            Their API tokens stop working too, also those of agents that act for them. Tokens of a service keep working,
+            also when {person.name} made them. Check those on the API tokens page.
+          </p>
+          <p>The person stays in the list.</p>
           <div className="pl-actions">
             <Button variant="secondary" autoFocus onClick={() => setRemoving(false)}>
               Back
@@ -140,50 +153,5 @@ export function SignInDialog({
         </div>
       </form>
     </Dialog>
-  );
-}
-
-function NewLinkView({ person, link, onDone }: { person: Person; link: NewLink; onDone: () => void }) {
-  const [copied, setCopied] = useState<boolean>();
-  const input = useRef<HTMLInputElement>(null);
-
-  async function copy() {
-    input.current?.select();
-    try {
-      await navigator.clipboard.writeText(input.current!.value);
-      setCopied(true);
-    } catch {
-      // The clipboard only works over https. This older way also works without it.
-      setCopied(document.execCommand?.('copy') ?? false);
-    }
-  }
-
-  return (
-    <div className="pl-stack">
-      <p>
-        Send this link to {person.name} privately. Whoever opens it can choose the password and sign in as {person.name}.
-      </p>
-      <TextField
-        ref={input}
-        label="Link"
-        hint={`Works once, until ${formatDateTime(link.expires_at)}. You cannot see it again after this.`}
-        value={signInLink(link.secret)}
-        onFocus={(event) => event.target.select()}
-        autoFocus
-        readOnly
-      />
-      <p className="pl-muted" role="status">
-        {copied === true && 'Copied.'}
-        {copied === false && 'Copying did not work. Select the link and copy it yourself.'}
-      </p>
-      <div className="pl-actions">
-        <Button variant="secondary" onClick={onDone}>
-          Done
-        </Button>
-        <Button icon="link" onClick={() => void copy()}>
-          Copy link
-        </Button>
-      </div>
-    </div>
   );
 }

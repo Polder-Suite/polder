@@ -20,7 +20,7 @@ use crate::{
     audit,
     auth::{self, Actor, ActorKind, NewToken},
     error::ApiError,
-    http::{Body, check_key},
+    http::{Body, check_key, check_name},
     limiter::Limiter,
     password, people,
     server::Product,
@@ -461,18 +461,6 @@ fn plain_code(code: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|letter| letter.to_ascii_uppercase())
         .collect()
-}
-
-fn check_name<'a>(what: &str, name: &'a str) -> Result<&'a str, ApiError> {
-    let name = name.trim();
-    if (1..=100).contains(&name.chars().count()) {
-        Ok(name)
-    } else {
-        Err(ApiError::invalid(
-            format!("The {what} is empty or too long"),
-            "Use 1 to 100 characters",
-        ))
-    }
 }
 
 fn wrong_login() -> ApiError {

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '../components/Button';
+import { Button, LinkButton } from '../components/Button';
 import { Avatar } from '../components/display';
 import { ErrorState } from '../components/states';
 import { useSession } from '../session';
+import { TOKENS_PATH } from '../TokensPage';
 import { PasswordDialog } from './PasswordDialog';
 import { ThemeSelect } from './ThemeSelect';
 
@@ -50,6 +51,9 @@ export function PersonMenu() {
           </div>
           <ThemeSelect />
           {error !== undefined && <ErrorState error={error} />}
+          <LinkButton variant="secondary" href={TOKENS_PATH} onClick={() => setOpen(false)}>
+            API tokens
+          </LinkButton>
           <Button
             variant="secondary"
             onClick={() => {

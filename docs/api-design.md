@@ -76,9 +76,12 @@ Added while building:
 | `PUT /v1/session/password` | Changes your own password. Needs the current one, and ends your other sessions. |
 | `PUT /v1/people/{key}/sign-in-link` | Makes a link to choose a password, and returns its secret once |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open link |
-| `DELETE /v1/people/{key}/sign-in` | Removes the account, its sessions, and the links for and by this person |
+| `DELETE /v1/people/{key}/sign-in` | Removes the account, its sessions, the personal and agent tokens, and the links for and by this person |
 | `POST /v1/sign-in-links/look-up` | Shows which person and workspace a link is for. Needs no token. |
 | `POST /v1/sign-in-links/use` | Saves the password and signs in. Needs no token. |
+| `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets |
+| `PUT /v1/tokens` | Makes a token and returns its secret once. Works only in a browser session. |
+| `DELETE /v1/tokens/{id}` | Revokes a token at once, also for MCP |
 
 - **Every product has these calls.** Only passwords work for now. Passkeys and the company login come later.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product’s own pages can make changes with it. All of `/v1` accepts a session or a token.
@@ -87,8 +90,15 @@ Added while building:
 - **An invitation needs `permissions`:** `["all"]`, which includes those of later versions, or a list of names. For someone with an account the same call makes a link for a new password. It takes no permissions, and using it ends all sessions of that person.
 - **Links and accounts need `accounts:write`,** because whoever makes a link can sign in as that person. Nobody can give permissions they do not have, or make a link for or remove someone who has more. Someone with all permissions always stays. `people:write` is not enough, and agents and services are refused.
 - **A personal token with `accounts:write` works too,** but never does more than the account of its person, and nothing without one. It is the way back in when the only account forgot its password. Changing your own password works only in a browser.
-- **A session follows the account.** It has the permissions that the account has now. Tokens are separate: they keep working after the account is removed, except for managing accounts.
+- **A session follows the account.** It has the permissions that the account has now.
 - **Making a link is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending it again makes a new link.
+- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the workspace. You make the first two only for yourself, because a token for someone else would let you act as them. Making a service token needs `accounts:write`. No token gets a permission that its maker does not have.
+- **A token expires after 90 days,** or after `expires_in_days` from 1 to 365. Only `"never"` makes one that does not expire. The names of working tokens are unique per person, and among services.
+- **A personal or agent token never does more than the account of its person,** also when the account changes later. When the person has no account, as with tokens from the command line, the token has the permissions it was made with. That limit starts when the person accepts an invitation.
+- **Removing someone’s sign-in revokes their personal and agent tokens,** also those from the command line. Service tokens keep working, also when that person made them: `made_by` in the list shows which to check. Tokens of people who never had an account stay as they are.
+- **In a browser you see and revoke your own tokens.** With `accounts:write` you see all of them, and revoke those that can do no more than you. A token sees and revokes only itself, unless it is a personal token that may manage accounts. A new password ends sessions, but not tokens.
+- **Making a token is a `PUT`,** for the same reason as making a link. Sending it again answers `name_taken`, so a lost answer never leaves a second token behind. Revoke the first one and make a new one.
+- **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
 - **`GET /v1/people` shows `sign_in`:** `active`, `invited` or `none`, with the end of an open link in `link_expires_at`.
 - **Ten wrong passwords for one person** stop new tries for up to 15 minutes. A browser where that person signed in before has its own count, so someone else cannot lock them out there.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.

@@ -6,6 +6,7 @@ import { ProductIcon, type Product } from '../components/ProductIcon';
 import { EmptyState } from '../components/states';
 import { Link, matchPath, usePath, type Route } from '../router';
 import { useSession } from '../session';
+import { TOKENS_PATH, TokensPage } from '../TokensPage';
 import { PersonMenu } from './PersonMenu';
 
 export interface NavItem {
@@ -23,6 +24,9 @@ export interface LayoutProps {
   nav: NavItem[];
   routes: Route[];
 }
+
+/** Pages that every product has, reached through the menu of the person. */
+const SHARED_ROUTES: Route[] = [{ path: TOKENS_PATH, render: () => <TokensPage /> }];
 
 function isCurrent(item: NavItem, path: string) {
   return [item.href, ...(item.also ?? [])].some(
@@ -45,7 +49,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
   }, [path]);
 
   let page = <EmptyState title="This page does not exist">Check the address, or choose a page in the menu.</EmptyState>;
-  for (const route of routes) {
+  for (const route of [...routes, ...SHARED_ROUTES]) {
     const params = matchPath(route.path, path);
     if (params) {
       // A new path starts a new page, so that no state from the old one stays behind.

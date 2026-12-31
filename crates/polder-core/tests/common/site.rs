@@ -58,6 +58,8 @@ impl Site {
         answer
     }
 
+    // Not every test file uses it.
+    #[allow(dead_code)]
     pub async fn log_in(&self, cookie: &str, password: &str) -> Answer {
         let body = json!({ "key": "noor", "password": password });
         self.send("POST", "/v1/session", cookie, body).await

@@ -8,12 +8,14 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
 use crate::{error::ApiError, id, server::Product, sign_in::SignIn};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum ActorKind {
     Person,
@@ -66,6 +68,19 @@ impl Actor {
                 "Use a token that belongs to a person",
             )
         })
+    }
+
+    /// For what a token must never do, however much it may otherwise.
+    pub(crate) fn require_session(&self, title: &str) -> Result<(), ApiError> {
+        if self.is_session {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden(
+                "session_required",
+                title,
+                "Sign in with a browser. A token cannot do this.",
+            ))
+        }
     }
 
     /// For actions that need an approval. Refused until approvals exist.
@@ -138,18 +153,49 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .then_some(token.trim())
 }
 
-/// A session only works as a cookie and a token only as a header.
+#[derive(sqlx::FromRow)]
+struct FoundToken {
+    #[sqlx(flatten)]
+    actor: Actor,
+    is_use_noted: bool,
+}
+
+/// A session only works as a cookie and a token only as a header. The view
+/// `api_tokens` keeps a token within the account of its person.
 async fn find_actor(pool: &PgPool, secret: &str) -> Result<Actor, ApiError> {
-    sqlx::query_as(
-        "SELECT workspace_id, id AS token_id, kind, person_key, permissions, is_session
-         FROM tokens
-         WHERE hash = $1 AND NOT is_session AND revoked_at IS NULL
-           AND (expires_at IS NULL OR expires_at > now())",
+    let found: Option<FoundToken> = sqlx::query_as(
+        "SELECT workspace_id, id AS token_id, kind, person_key, permissions,
+            false AS is_session,
+            coalesce(last_used_at > now() - interval '1 hour', false) AS is_use_noted
+         FROM api_tokens
+         WHERE hash = $1 AND (expires_at IS NULL OR expires_at > now())",
     )
     .bind(hash(secret))
     .fetch_optional(pool)
-    .await?
-    .ok_or_else(unauthorized)
+    .await?;
+    let found = found.ok_or_else(unauthorized)?;
+    if !found.is_use_noted {
+        // On its own, so that the request does not wait for it or fail with it.
+        tokio::spawn(note_use(pool.clone(), found.actor.token_id.clone()));
+    }
+    Ok(found.actor)
+}
+
+async fn note_use(pool: PgPool, token_id: String) {
+    // Of many requests at once one writes, and the others do not wait for it.
+    let result = sqlx::query(
+        "UPDATE tokens SET last_used_at = now() WHERE id =
+            (SELECT id FROM tokens WHERE id = $1
+               AND (last_used_at IS NULL OR last_used_at <= now() - interval '1 hour')
+             FOR NO KEY UPDATE SKIP LOCKED)",
+    )
+    .bind(token_id)
+    .execute(&pool)
+    .await;
+    if let Err(error) = result {
+        // The next request tries again.
+        tracing::debug!(%error, "Could not save when a token was used");
+    }
 }
 
 /// A session has the permissions that the account has now, and not a copy from
@@ -196,8 +242,19 @@ pub async fn create_token(
     connection: &mut PgConnection,
     new: NewToken<'_>,
 ) -> Result<String, sqlx::Error> {
-    let (_, token) = insert(connection, new, None).await?;
+    let (_, token) = insert(connection, new, false, None, None).await?;
     Ok(token)
+}
+
+/// For a person who is signed in. Returns the id and the token. Without `days` it
+/// never expires.
+pub(crate) async fn create_api_token(
+    connection: &mut PgConnection,
+    new: NewToken<'_>,
+    days: Option<i32>,
+    made_by: &str,
+) -> Result<(String, String), sqlx::Error> {
+    insert(connection, new, false, days, Some(made_by)).await
 }
 
 /// Returns the id and the secret for the cookie.
@@ -206,20 +263,22 @@ pub(crate) async fn create_session(
     new: NewToken<'_>,
     days: i32,
 ) -> Result<(String, String), sqlx::Error> {
-    insert(connection, new, Some(days)).await
+    insert(connection, new, true, Some(days), None).await
 }
 
 async fn insert(
     connection: &mut PgConnection,
     new: NewToken<'_>,
-    session_days: Option<i32>,
+    is_session: bool,
+    days: Option<i32>,
+    made_by: Option<&str>,
 ) -> Result<(String, String), sqlx::Error> {
     let token = new_secret()?;
     let id = id::new("tok");
     sqlx::query(
         "INSERT INTO tokens (id, workspace_id, name, hash, kind, person_key, permissions,
-            is_session, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8 IS NOT NULL, now() + make_interval(days => $8))",
+            is_session, expires_at, made_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(days => $9), $10)",
     )
     .bind(&id)
     .bind(new.workspace_id)
@@ -228,7 +287,9 @@ async fn insert(
     .bind(new.kind.as_str())
     .bind(new.person_key)
     .bind(new.permissions)
-    .bind(session_days)
+    .bind(is_session)
+    .bind(days)
+    .bind(made_by)
     .execute(connection)
     .await?;
     Ok((id, token))

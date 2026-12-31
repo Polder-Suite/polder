@@ -1,0 +1,231 @@
+//! API tokens: who has which, making one and revoking it.
+//!
+//! Someone who is signed in manages the tokens that act as themselves. Nobody makes
+//! one for another person, because whoever has it can act as that person.
+
+use std::sync::Arc;
+
+use axum::{
+    Extension, Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{delete, get},
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
+
+use crate::{
+    accounts::{self, MANAGE},
+    audit,
+    auth::{self, Actor, ActorKind, NewToken},
+    error::ApiError,
+    http::{Body, check_name},
+    sign_in::SignIn,
+};
+
+const DEFAULT_DAYS: i32 = 90;
+const MAX_DAYS: i32 = 365;
+
+/// Making a token is a `PUT` and not a `POST` on purpose. With an `Idempotency-Key`
+/// the answer to a `POST` is stored, and that would keep the secret.
+pub(crate) fn routes() -> Router<PgPool> {
+    Router::new()
+        .route("/tokens", get(list).put(make))
+        .route("/tokens/{id}", delete(revoke))
+}
+
+/// Has no secret and no hash, so that it is safe to show.
+#[derive(Serialize, sqlx::FromRow)]
+struct Token {
+    id: String,
+    name: String,
+    kind: ActorKind,
+    /// The key of the person, or of the person an agent acts for.
+    person: Option<String>,
+    person_name: Option<String>,
+    /// What it can do now. Less than it was made with when the account has less.
+    permissions: Vec<String>,
+    /// Empty for a token from the command line.
+    made_by: Option<String>,
+    created_at: DateTime<Utc>,
+    /// Empty when it never expires.
+    expires_at: Option<DateTime<Utc>>,
+    /// Up to an hour too early.
+    last_used_at: Option<DateTime<Utc>>,
+}
+
+/// A token sees only itself, because it must not learn more than its permissions
+/// allow. The exception is a personal one that may manage accounts.
+async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+    let sees_all = actor.kind == ActorKind::Person && actor.require(MANAGE).is_ok();
+    let tokens: Vec<Token> = sqlx::query_as(
+        "SELECT id, name, kind, person_key AS person, person_name, permissions, made_by,
+            created_at, expires_at, last_used_at
+         FROM api_tokens
+         WHERE workspace_id = $1 AND ($2 OR id = $3 OR ($4 AND person_key = $5))
+         ORDER BY created_at DESC, id DESC",
+    )
+    .bind(&actor.workspace_id)
+    .bind(sees_all)
+    .bind(&actor.token_id)
+    .bind(actor.is_session)
+    .bind(&actor.person_key)
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(json!({ "items": tokens, "next_cursor": null })))
+}
+
+async fn find(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    id: &str,
+) -> Result<Token, ApiError> {
+    let token: Option<Token> = sqlx::query_as(
+        "SELECT id, name, kind, person_key AS person, person_name, permissions, made_by,
+            created_at, expires_at, last_used_at
+         FROM api_tokens WHERE workspace_id = $1 AND id = $2",
+    )
+    .bind(workspace_id)
+    .bind(id)
+    .fetch_optional(connection)
+    .await?;
+    token.ok_or_else(|| {
+        ApiError::not_found(
+            format!("There is no token {id:?}"),
+            "It may be revoked already. Look up the id with GET /v1/tokens",
+        )
+    })
+}
+
+/// There is no field for the person, because that is always who makes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct New {
+    name: String,
+    kind: ActorKind,
+    permissions: Vec<String>,
+    /// Leaving it out, or an empty value, must not give a token that never expires.
+    expires_in_days: Option<Expiry>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Expiry {
+    Days(i32),
+    Word(String),
+}
+
+/// `None` is a token that never expires.
+fn days(expiry: Option<Expiry>) -> Result<Option<i32>, ApiError> {
+    match expiry {
+        None => Ok(Some(DEFAULT_DAYS)),
+        Some(Expiry::Days(days)) if (1..=MAX_DAYS).contains(&days) => Ok(Some(days)),
+        Some(Expiry::Word(word)) if word == "never" => Ok(None),
+        Some(_) => Err(ApiError::invalid(
+            "The value of expires_in_days is not valid",
+            format!("Send 1 to {MAX_DAYS}, or \"never\""),
+        )),
+    }
+}
+
+async fn make(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    actor: Actor,
+    Body(new): Body<New>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    // Otherwise a stolen token could make one that lives on after it is revoked.
+    actor.require_session("Only a person who is signed in can make a token")?;
+    let person = actor.person()?;
+    let name = check_name("name", &new.name)?;
+    let days = days(new.expires_in_days)?;
+    let mut names = new.permissions;
+    names.sort();
+    names.dedup();
+    // Always names, so that a later version does not silently give a token more.
+    accounts::check_names(&names, sign_in.product)?;
+
+    let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
+    if new.kind == ActorKind::Service {
+        manager.require_manage()?;
+    }
+    manager.require_covers(&Some(names.clone()))?;
+    let person_key = (new.kind != ActorKind::Service).then_some(person);
+    // So the list stays clear, and sending the same again after a lost answer does
+    // not leave a working token behind that nobody knows about.
+    let is_taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM api_tokens
+         WHERE workspace_id = $1 AND person_key IS NOT DISTINCT FROM $2 AND name = $3
+           AND (expires_at IS NULL OR expires_at > now()))",
+    )
+    .bind(&actor.workspace_id)
+    .bind(person_key)
+    .bind(name)
+    .fetch_one(&mut *transaction)
+    .await?;
+    if is_taken {
+        return Err(ApiError::conflict(
+            "name_taken",
+            format!("There is already a token named {name:?}"),
+            "Choose another name, or revoke that one first",
+        ));
+    }
+    let token = NewToken {
+        workspace_id: &actor.workspace_id,
+        name,
+        kind: new.kind,
+        person_key,
+        permissions: &names,
+    };
+    let (id, secret) =
+        auth::create_api_token(&mut transaction, token, days, &manager.person_id).await?;
+    let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+    let details = json!({
+        "name": token.name,
+        "kind": token.kind,
+        "permissions": token.permissions,
+        "expires_at": token.expires_at,
+    });
+    audit::record(&mut transaction, &actor, "token.made", &id, details).await?;
+    transaction.commit().await?;
+    let answer = json!({ "secret": secret, "token": token });
+    Ok((StatusCode::CREATED, Json(answer)))
+}
+
+async fn revoke(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let (mut transaction, token) = if id == actor.token_id {
+        // Every token may end itself, also when its person has no account.
+        let mut transaction = pool.begin().await?;
+        let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+        (transaction, token)
+    } else if actor.is_session {
+        let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
+        let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+        if token.person != actor.person_key {
+            manager.require_manage()?;
+            manager.require_covers(&Some(token.permissions.clone()))?;
+        }
+        (transaction, token)
+    } else {
+        let (mut transaction, manager) =
+            accounts::begin_managing(&pool, &actor, sign_in.product).await?;
+        let token = find(&mut transaction, &actor.workspace_id, &id).await?;
+        manager.require_covers(&Some(token.permissions.clone()))?;
+        (transaction, token)
+    };
+    sqlx::query("UPDATE tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
+        .bind(&id)
+        .execute(&mut *transaction)
+        .await?;
+    let details = json!({ "name": token.name, "kind": token.kind, "person": token.person });
+    audit::record(&mut transaction, &actor, "token.revoked", &id, details).await?;
+    transaction.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

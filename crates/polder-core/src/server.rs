@@ -23,7 +23,7 @@ use crate::{
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
-    web,
+    tokens, web,
 };
 
 pub struct Product {
@@ -47,6 +47,7 @@ where
         .merge(people::routes())
         .merge(sign_in::routes())
         .merge(accounts::routes())
+        .merge(tokens::routes())
         .route_layer(from_fn_with_state(pool.clone(), idempotency::replay))
         .route_layer(from_fn_with_state(
             (pool.clone(), sign_in.clone()),

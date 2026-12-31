@@ -28,7 +28,7 @@ use crate::{
     sign_in::{self, Account, SignIn},
 };
 
-const MANAGE: &str = "accounts:write";
+pub(crate) const MANAGE: &str = "accounts:write";
 const LINK_DAYS: i32 = 7;
 
 /// These are `PUT` and not `POST` on purpose. With an `Idempotency-Key` the
@@ -52,7 +52,7 @@ pub(crate) fn public_routes() -> Router<PgPool> {
 }
 
 /// Empty means all permissions of the product, also those of later versions.
-type Permissions = Option<Vec<String>>;
+pub(crate) type Permissions = Option<Vec<String>>;
 
 /// Whether someone with `own` permissions has all of `other`.
 fn covers(own: &Permissions, other: &Permissions) -> bool {
@@ -75,29 +75,59 @@ fn from_names(names: Vec<String>, product: &Product) -> Result<Permissions, ApiE
     if names == ["all"] {
         return Ok(None);
     }
-    let unknown = |name: &&String| !product.permissions.contains(&name.as_str());
-    if let Some(name) = names.iter().find(unknown) {
-        return Err(ApiError::invalid(
-            format!("There is no permission {name:?}"),
-            format!(
-                "Send [\"all\"], or some of these: {}",
-                product.permissions.join(", ")
-            ),
-        ));
-    }
     if names.is_empty() {
         return Err(ApiError::invalid(
             "There are no permissions",
             "Choose at least one, or send [\"all\"]",
         ));
     }
+    check_names(&names, product)?;
     Ok(Some(names))
 }
 
-/// The person who manages accounts in this request.
-struct Manager {
-    person_id: String,
+/// For a list of names, where `all` is not one of them.
+pub(crate) fn check_names(names: &[String], product: &Product) -> Result<(), ApiError> {
+    let some_of = || format!("Send some of these: {}", product.permissions.join(", "));
+    let unknown = |name: &&String| !product.permissions.contains(&name.as_str());
+    if let Some(name) = names.iter().find(unknown) {
+        return Err(ApiError::invalid(
+            format!("There is no permission {name:?}"),
+            some_of(),
+        ));
+    }
+    if names.is_empty() {
+        return Err(ApiError::invalid("There are no permissions", some_of()));
+    }
+    Ok(())
+}
+
+/// The person who manages accounts or tokens in this request.
+pub(crate) struct Manager {
+    pub person_id: String,
     permissions: Permissions,
+}
+
+impl Manager {
+    pub(crate) fn require_covers(&self, other: &Permissions) -> Result<(), ApiError> {
+        if covers(&self.permissions, other) {
+            Ok(())
+        } else {
+            Err(more_than_you_have())
+        }
+    }
+
+    /// Accounts, tokens of other people and tokens of services.
+    pub(crate) fn require_manage(&self) -> Result<(), ApiError> {
+        if covers(&self.permissions, &Some(vec![MANAGE.to_owned()])) {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden(
+                "missing_permission",
+                format!("You do not have the permission {MANAGE}"),
+                "Ask someone who manages accounts",
+            ))
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -107,9 +137,7 @@ struct ManagerRow {
     token_permissions: Vec<String>,
 }
 
-/// Changes to accounts happen one at a time per workspace, so that what is
-/// checked here still holds when the change is saved.
-async fn begin_managing(
+pub(crate) async fn begin_managing(
     pool: &PgPool,
     actor: &Actor,
     product: &Product,
@@ -117,10 +145,23 @@ async fn begin_managing(
     actor.refuse_agent()?;
     actor.require(MANAGE)?;
     actor.person()?;
+    let (transaction, manager) = begin(pool, actor, product).await?;
+    manager.require_manage()?;
+    Ok((transaction, manager))
+}
+
+/// Changes to accounts and tokens happen one at a time per workspace, so that what
+/// is checked here still holds when the change is saved. The caller checks what
+/// this person may do.
+pub(crate) async fn begin(
+    pool: &PgPool,
+    actor: &Actor,
+    product: &Product,
+) -> Result<(Transaction<'static, Postgres>, Manager), ApiError> {
     let mut transaction = pool.begin().await?;
     lock(&mut transaction, &actor.workspace_id).await?;
-    // Read again, because the account may have been removed in the meantime. This
-    // also stops the tokens of someone who may no longer sign in.
+    // Read again, because the account may have changed in the meantime. This also
+    // stops a token of someone without an account.
     let row: Option<ManagerRow> = sqlx::query_as(
         "SELECT p.id AS person_id, a.permissions AS account_permissions,
             t.permissions AS token_permissions
@@ -135,7 +176,7 @@ async fn begin_managing(
     let row = row.ok_or_else(|| {
         ApiError::forbidden(
             "account_required",
-            "Only someone who can sign in here can manage accounts",
+            "Only someone who can sign in here can manage accounts and tokens",
             "Ask a person who has an account",
         )
     })?;
@@ -144,9 +185,6 @@ async fn begin_managing(
     } else {
         within_token(row.account_permissions, row.token_permissions, product)
     };
-    if !covers(&permissions, &Some(vec![MANAGE.to_owned()])) {
-        return Err(more_than_you_have());
-    }
     let manager = Manager {
         person_id: row.person_id,
         permissions,
@@ -254,9 +292,7 @@ async fn make_link(
     let permissions = match (new.permissions, target.has_account) {
         (Some(names), false) => {
             let permissions = from_names(names, sign_in.product)?;
-            if !covers(&manager.permissions, &permissions) {
-                return Err(more_than_you_have());
-            }
+            manager.require_covers(&permissions)?;
             permissions
         }
         (None, true) => None,
@@ -377,8 +413,20 @@ async fn remove_account(
         .bind(&target.person_id)
         .execute(&mut *transaction)
         .await?;
-    end_sessions(&mut transaction, &actor.workspace_id, &key, None).await?;
-    audit::record(&mut transaction, &actor, "account.removed", &key, json!({})).await?;
+    // Sessions, personal tokens and agents of this person. Tokens of a service belong
+    // to the workspace, also when this person made them.
+    let revoked: Vec<bool> = sqlx::query_scalar(
+        "UPDATE tokens SET revoked_at = now()
+         WHERE workspace_id = $1 AND person_key = $2 AND revoked_at IS NULL
+         RETURNING is_session",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&key)
+    .fetch_all(&mut *transaction)
+    .await?;
+    let revoked = revoked.iter().filter(|is_session| !**is_session).count();
+    let details = json!({ "tokens_revoked": revoked });
+    audit::record(&mut transaction, &actor, "account.removed", &key, details).await?;
     transaction.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -564,13 +612,7 @@ async fn change_password(
     actor: Actor,
     Body(new): Body<NewPassword>,
 ) -> Result<Response, ApiError> {
-    if !actor.is_session {
-        return Err(ApiError::forbidden(
-            "session_required",
-            "Only a person who is signed in can change their password",
-            "Sign in with a browser. A token cannot do this.",
-        ));
-    }
+    actor.require_session("Only a person who is signed in can change their password")?;
     let key = actor.person()?;
     password::check_length(&new.new_password)?;
     let (person_id, current_hash): (String, String) = sqlx::query_as(

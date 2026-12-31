@@ -30,6 +30,12 @@ a:hover { color: var(--action-hover); }
 .pl-table__actions { display: flex; gap: var(--space-1); }
 .pl-table tbody tr:last-child > * { border-bottom: 0; }
 
+.pl-tokens :is(th, td) { vertical-align: top; white-space: nowrap; }
+.pl-tokens tbody th { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }
+.pl-tokens tbody td:last-child { padding-block: 4px; }
+.pl-tokens summary { cursor: pointer; }
+.pl-tokens ul { margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+
 .pl-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius-control); font: 600 14px/20px var(--font-sans); cursor: pointer; white-space: nowrap; text-decoration: none; }
 .pl-btn--primary, .pl-btn--primary:hover { color: var(--on-action); }
 .pl-btn--primary { background: var(--action); }
@@ -56,6 +62,9 @@ a:hover { color: var(--action-hover); }
 .pl-check { display: flex; align-items: flex-start; gap: var(--space-2); }
 .pl-check input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--action); }
 .pl-check label { font-weight: 600; }
+.pl-checks { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; margin: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); }
+.pl-checks legend { padding: 0 var(--space-1); font-weight: 600; }
+.pl-checks label { font-weight: 400; }
 .pl-check small { display: block; color: var(--ink-muted); font-size: 12px; line-height: 16px; }
 
 .pl-tag { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 0 8px; border-radius: var(--radius-parcel) var(--radius-parcel) var(--radius-parcel) 0; font: 600 12px/16px var(--font-sans); white-space: nowrap; }
