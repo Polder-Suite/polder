@@ -1014,3 +1014,160 @@ async fn the_mcp_tools_work_like_the_api(pool: PgPool) {
         .await;
     assert_eq!(titles_of(&found["items"]), ["Rotate the signing key"]);
 }
+
+/// PAY in `general` and WEB in `ops`.
+async fn two_workspaces(pool: PgPool) -> Api {
+    let api = work(pool).await;
+    api.workspace("org_1", "ops").await;
+    save_project(
+        &api,
+        "WEB",
+        json!({ "name": "Website", "workspace": "ops" }),
+    )
+    .await;
+    api
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_project_is_in_a_workspace_and_its_items_follow(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let refused = api.put("/v1/projects/NEW", json!({ "name": "x" })).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["code"], "workspace_required");
+    let body = json!({ "name": "x", "workspace": "nope" });
+    let refused = api.put("/v1/projects/NEW", body).await;
+    assert_eq!(refused.body["code"], "unknown_workspace");
+
+    let pay = create(&api, json!({ "title": "Card", "assignee": "noor" })).await;
+    let web = create(&api, json!({ "project": "WEB", "title": "Page" })).await;
+    assert_eq!(
+        (&pay["workspace"], &web["workspace"]),
+        (&json!("general"), &json!("ops"))
+    );
+    for (workspace, project, item) in [("general", "PAY", "PAY-1"), ("ops", "WEB", "WEB-1")] {
+        let query = format!("?workspace={workspace}");
+        let items = api.get(&format!("/v1/items{query}")).await.body;
+        assert_eq!(keys(&items["items"]), [item]);
+        let projects = api.get(&format!("/v1/projects{query}")).await.body;
+        assert_eq!(keys(&projects["items"]), [project]);
+        let board = api
+            .get(&format!("/v1/projects/PAY/board{query}"))
+            .await
+            .body;
+        let total: usize = board["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| column["items"].as_array().unwrap().len())
+            .sum();
+        assert_eq!(total, usize::from(workspace == "general"), "{board}");
+        let arguments = json!({ "workspace": workspace });
+        let (_, found) = api.tool(&api.agent, "find_work", arguments.clone()).await;
+        assert_eq!(keys(&found["items"]), [item]);
+        let (failed, next) = api.tool(&api.agent, "what_is_next", arguments).await;
+        assert!(!failed, "{next}");
+        assert!(
+            next["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["key"] == item)
+        );
+    }
+    for path in [
+        "/v1/items?workspace=nope",
+        "/v1/projects?workspace=nope",
+        "/v1/projects/PAY/board?workspace=nope",
+    ] {
+        let refused = api.get(path).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
+    }
+    let (_, listed) = api.tool(&api.agent, "list_workspaces", json!({})).await;
+    assert_eq!(keys(&listed["items"]), ["general", "ops"]);
+
+    // Only a person moves a project, and its items go along.
+    let body = json!({ "name": "Website", "workspace": "general" });
+    let refused = api
+        .send(&api.agent, "PUT", "/v1/projects/WEB", &[], body.clone())
+        .await;
+    assert_eq!(
+        refused.body["code"], "agent_not_allowed",
+        "{}",
+        refused.body
+    );
+    save_project(&api, "WEB", body).await;
+    assert_eq!(
+        api.get("/v1/items/WEB-1").await.body["workspace"],
+        "general"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn nothing_new_goes_into_an_archived_workspace(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    create(&api, json!({ "project": "WEB" })).await;
+    api.archive_workspace("org_1", "ops").await;
+    let cycle = json!({ "name": "Sprint", "starts_on": "2027-01-04", "ends_on": "2027-01-15" });
+    for (method, path, body) in [
+        (
+            "POST",
+            "/v1/items",
+            json!({ "project": "WEB", "title": "x" }),
+        ),
+        ("POST", "/v1/projects/WEB/cycles", cycle),
+        (
+            "PUT",
+            "/v1/projects/NEW",
+            json!({ "name": "x", "workspace": "ops" }),
+        ),
+        (
+            "PUT",
+            "/v1/projects/PAY",
+            json!({ "name": "x", "workspace": "ops" }),
+        ),
+    ] {
+        let refused = api.send(&api.noor, method, path, &[], body).await;
+        assert_eq!(
+            refused.body["code"], "workspace_archived",
+            "{path}: {}",
+            refused.body
+        );
+    }
+    // What is there stays and can still be changed.
+    assert_eq!(api.get("/v1/items/WEB-1").await.body["workspace"], "ops");
+    let changed = patch(&api, &api.noor, "WEB-1", json!({ "title": "Still here" })).await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let saved = save_project(&api, "WEB", json!({ "name": "Old website" })).await;
+    assert_eq!(saved["workspace"], "ops");
+    // The only open one is the one for something new.
+    let new = save_project(&api, "NEW", json!({ "name": "x" })).await;
+    assert_eq!(new["workspace"], "general");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_workspace_of_another_organisation_is_unknown(pool: PgPool) {
+    let api = work(pool).await;
+    token(
+        &api.pool,
+        "org_2",
+        ActorKind::Person,
+        Some("noor"),
+        PRODUCT.permissions,
+    )
+    .await;
+    api.workspace("org_2", "theirs").await;
+    let body = json!({ "name": "x", "workspace": "theirs" });
+    let refused = api.put("/v1/projects/PAY", body).await;
+    assert_eq!(
+        refused.body["code"], "unknown_workspace",
+        "{}",
+        refused.body
+    );
+    let refused = api.get("/v1/items?workspace=theirs").await;
+    assert_eq!(refused.body["code"], "unknown_workspace");
+    let across = sqlx::query("UPDATE projects SET workspace_id = 'wsk_org_2_theirs'")
+        .execute(&api.pool)
+        .await;
+    assert!(across.is_err());
+}

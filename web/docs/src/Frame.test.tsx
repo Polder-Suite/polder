@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { WithSession } from '@polder/ui/testing';
 import { SpaceFrame } from './Frame';
 import { DocsMenu } from './Menu';
-import { list, mockDocs, PAYMENTS, SESSION, writes } from './testing';
+import { list, mockDocs, PAYMENTS, SESSION } from './testing';
 
 const show = () =>
   render(
@@ -14,38 +14,26 @@ const show = () =>
     </WithSession>,
   );
 
-describe('Spaces', () => {
-  it('starts with making one, with a suggested key, and goes on to the first page', async () => {
-    const user = userEvent.setup();
-    let made = false;
-    const calls = mockDocs({
-      'GET /v1/spaces?limit=200': () => (made ? list({ ...PAYMENTS, key: 'money' }) : list()),
-      'PUT /v1/spaces/money': () => {
-        made = true;
-        return { body: { ...PAYMENTS, key: 'money' } };
-      },
+describe('Workspaces', () => {
+  it('offers no new page in an archived workspace', async () => {
+    window.history.replaceState(null, '', '/?workspace=old');
+    mockDocs({
+      'GET /v1/workspaces': list(PAYMENTS, { key: 'old', name: 'Old', archived: true }),
+      'GET /v1/tree?workspace=old': { body: { items: [] } },
     });
     show();
-    await user.click(await screen.findByRole('button', { name: 'Make a space' }));
-    await user.type(screen.getByLabelText('Name'), 'Payments Team');
-    const key = screen.getByLabelText<HTMLInputElement>('Key');
-    expect(key.value).toBe('payments-team');
-    await user.clear(key);
-    await user.type(key, 'money');
-    await user.click(screen.getByRole('button', { name: 'Make space' }));
-    await screen.findByRole('heading', { name: 'Payments' });
-    expect(writes(calls)[0]!.body).toEqual({ name: 'Payments Team', description: null });
-    expect(window.location.pathname + window.location.search).toBe('/new?space=money');
-    expect(localStorage.getItem('polder-docs.space')).toBe('money');
+    await screen.findByRole('heading', { name: 'Old' });
+    await screen.findByRole('link', { name: 'Old (archived)' });
+    expect(screen.queryByRole('link', { name: 'New page' })).toBeNull();
   });
 
-  it('remembers the space, and moves through the tree with the arrow keys', async () => {
+  it('remembers the workspace, and moves through the tree with the arrow keys', async () => {
     const user = userEvent.setup();
     const node = (id: string, title: string, children: unknown[] = []) => ({ id, title, kind: 'page', link: `/pages/${id}`, children });
-    localStorage.setItem('polder-docs.space', 'web');
+    localStorage.setItem('polder-docs.workspace', 'web');
     mockDocs({
-      'GET /v1/spaces?limit=200': list(PAYMENTS, { ...PAYMENTS, key: 'web', name: 'Web' }),
-      'GET /v1/spaces/web/tree': { body: { items: [node('a', 'Alpha', [node('b', 'Beta')]), node('c', 'Gamma')] } },
+      'GET /v1/workspaces': list(PAYMENTS, { ...PAYMENTS, key: 'web', name: 'Web' }),
+      'GET /v1/tree?workspace=web': { body: { items: [node('a', 'Alpha', [node('b', 'Beta')]), node('c', 'Gamma')] } },
     });
     show();
     await screen.findByRole('heading', { name: 'Web' });

@@ -67,7 +67,7 @@ export function PageView({ id }: { id: string }) {
   }
   const found = page.data.data;
   return (
-    <SpaceFrame asked={found.space} page={found.id}>
+    <SpaceFrame asked={found.workspace} page={found.id}>
       {page.error !== undefined && <ErrorState error={page.error} onRetry={() => void page.refetch()} />}
       <Found page={found} etag={page.data.etag} reload={page.refetch} />
     </SpaceFrame>
@@ -84,13 +84,13 @@ function scrollToSection(anchor: string) {
 
 export function Breadcrumb({ page, current }: { page: FullPage; current?: string }) {
   const spaces = useSpaces();
-  const tree = useTree(page.space);
-  const name = spaces.data?.find((space) => space.key === page.space)?.name ?? page.space;
+  const tree = useTree(page.workspace);
+  const name = spaces.data?.find((space) => space.key === page.workspace)?.name ?? page.workspace;
   const above = (tree.data && pathTo(tree.data.items, page.id)?.slice(0, -1)) ?? [];
   return (
     <Crumbs>
       {[
-        <Link key="space" href={homeHref(page.space)}>
+        <Link key="space" href={homeHref(page.workspace)}>
           {name}
         </Link>,
         ...above.map((node) => (
@@ -192,7 +192,7 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
           tone="progress"
           title={waiting === 1 ? '1 suggestion is waiting.' : `${waiting}${open.data?.next_cursor ? ' or more' : ''} suggestions are waiting.`}
           action={
-            <LinkButton variant="secondary" href={`/suggestions?page=${encodeURIComponent(page.id)}&space=${encodeURIComponent(page.space)}`}>
+            <LinkButton variant="secondary" href={`/suggestions?page=${encodeURIComponent(page.id)}&workspace=${encodeURIComponent(page.workspace)}`}>
               Read them
             </LinkButton>
           }

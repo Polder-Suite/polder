@@ -19,3 +19,4 @@ pub mod sign_in;
 pub mod suite;
 mod tokens;
 pub mod web;
+pub mod workspaces;

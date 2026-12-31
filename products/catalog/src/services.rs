@@ -24,6 +24,8 @@ use crate::{
 #[derive(Debug, Serialize)]
 pub struct Service {
     pub key: String,
+    /// The key of its workspace.
+    pub workspace: String,
     pub name: String,
     pub description: Option<String>,
     pub owner: Option<String>,
@@ -35,6 +37,7 @@ impl From<Item> for Service {
     fn from(item: Item) -> Self {
         Self {
             key: item.key,
+            workspace: item.workspace,
             name: item.name,
             description: item.description,
             owner: item.owner,
@@ -45,6 +48,8 @@ impl From<Item> for Service {
 
 #[derive(Deserialize, Default)]
 pub struct Filter {
+    /// The key of a workspace.
+    pub workspace: Option<String>,
     pub owner: Option<String>,
     pub q: Option<String>,
     pub limit: Option<i64>,
@@ -64,6 +69,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<S
     let filter = items::Filter {
         kind: Some(SERVICE.to_owned()),
         owner: filter.owner,
+        workspace: filter.workspace,
         q: filter.q,
         limit: filter.limit,
         cursor: filter.cursor,
@@ -102,6 +108,7 @@ pub async fn get(
     let set = items::set_by_hand(&mut connection, organisation, &key).await?;
     let mut body = json!(Service::from(item));
     body["set_by_hand"] = json!(NewService {
+        workspace: set.workspace,
         name: set.name,
         description: set.description,
         owner: set.owner,
@@ -115,6 +122,10 @@ pub async fn get(
 #[derive(Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct NewService {
+    /// The key of a workspace. Left out keeps the service where it is, or for a new one
+    /// is the only workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
     /// The key of a team.
@@ -143,10 +154,12 @@ pub async fn save(
 ) -> Result<(Service, i32), ApiError> {
     let (item, version) = items::save(pool, actor, key, headers, Some(SERVICE), |mut set| {
         let new = change(NewService {
+            workspace: set.workspace,
             name: set.name,
             description: set.description,
             owner: set.owner,
         });
+        set.workspace = new.workspace;
         set.name = new.name;
         set.description = new.description;
         set.owner = new.owner;
@@ -201,6 +214,7 @@ pub async fn get_impact(
         .map(|item| {
             json!({
                 "key": item.key,
+                "workspace": item.workspace,
                 "depth": item.depth,
                 "owner": item.owner,
                 "known_from": item.known_from,
@@ -214,6 +228,8 @@ pub async fn get_impact(
 
 #[derive(Deserialize)]
 pub struct Sync {
+    /// For new services. A service can name its own.
+    workspace: Option<String>,
     services: Vec<SyncedService>,
 }
 
@@ -221,6 +237,8 @@ pub struct Sync {
 #[derive(Deserialize)]
 struct SyncedService {
     key: String,
+    /// Only used when the service is new.
+    workspace: Option<String>,
     name: Option<String>,
     description: Option<String>,
     owner: Option<String>,
@@ -235,12 +253,16 @@ pub async fn sync(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(source): Path<String>,
-    Body(Sync { services }): Body<Sync>,
+    Body(Sync {
+        workspace,
+        services,
+    }): Body<Sync>,
 ) -> Result<Json<Value>, ApiError> {
     let services = services
         .into_iter()
         .map(|service| Synced {
             key: service.key,
+            workspace: service.workspace,
             name: service.name,
             description: service.description,
             owner: service.owner,
@@ -256,14 +278,22 @@ pub async fn sync(
                 .collect(),
         })
         .collect();
-    let result = items::sync(&pool, &actor, &source, SERVICE, services, |result| {
-        json!({
-            "synced": result.synced,
-            "missing": result.missing,
-            "unknown_teams": result.unknown_teams,
-            "unknown_services": result.unknown_items,
-        })
-    })
+    let result = items::sync(
+        &pool,
+        &actor,
+        &source,
+        SERVICE,
+        workspace,
+        services,
+        |result| {
+            json!({
+                "synced": result.synced,
+                "missing": result.missing,
+                "unknown_teams": result.unknown_teams,
+                "unknown_services": result.unknown_items,
+            })
+        },
+    )
     .await?;
     Ok(Json(result))
 }

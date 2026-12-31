@@ -5,6 +5,7 @@ use polder_core::{
     auth::Actor,
     error::ApiError,
     mcp::{Tool, ToolServer, parse},
+    workspaces,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -28,6 +29,7 @@ struct AlertId {
 #[derive(serde::Deserialize)]
 struct Open {
     service: Option<String>,
+    workspace: Option<String>,
     cursor: Option<String>,
     incident_cursor: Option<String>,
 }
@@ -76,6 +78,10 @@ impl ToolServer for Tools {
                     "type": "object",
                     "properties": {
                         "service": { "type": "string", "description": "For example checkout-api" },
+                        "workspace": {
+                            "type": "string",
+                            "description": "The key of a workspace. Usually left out.",
+                        },
                         "at": {
                             "type": "string",
                             "format": "date-time",
@@ -94,6 +100,10 @@ impl ToolServer for Tools {
                     "type": "object",
                     "properties": {
                         "service": { "type": "string" },
+                        "workspace": {
+                            "type": "string",
+                            "description": "The key of a workspace. What has none is always shown.",
+                        },
                         "cursor": { "type": "string", "description": "next_cursor of the last answer" },
                         "incident_cursor": {
                             "type": "string",
@@ -139,6 +149,10 @@ impl ToolServer for Tools {
                         },
                         "services": { "type": "array", "items": { "type": "string" } },
                         "from_alert": { "type": "string", "description": "For example alr_01K7" },
+                        "workspace": {
+                            "type": "string",
+                            "description": "The key of a workspace. Left out is that of the alert.",
+                        },
                     },
                     "required": ["title", "severity"],
                 }),
@@ -180,6 +194,7 @@ impl ToolServer for Tools {
                 }),
                 read_only: false,
             },
+            workspaces::tool(),
         ]
     }
 
@@ -191,6 +206,7 @@ impl ToolServer for Tools {
                 Ok(json!(answer))
             }
             "list_open" => self.open(actor, parse(arguments)?).await,
+            "list_workspaces" => workspaces::tool_answer(&self.pool, actor).await,
             "get_details" => match parse(arguments)? {
                 Which {
                     alert_id: Some(alert_id),
@@ -258,6 +274,7 @@ impl Tools {
             let filter = Filter {
                 status: Some("open".to_owned()),
                 service: open.service.clone(),
+                workspace: open.workspace.clone(),
                 limit: None,
                 cursor: open.cursor,
             };
@@ -270,6 +287,7 @@ impl Tools {
             let filter = incidents::Filter {
                 status: Some("open".to_owned()),
                 service: open.service,
+                workspace: open.workspace,
                 cursor: open.incident_cursor,
                 ..Default::default()
             };
@@ -321,6 +339,7 @@ fn mark_entry(entry: incidents::Entry) -> Value {
 fn mark_outside(alert: Alert) -> Value {
     json!({
         "id": alert.id,
+        "workspace": alert.workspace,
         "status": alert.status,
         "severity": alert.severity,
         "event_count": alert.event_count,

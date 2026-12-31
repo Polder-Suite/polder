@@ -104,6 +104,25 @@ struct Person {
     blocked: bool,
 }
 
+/// The answer for a call without `SUITE_SECRET`, or nothing when it is right.
+fn refused(sign_in: &SignIn, headers: &HeaderMap) -> Result<Option<Response>, ApiError> {
+    let secret = auth::bearer(headers).unwrap_or_default();
+    if sign_in.suite_secret()?.matches(secret) {
+        return Ok(None);
+    }
+    sign_in.count_wrong(b"product").map_or_else(
+        || {
+            Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "wrong_secret",
+                "This Hub does not accept the secret",
+                "Set the same SUITE_SECRET for Hub and every product",
+            ))
+        },
+        |answer| Ok(Some(answer)),
+    )
+}
+
 /// For the server of a product, so that someone there can give people access and see who
 /// was blocked. Never more than these fields.
 pub(crate) async fn people(
@@ -111,19 +130,8 @@ pub(crate) async fn people(
     Extension(sign_in): Extension<Arc<SignIn>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let secret = auth::bearer(&headers).unwrap_or_default();
-    if !sign_in.suite_secret()?.matches(secret) {
-        return sign_in.count_wrong(b"product").map_or_else(
-            || {
-                Err(ApiError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "wrong_secret",
-                    "This Hub does not accept the secret",
-                    "Set the same SUITE_SECRET for Hub and every product",
-                ))
-            },
-            Ok,
-        );
+    if let Some(answer) = refused(&sign_in, &headers)? {
+        return Ok(answer);
     }
     let people: Vec<Person> = sqlx::query_as(
         "SELECT p.id AS subject, p.key, p.name, p.organisation_id,
@@ -135,6 +143,19 @@ pub(crate) async fn people(
     .fetch_all(&pool)
     .await?;
     Ok(Json(json!({ "people": people })).into_response())
+}
+
+/// For the server of a product, which keeps a copy of them.
+pub(crate) async fn workspaces(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if let Some(answer) = refused(&sign_in, &headers)? {
+        return Ok(answer);
+    }
+    let workspaces = polder_core::workspaces::all_for_products(&pool).await?;
+    Ok(Json(json!({ "workspaces": workspaces })).into_response())
 }
 
 #[cfg(test)]

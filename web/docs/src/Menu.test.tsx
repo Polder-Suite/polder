@@ -8,13 +8,13 @@ import { nav, routes, settings } from './routes';
 import { list, mockDocs, PAYMENTS, SESSION, suggestion } from './testing';
 
 const WAITING = 'GET /v1/suggestions?state=open&limit=100';
-const TREE = 'GET /v1/spaces/payments/tree';
+const TREE = 'GET /v1/tree?workspace=payments';
 
 function show(address: string, others: Record<string, Reply | (() => Reply)> = {}) {
   window.history.replaceState(null, '', address);
   const calls = mockDocs({
     'GET /v1/session': { body: SESSION },
-    'GET /v1/pages?space=payments': list(),
+    'GET /v1/pages?workspace=payments': list(),
     'GET /v1/pages?kind=runbook': list(),
     [WAITING]: list(suggestion()),
     ...others,
@@ -24,24 +24,24 @@ function show(address: string, others: Record<string, Reply | (() => Reply)> = {
 }
 
 describe('the menu of Docs', () => {
-  it('has the pages of the current space under it, and the number of suggestions', async () => {
+  it('has the pages of the current workspace under it, and the number of suggestions', async () => {
     const calls = show('/');
     await screen.findByRole('link', { name: 'Suggestions 1 waiting' });
-    const spaces = await screen.findByRole('region', { name: 'Spaces' });
+    const spaces = await screen.findByRole('region', { name: 'Workspaces' });
     expect(within(spaces).getByRole('link', { name: 'Payments' }).getAttribute('aria-current')).toBe('page');
     const tree = within(spaces).getByRole('navigation', { name: 'Pages in Payments' });
     await within(tree).findByRole('link', { name: 'Card payments failing' });
-    expect(within(tree).getByRole('link', { name: 'Archived pages' }).getAttribute('href')).toBe('/archived?space=payments');
+    expect(within(tree).getByRole('link', { name: 'Archived pages' }).getAttribute('href')).toBe('/archived?workspace=payments');
     expect(calls.filter((call) => `GET ${call.path}` === TREE)).toHaveLength(1);
-    expect(calls.filter((call) => call.path === '/v1/spaces?limit=200')).toHaveLength(1);
+    expect(calls.filter((call) => call.path === '/v1/workspaces')).toHaveLength(1);
   });
 
-  it('opens another space', async () => {
+  it('opens another workspace', async () => {
     const user = userEvent.setup();
     show('/', {
-      'GET /v1/spaces?limit=200': list(PAYMENTS, { ...PAYMENTS, key: 'web', name: 'Web' }),
-      'GET /v1/spaces/web/tree': { body: { items: [] } },
-      'GET /v1/pages?space=web': list(),
+      'GET /v1/workspaces': list(PAYMENTS, { ...PAYMENTS, key: 'web', name: 'Web' }),
+      'GET /v1/tree?workspace=web': { body: { items: [] } },
+      'GET /v1/pages?workspace=web': list(),
     });
     await user.click(await screen.findByRole('link', { name: 'Web' }));
     await screen.findByRole('navigation', { name: 'Pages in Web' });

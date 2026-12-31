@@ -29,6 +29,7 @@ Someone who has learned one Polder API can guess the others.
 | Limits | A 429 answer includes `Retry-After`. Incoming alerts have their own limit, so a busy script cannot block them. |
 | Versions | New fields can appear in `v1` at any time. Anything that breaks existing clients goes into `v2`. |
 | Organisation | The token decides which organisation you are in. It never appears in the URL. |
+| Workspace | A part of an organisation, chosen per call with `workspace` and its key. See Workspaces. |
 
 Errors follow RFC 9457 and always say how to fix the problem, because agents read them too:
 
@@ -185,6 +186,52 @@ Only a signed-in person can approve, through `POST /v1/approvals/{id}/approve`. 
 
 Text from alerts, pages and comments reaches agents marked as outside content. Tools never treat it as an instruction.
 
+## Workspaces
+
+A workspace is a part of an organisation, such as one for each team or product. It is for keeping things apart on the screen, not for privacy: whoever may read something may read it in every workspace.
+
+Every organisation has at least one that is not archived. A new one has `general`, named General, and so does every organisation from before workspaces, with all that it had in it.
+
+### Making and changing them
+
+Only Polder Hub makes and changes workspaces.
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/workspaces` | Lists them, in Hub and in every product. For everyone who is in the organisation, also with a token |
+| `PUT /v1/workspaces/{key}` | Hub only. Creates one, or changes its `name` |
+| `POST /v1/workspaces/{key}/archive` and `.../restore` | Hub only. Archives one, and brings it back |
+| `POST /v1/hub/refresh` | Products only. Copies the workspaces from Hub now |
+
+```http
+GET /v1/workspaces
+
+{ "items": [{ "key": "general", "name": "General", "archived": false }], "next_cursor": null }
+```
+
+- **A workspace has a `key`** like that of a service, which is unique in the organisation and never changes, and a `name`. The list is in order of name, with the archived ones in it.
+- **Changing them needs `accounts:write` and a person,** so no agent or service. The last one that is not archived cannot be archived: `last_workspace`.
+- **A product keeps a copy** and never waits for Hub. It copies when someone signs in through Hub, every two minutes, and on `POST /v1/hub/refresh`, which only works with the session of a person (`session_required` otherwise). The answer is `{ "refreshed": true }`, or `false` when Hub did not answer within 3 seconds. A copy that is still running goes on. A failed or empty answer changes nothing.
+- **Workspaces are matched by their id in Hub,** never by key or name. Before a product heard from Hub, an organisation has a local `general`, which becomes the oldest workspace of Hub with all that is in it. A local workspace that is in the way of a key of Hub gets `-2` behind its key.
+- **Hub gives products the workspaces** of all organisations on `GET /v1/suite/workspaces`, with the `SUITE_SECRET`, like the people.
+
+### In the products
+
+| Product | What is in a workspace |
+| --- | --- |
+| Work | Projects. Items follow their project |
+| Docs | Pages |
+| On-call | Schedules and escalation policies. Alerts and incidents when there is one to copy |
+| Catalog | Items, and so services. Changes follow their item |
+
+- **Keys stay unique in the whole organisation,** and so do links between things in different workspaces.
+- **Making something takes `workspace`,** a key. It can be left out when only one workspace is not archived, and otherwise the answer is `workspace_required`, which names them.
+- **Answers show `workspace`,** and lists take `?workspace={key}`. Without it they show all workspaces.
+- **Moving** is changing `workspace`. An agent cannot move anything by itself: `agent_not_allowed`.
+- **Nothing new goes into an archived workspace:** `workspace_archived`. What is in it stays, can be read and can still be changed.
+- **A key that does not exist** is `unknown_workspace` with status 400, also in a filter.
+- **The MCP servers** take the same optional `workspace` where the API does, and have the tool `list_workspaces`.
+
 ## Events, webhooks and links
 
 Products connect in three ways: they find each other, they tell each other what changed, and they link to each other’s things.
@@ -309,6 +356,13 @@ GET /v1/on-call?service=checkout-api
   ]
 }
 ```
+
+The answer also has the `workspace` of the policy. With `&workspace={key}`, a service that is handled in another workspace answers 409 `other_workspace` and names that one, so the answer never reads as if nobody is paged.
+
+- **Schedules and policies** take `workspace` in their `PUT`. Left out keeps them where they are.
+- **An alert copies the workspace of the policy** that handles it, also when that workspace is archived. Without a policy it has none.
+- **An incident** takes `workspace` when it is declared, or else copies that of `from_alert`. It can have none, and does not move.
+- **A filter on `workspace` never hides alerts and incidents without one.**
 
 An alert moves from `triggered` to `acknowledged` to `resolved`. Two people acknowledging at once is fine: the first one gets it, and the second sees who that is.
 
@@ -486,6 +540,13 @@ PUT /v1/sources/aws/items
 - **A sync reports what it could not use,** such as `unknown_teams` and `unknown_items`, and saves the rest. An invalid kind, type of relation or property refuses the whole request and says why.
 - **A source uses one of the two syncs,** items or services, because each replaces everything that the source knows.
 
+### Workspaces
+
+- **`PUT /v1/items/{key}` and `PUT /v1/services/{key}` take `workspace`.** Left out keeps the item where it is.
+- **A sync takes `workspace` for the whole list or per item,** only for items that are new. Where an item is already stays. `workspace_required`, `unknown_workspace` and `workspace_archived` only refuse a sync that has new items.
+- **`GET /v1/items`, `/v1/services` and `/v1/changes` take `?workspace=`.** Impact always looks at the whole organisation and shows where each item is.
+- **A change can still be recorded** for an item in an archived workspace, so a release is not lost.
+
 ### Services
 
 `/v1/services` is a view of the items of kind `service`.
@@ -556,6 +617,10 @@ POST /v1/items
 - **Moving is its own call,** because the order on a board matters: `{ "status": "In review", "after": "PAY-136" }`.
 - **No required custom fields through the API.** A missing field gives a warning in the answer and never blocks an alert or incident from creating work.
 
+### Workspaces
+
+`PUT /v1/projects/{key}` takes `workspace`, and moving a project takes its items and cycles along. `GET /v1/items`, `/v1/projects` and `/v1/projects/{key}/board` take `?workspace=`, and so do `find_work` and `what_is_next`. The board of a project in another workspace has empty columns. An archived workspace gets no new projects, items or cycles.
+
 ### MCP tools
 
 | Tool | Question or task |
@@ -608,17 +673,17 @@ Added while building:
 
 Docs stores pages that people edit in a rich editor and that machines read and write as Markdown.
 
-**Main things:** space, page, revision, suggestion.
+**Main things:** page, revision, suggestion. Pages are in a workspace.
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/search?q={text}&space={key}` | Finds passages, with a link to the exact section |
+| `GET /v1/search?q={text}&workspace={key}` | Finds passages, with a link to the exact section |
 | `GET /v1/pages/{id}` | Reads a page as Markdown |
 | `POST /v1/pages` | Creates a page |
 | `PATCH /v1/pages/{id}` | Changes part of a page |
 | `GET /v1/pages/{id}/revisions` | Shows who changed what |
 | `POST /v1/pages/{id}/suggestions` | Proposes a change that someone can accept |
-| `GET /v1/spaces/{key}/tree` | Shows how pages are organized |
+| `GET /v1/tree?workspace={key}` | Shows how pages are organized |
 | `GET /v1/runbooks?service={key}` | Finds the runbooks for a service |
 
 ### Changing part of a page
@@ -650,48 +715,51 @@ If-Match: "rev-41"
 | `write_page` | Create a new page |
 | `suggest_edit` | Propose a change to an existing page |
 
-Agents suggest changes to existing pages and don’t edit them directly. A person accepts with one click. Teams can allow direct edits per space.
+Agents suggest changes to existing pages and don’t edit them directly. A person accepts with one click. Teams can allow direct edits per workspace.
 
 Added while building:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/spaces` and `GET /v1/spaces/{key}` | Reads the spaces |
-| `PUT /v1/spaces/{key}` | Creates or changes a space |
-| `GET /v1/pages?space=&kind=&service=&archived=` | Lists pages without their text, newest first |
+| `GET /v1/workspaces/{key}/settings` and `PUT` | Reads and saves if agents may edit directly there |
+| `GET /v1/pages?workspace=&kind=&service=&archived=` | Lists pages without their text, newest first |
 | `POST /v1/pages/{id}/archive` and `POST /v1/pages/{id}/unarchive` | Hides a page, and brings it back |
 | `GET /v1/pages/{id}/revisions/{number}` | Shows one revision with its text |
 | `POST /v1/pages/{id}/revisions/{number}/restore` | Makes a new revision from an old one |
 | `GET /v1/pages/{id}/suggestions?state=` | Lists the suggestions for a page, newest first |
-| `GET /v1/suggestions?state=&space=` and `GET /v1/suggestions/{id}` | Lists the suggestions of all pages, and reads one |
+| `GET /v1/suggestions?state=&workspace=` and `GET /v1/suggestions/{id}` | Lists the suggestions of all pages, and reads one |
 | `POST /v1/suggestions/{id}/accept` and `POST /v1/suggestions/{id}/reject` | Decides on a suggestion |
 | `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the organisation |
 
-- **A space** has a `key` like that of a service, a `name`, a `description` and `agents_edit_directly`, which is `false` at first. In a `PUT`, what is left out stays as it is.
-- **A new page** needs `space` and `title`. It can have `body`, `parent`, `position`, `kind`, `services` and `note`. A page stays in its space.
-- **The tree** comes at once, with `children` in order and without archived pages. `position` counts from 0 among the pages with the same parent, and leaving it out means last. A page can be 20 deep. A page that shifts because another one moved gets no new revision.
-- **`PATCH` changes `edits`, `title`, `parent`, `position`, `kind` and `services`,** all in one revision with the `note`. `If-Match` is required: without it the answer is 428. A change without a difference makes no revision.
+- **The settings of a workspace** are `{ "workspace": "general", "agents_edit_directly": false }`, which is `false` at first. Reading needs `spaces:read`, saving `spaces:write` and a person who is not an agent.
+- **A new page** needs `title`. It can have `workspace`, `body`, `parent`, `position`, `kind`, `services` and `note`. Under a parent it is in the workspace of the parent, and naming another one is refused.
+- **A page and its parent are always in the same workspace,** and the database enforces it. `PATCH` with `workspace` moves a page with everything under it, also the archived pages, to the top or under a `parent` of that workspace. Each of them gets a revision.
+- **The tree** has all workspaces, one after the other, or with `?workspace=` one of them.
+- **The tree comes at once, with `children` in order and without archived pages. `position` counts from 0 among the pages with the same parent, and leaving it out means last. A page can be 20 deep. A page that shifts because another one moved gets no new revision.
+- **`PATCH` changes `edits`, `title`, `workspace`, `parent`, `position`, `kind` and `services`,** all in one revision with the `note`. `If-Match` is required: without it the answer is 428. A change without a difference makes no revision.
 - **An edit** has a `find` that must occur exactly once. Edits apply in order, each on the result of the one before. `edit_does_not_apply` says which edit failed, and then nothing is saved. An empty `find` only works on an empty page. To replace a whole page, send its whole text as `find`.
 - **Text is stored as it was sent,** except that line endings become `\n`. Docs never makes or stores HTML. Who shows a page must make its Markdown safe.
-- **Archiving** counts as a revision. It is refused with `page_has_children` while there are pages under it. A page comes back as the last one under its old parent, or at the top of the space when that parent is archived.
+- **Archiving** counts as a revision. It is refused with `page_has_children` while there are pages under it. A page comes back as the last one under its old parent, or at the top of the workspace when that parent is archived.
 - **A revision** holds the whole page. `action` is `created`, `changed`, `suggestion_accepted`, `restored`, `archived` or `unarchived`, and `changed` names the fields that differ from the one before. Postgres refuses to change or remove a revision. Restoring takes the title, text, kind and services, and not the place in the tree.
 - **A suggestion** has `edits`, a `note` and the `revision` it was written for, which is the current one when it is left out. The edits must fit that revision. `applies` says if they fit the page as it is now.
 - **Accepting applies the edits to the current text.** When they no longer fit, the answer is `suggestion_does_not_apply` and the suggestion stays open. A second decision gets `suggestion_already_decided`. The new revision names the suggestion and the person who accepted it.
-- **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page or change a space. The tool `suggest_edit` always makes a suggestion.
+- **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page, move one to another workspace or change settings. The tool `suggest_edit` always makes a suggestion.
 - **A service token** can create pages and suggest changes, and nothing else that changes.
-- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read` and `spaces:read`. There are no private spaces: who has `pages:read` can read every page in the organisation.
+- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read`. There are no private workspaces: who has `pages:read` can read every page in the organisation.
 - **Sizes:** title 200 characters, body 100,000, note 500, 50 edits, 20 services. A request is at most 2 MB.
 
 How search works:
 
 - **A passage is a heading with the text up to the next heading,** read as CommonMark with tables. A `#` in code, a list or a quote does not start one. The passages are replaced in the same transaction as the page.
 - **All words must occur in one passage,** together with its headings and the title of the page. `"quotes"`, `OR` and `-word` work. Pages with all words in the title come first. A page gives at most 3 passages.
-- **Every answer** has `page`, `title`, `space`, `kind`, `heading`, `anchor`, `excerpt` and `link`. The excerpt is plain text and must be shown as text. The link is a path in the screens of Docs, such as `/pages/pag_01K7#roll-back`. Every `link` in the API and in MCP is such a path, also where Docs itself is under a path: put the address of Docs in front, such as `https://polder.acme.example/docs/pages/pag_01K7`. The text before the first heading has no `heading` and no `anchor`.
+- **Every answer** has `page`, `title`, `workspace`, `kind`, `heading`, `anchor`, `excerpt` and `link`. The excerpt is plain text and must be shown as text. The link is a path in the screens of Docs, such as `/pages/pag_01K7#roll-back`. Every `link` in the API and in MCP is such a path, also where Docs itself is under a path: put the address of Docs in front, such as `https://polder.acme.example/docs/pages/pag_01K7`. The text before the first heading has no `heading` and no `anchor`.
 - **An anchor** is the heading in lowercase without punctuation and with hyphens for spaces. A second one gets `-1`. A page lists its headings with their anchors in `sections`. A link breaks when its heading changes.
-- **The text search configuration is `english`,** for every page. It finds `deploying` with `deploy` and skips words such as `the` and `how`, so a question in a sentence still works. Text in another language is found too, because the page and the question are treated alike, but only without help for its word forms. A question with only skipped words finds nothing. The configuration `simple` would treat all languages the same, but then every form and every small word has to match. A choice per space can come later: it only needs the passages to be made again.
+- **The text search configuration is `english`,** for every page. It finds `deploying` with `deploy` and skips words such as `the` and `how`, so a question in a sentence still works. Text in another language is found too, because the page and the question are treated alike, but only without help for its word forms. A question with only skipped words finds nothing. The configuration `simple` would treat all languages the same, but then every form and every small word has to match. A choice per workspace can come later: it only needs the passages to be made again.
 - **Words joined by a dot, slash, colon, hyphen or underscore are also found apart,** so `deploy` finds `deploy.sh`.
 
-**Not built yet:** a rich editor, comments, attachments, private spaces, moving a page to another space, deleting a page for good, suggestions for a title or place, and links with the other products.
+**Spaces are gone.** When Docs was upgraded, every space became a page at the top of `general`, with its name as title and its description as text, and its pages under it in the same order. Agents may edit directly in `general` only where every space allowed it. `/v1/spaces` and the `space` fields no longer exist.
+
+**Not built yet:** a rich editor, comments, attachments, private workspaces, deleting a page for good, suggestions for a title or place, and links with the other products.
 
 ## One outage from start to finish
 

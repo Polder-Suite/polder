@@ -5,6 +5,7 @@ use polder_core::{
     error::ApiError,
     mcp::{Tool, ToolServer, parse},
     people::check_people,
+    workspaces,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -37,6 +38,7 @@ struct Key {
 struct Next {
     person: Option<String>,
     project: Option<String>,
+    workspace: Option<String>,
 }
 
 impl ToolServer for Tools {
@@ -54,6 +56,7 @@ impl ToolServer for Tools {
         let choice = |values: &[&str]| json!({ "type": "string", "enum": values });
         let kind = choice(&["task", "bug", "story"]);
         let priority = choice(&["urgent", "high", "medium", "low"]);
+        let workspace = text("The key of a workspace. Leave it out for all of them.");
         let services = json!({ "type": "array", "items": { "type": "string" },
             "description": "Keys of services, such as checkout-api" });
         vec![
@@ -64,6 +67,7 @@ impl ToolServer for Tools {
                     "type": "object",
                     "properties": {
                         "q": text("Part of the title or key"),
+                        "workspace": workspace,
                         "project": text("For example PAY"),
                         "status_group": choice(&["todo", "doing", "done"]),
                         "assignee": text("The key of a person, me or none"),
@@ -94,6 +98,7 @@ impl ToolServer for Tools {
                     "properties": {
                         "person": text("The key of a person. Left out is who you act for."),
                         "project": text("Leave it out for all projects"),
+                        "workspace": workspace,
                     },
                 }),
                 read_only: true,
@@ -144,6 +149,7 @@ impl ToolServer for Tools {
                 }),
                 read_only: false,
             },
+            workspaces::tool(),
         ]
     }
 
@@ -158,6 +164,7 @@ impl ToolServer for Tools {
             "what_is_next" => self.next(actor, parse(arguments)?).await,
             "create_work" => self.create(actor, parse(arguments)?).await,
             "update_work" => self.update(actor, parse(arguments)?).await,
+            "list_workspaces" => workspaces::tool_answer(&self.pool, actor).await,
             _ => Err(ApiError::not_found("Unknown tool", "Use tools/list")),
         }
     }
@@ -229,6 +236,9 @@ impl Tools {
             std::slice::from_ref(&person),
         )
         .await?;
+        let asked_workspace = asked.workspace.as_deref();
+        let organisation = &actor.organisation_id;
+        let workspace = workspaces::filter(&mut connection, organisation, asked_workspace).await?;
         #[derive(sqlx::FromRow)]
         struct Open {
             key: String,
@@ -243,14 +253,17 @@ impl Tools {
                 coalesce(c.state = 'active', false) AS in_active_cycle, i.seq
              FROM items i
              JOIN statuses s ON s.id = i.status
+             JOIN projects p ON p.organisation_id = i.organisation_id AND p.key = i.project
              LEFT JOIN cycles c ON c.id = i.cycle
              WHERE i.organisation_id = $1 AND s.grp <> 'done'
                AND (i.assignee = $2 OR i.assignee IS NULL)
-               AND ($3::text IS NULL OR i.project = $3)",
+               AND ($3::text IS NULL OR i.project = $3)
+               AND ($4::text IS NULL OR p.workspace_id = $4)",
         )
         .bind(&actor.organisation_id)
         .bind(&person)
         .bind(&asked.project)
+        .bind(workspace)
         .fetch_all(&mut *connection)
         .await?;
         let candidates: Vec<Candidate> = open
@@ -396,6 +409,7 @@ fn priority(name: &str) -> Priority {
 fn summary(item: &Item) -> Value {
     json!({
         "key": item.key,
+        "workspace": item.workspace,
         "type": item.kind,
         "priority": item.priority,
         "status": item.status,

@@ -325,7 +325,7 @@ async fn a_sync_of_items_keeps_relations_apart_by_who_said_them(pool: PgPool) {
     assert_eq!(impact["item"], "box");
     assert_eq!(
         impact["items"][0],
-        json!({ "key": "web", "kind": "service", "depth": 1, "owner": null,
+        json!({ "key": "web", "kind": "service", "workspace": "general", "depth": 1, "owner": null,
             "known_from": "declared" })
     );
 
@@ -480,7 +480,7 @@ async fn services_are_a_view_of_the_items_of_that_kind(pool: PgPool) {
     let impact = read(&api, "/v1/services/worker/impact").await;
     assert_eq!(
         impact["items"],
-        json!([{ "key": "web", "depth": 2, "owner": null, "known_from": "declared" }])
+        json!([{ "key": "web", "depth": 2, "workspace": "general", "owner": null, "known_from": "declared" }])
     );
 
     ok(&api, "/v1/services/web", json!({ "name": "Web shop" })).await;
@@ -730,5 +730,147 @@ async fn the_migration_keeps_what_was_there(pool: PgPool) {
     assert_eq!(
         get("/v1/changes").await.body["items"][0]["title"],
         "Release"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_item_is_in_a_workspace(pool: PgPool) {
+    let api = catalog(pool).await;
+    api.workspace("org_1", "ops").await;
+    let refused = api.put("/v1/items/db", json!({})).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["code"], "workspace_required");
+    let refused = api
+        .put("/v1/items/db", json!({ "workspace": "nope" }))
+        .await;
+    assert_eq!(refused.body["code"], "unknown_workspace");
+
+    let db = item(
+        &api,
+        "db",
+        json!({ "workspace": "ops", "kind": "database" }),
+    )
+    .await;
+    assert_eq!(db["workspace"], "ops");
+    let web = ok(
+        &api,
+        "/v1/services/web",
+        json!({ "workspace": "general", "owner": "orders" }),
+    )
+    .await;
+    assert_eq!(web["workspace"], "general");
+    // Left out, it stays where it is.
+    let db = item(&api, "db", json!({ "kind": "database" })).await;
+    assert_eq!(db["workspace"], "ops");
+    let read_back = read(&api, "/v1/items/db").await;
+    assert_eq!(read_back["workspace"], "ops");
+    assert_eq!(read_back["set_by_hand"].get("workspace"), None);
+
+    // Relations and impact cross workspaces.
+    relate(&api, "web", &[("needs", "db")]).await;
+    let impact = read(&api, "/v1/items/db/impact").await;
+    assert_eq!(keys(&impact), ["web"]);
+    assert_eq!(impact["items"][0]["workspace"], "general");
+
+    let body = json!({ "title": "Release" });
+    let change = api.post(&api.noor, "/v1/items/db/changes", body).await;
+    assert_eq!(change.status, StatusCode::CREATED, "{}", change.body);
+    assert_eq!(change.body["workspace"], "ops");
+    for (path, expected) in [
+        ("/v1/items?workspace=ops", 1),
+        ("/v1/items?workspace=general", 1),
+        ("/v1/services?workspace=ops", 0),
+        ("/v1/changes?workspace=ops", 1),
+        ("/v1/changes?workspace=general", 0),
+    ] {
+        let found = read(&api, path).await;
+        assert_eq!(found["items"].as_array().unwrap().len(), expected, "{path}");
+    }
+    for path in [
+        "/v1/items?workspace=nope",
+        "/v1/services?workspace=nope",
+        "/v1/changes?workspace=nope",
+    ] {
+        let refused = api.get(path).await;
+        assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
+    }
+
+    // Only a person moves it.
+    let refused = api
+        .send(
+            &api.agent,
+            "PUT",
+            "/v1/items/db",
+            &[],
+            json!({ "workspace": "general", "kind": "database" }),
+        )
+        .await;
+    assert_eq!(
+        refused.body["code"], "agent_not_allowed",
+        "{}",
+        refused.body
+    );
+    let moved = item(
+        &api,
+        "db",
+        json!({ "workspace": "general", "kind": "database" }),
+    )
+    .await;
+    assert_eq!(moved["workspace"], "general");
+
+    api.archive_workspace("org_1", "ops").await;
+    for key in ["db", "new"] {
+        let path = format!("/v1/items/{key}");
+        let refused = api.put(&path, json!({ "workspace": "ops" })).await;
+        assert_eq!(refused.body["code"], "workspace_archived", "{key}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_source_only_places_what_is_new(pool: PgPool) {
+    let api = catalog(pool).await;
+    sync(&api, "aws", json!([{ "key": "db" }])).await;
+    api.workspace("org_1", "ops").await;
+    api.workspace("org_1", "web").await;
+
+    // Nothing new, so there is nothing to say.
+    sync(&api, "aws", json!([{ "key": "db", "workspace": "ops" }])).await;
+    assert_eq!(read(&api, "/v1/items/db").await["workspace"], "general");
+
+    let items = json!([{ "key": "db" }, { "key": "cache" }]);
+    let path = "/v1/sources/aws/items";
+    let refused = api.put(path, json!({ "items": items })).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["code"], "workspace_required");
+    assert!(
+        refused.body["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("cache:")
+    );
+    // Nothing of a refused sync is stored.
+    assert_eq!(
+        api.get("/v1/items/cache").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    let body = json!({ "workspace": "ops", "items": [
+        { "key": "db" }, { "key": "cache" }, { "key": "queue", "workspace": "web" } ] });
+    ok(&api, path, body).await;
+    for (key, workspace) in [("db", "general"), ("cache", "ops"), ("queue", "web")] {
+        let found = read(&api, &format!("/v1/items/{key}")).await;
+        assert_eq!(found["workspace"], workspace, "{key}");
+    }
+    let body = json!({ "workspace": "web", "services": [{ "key": "shop" }] });
+    ok(&api, "/v1/sources/traffic/services", body).await;
+    assert_eq!(read(&api, "/v1/services/shop").await["workspace"], "web");
+
+    api.archive_workspace("org_1", "web").await;
+    let body = json!({ "workspace": "web", "items": [{ "key": "new" }] });
+    let refused = api.put(path, body).await;
+    assert_eq!(
+        refused.body["code"], "workspace_archived",
+        "{}",
+        refused.body
     );
 }

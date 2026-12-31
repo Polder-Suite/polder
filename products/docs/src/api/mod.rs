@@ -3,8 +3,8 @@
 pub mod pages;
 pub mod revisions;
 pub mod search;
-pub mod spaces;
 pub mod suggestions;
+pub mod workspaces;
 
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use polder_core::error::ApiError;

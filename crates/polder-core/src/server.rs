@@ -24,7 +24,7 @@ use crate::{
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
-    suite, tokens, web,
+    suite, tokens, web, workspaces,
 };
 
 pub struct Product {
@@ -79,6 +79,7 @@ pub fn base(
         .merge(people::routes())
         .merge(sign_in::routes())
         .merge(tokens::routes())
+        .merge(workspaces::routes())
         .route_layer(from_fn_with_state(pool.clone(), idempotency::replay))
         .route_layer(from_fn_with_state(
             (pool.clone(), sign_in.clone()),
@@ -204,7 +205,7 @@ pub async fn prepare(
 }
 
 /// What happens once the tables are ready, next to the worker: Hub says what the first
-/// person needs, and a product starts to watch Hub for blocked people.
+/// person needs, and a product starts to watch Hub for blocked people and changed workspaces.
 pub async fn background(
     product: &Product,
     pool: &PgPool,
@@ -219,7 +220,7 @@ pub async fn background(
         }
     } else {
         hub::prepare(sign_in);
-        let watch = hub::watch_blocked(pool.clone(), sign_in.clone());
+        let watch = hub::watch(pool.clone(), sign_in.clone());
         tokio::spawn(watch.in_current_span());
     }
     Ok(())

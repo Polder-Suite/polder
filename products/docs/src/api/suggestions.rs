@@ -12,7 +12,7 @@ use polder_core::{
     auth::Actor,
     error::ApiError,
     http::{Body, Query},
-    id,
+    id, workspaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,11 +27,12 @@ use crate::edits::{self, Edit};
 
 macro_rules! select_suggestions {
     () => {
-        "SELECT s.seq, s.id, s.page, p.title AS page_title, p.space, s.revision, s.edits,
+        "SELECT s.seq, s.id, s.page, p.title AS page_title, w.key AS workspace, s.revision, s.edits,
             s.note, s.state, s.person_key AS person, s.actor, s.created_at, s.decided_by,
             s.decided_at, s.decision_note, s.accepted_revision
          FROM suggestions s
-         JOIN pages p ON p.organisation_id = s.organisation_id AND p.id = s.page"
+         JOIN pages p ON p.organisation_id = s.organisation_id AND p.id = s.page
+         JOIN workspaces w ON w.id = p.workspace_id"
     };
 }
 
@@ -60,7 +61,8 @@ pub struct Suggestion {
     pub id: String,
     pub page: String,
     pub page_title: String,
-    pub space: String,
+    /// The key of the workspace of the page.
+    pub workspace: String,
     /// The revision that the writer had read.
     pub revision: i32,
     #[sqlx(json)]
@@ -187,7 +189,8 @@ pub async fn post(
 #[derive(Deserialize, Default)]
 pub struct Filter {
     pub state: Option<Stage>,
-    pub space: Option<String>,
+    /// The key of a workspace.
+    pub workspace: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
 }
@@ -200,19 +203,21 @@ async fn find(
     filter: Filter,
 ) -> Result<List<Suggestion>, ApiError> {
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
+    let asked = filter.workspace.as_deref();
+    let workspace = workspaces::filter(connection, &actor.organisation_id, asked).await?;
     let suggestions: Vec<Suggestion> = sqlx::query_as(concat!(
         select_suggestions!(),
         " WHERE s.organisation_id = $1
             AND ($2::text IS NULL OR s.page = $2)
             AND ($3::text IS NULL OR s.state = $3)
-            AND ($4::text IS NULL OR p.space = $4)
+            AND ($4::text IS NULL OR p.workspace_id = $4)
             AND ($5::bigint IS NULL OR s.seq < $5)
           ORDER BY s.seq DESC LIMIT $6"
     ))
     .bind(&actor.organisation_id)
     .bind(page)
     .bind(filter.state.map(Stage::as_str))
-    .bind(filter.space)
+    .bind(workspace)
     .bind(cursor(filter.cursor.as_deref())?)
     .bind(limit + 1)
     .fetch_all(connection)
@@ -256,7 +261,7 @@ pub async fn get(
     Ok(Json(check(suggestion, &page.body)))
 }
 
-/// Only a person decides, however much the space allows an agent.
+/// Only a person decides, however much the workspace allows an agent.
 fn decider(actor: &Actor) -> Result<(), ApiError> {
     actor.require("pages:write")?;
     actor.refuse_agent()?;

@@ -13,7 +13,7 @@ export function Placement({ tree, page, parent, position, onChange }: {
   tree: TreeNode[];
   /** Not there yet for a new page. */
   page?: string;
-  /** Empty for the top of the space. */
+  /** Empty for the top of the workspace. */
   parent: string;
   /** The place from 0, among the pages with the same parent. */
   position: string;
@@ -32,7 +32,7 @@ export function Placement({ tree, page, parent, position, onChange }: {
           onChange(event.target.value, String(siblingsOf(tree, event.target.value, page).length))
         }
       >
-        <option value="">Top of the space</option>
+        <option value="">Top of the workspace</option>
         {parents.map(({ node, depth }) => (
           <option key={node.id} value={node.id}>
             {`${'\u2003'.repeat(depth)}${node.title}`}

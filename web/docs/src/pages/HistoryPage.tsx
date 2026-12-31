@@ -79,7 +79,7 @@ export function HistoryPage({ id }: { id: string }) {
   }
   const { data, etag } = page.data;
   return (
-    <SpaceFrame asked={data.space}>
+    <SpaceFrame asked={data.workspace}>
       <History key={data.revision} page={data} etag={etag} reload={page.refetch} />
     </SpaceFrame>
   );

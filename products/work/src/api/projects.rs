@@ -11,13 +11,13 @@ use polder_core::{
     auth::Actor,
     error::ApiError,
     http::{Body, Query, check_version, etag},
-    id,
+    id, workspaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::{Page, PageQuery, items, lock_organisation, page, required};
+use super::{Page, items, lock_organisation, page, required};
 use crate::status::{self, Existing, Group, Refusal, Wanted};
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -31,6 +31,8 @@ pub struct Status {
 pub struct Project {
     pub key: String,
     pub name: String,
+    /// The key of its workspace.
+    pub workspace: String,
     pub statuses: Vec<Status>,
     pub version: i32,
 }
@@ -39,6 +41,8 @@ pub struct Project {
 #[serde(deny_unknown_fields)]
 pub struct NewProject {
     name: String,
+    /// The key of a workspace. Left out keeps it, and a new project goes in the only one.
+    workspace: Option<String>,
     /// Left out keeps what there is. A new project then gets the defaults.
     statuses: Option<Vec<Wanted>>,
 }
@@ -50,21 +54,49 @@ pub fn unknown(key: &str) -> ApiError {
     )
 }
 
+#[derive(Deserialize)]
+pub struct ProjectQuery {
+    workspace: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+/// Refuses a project that does not exist, or whose workspace takes nothing new.
+pub(crate) async fn check_open(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    key: &str,
+) -> Result<(), ApiError> {
+    let workspace: String = sqlx::query_scalar(
+        "SELECT workspace_id FROM projects WHERE organisation_id = $1 AND key = $2",
+    )
+    .bind(organisation_id)
+    .bind(key)
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or_else(|| unknown(key))?;
+    workspaces::check_open_id(connection, organisation_id, &workspace).await
+}
+
 pub async fn list(
     State(pool): State<PgPool>,
     actor: Actor,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<ProjectQuery>,
 ) -> Result<Json<Page<Project>>, ApiError> {
     actor.require("projects:read")?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
+    let asked = query.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
     let keys: Vec<String> = sqlx::query_scalar(
         "SELECT key FROM projects WHERE organisation_id = $1 AND ($2::text IS NULL OR key > $2)
+           AND ($4::text IS NULL OR workspace_id = $4)
          ORDER BY key LIMIT $3",
     )
     .bind(&actor.organisation_id)
     .bind(query.cursor)
     .bind(limit + 1)
+    .bind(workspace)
     .fetch_all(&mut *connection)
     .await?;
     let keys = page(keys, limit, Clone::clone);
@@ -96,14 +128,16 @@ pub async fn read(
     organisation_id: &str,
     key: &str,
 ) -> Result<Option<Project>, sqlx::Error> {
-    let found: Option<(String, i32)> = sqlx::query_as(
-        "SELECT name, version FROM projects WHERE organisation_id = $1 AND key = $2",
+    let found: Option<(String, i32, String)> = sqlx::query_as(
+        "SELECT p.name, p.version, w.key FROM projects p
+         JOIN workspaces w ON w.id = p.workspace_id
+         WHERE p.organisation_id = $1 AND p.key = $2",
     )
     .bind(organisation_id)
     .bind(key)
     .fetch_optional(&mut *connection)
     .await?;
-    let Some((name, version)) = found else {
+    let Some((name, version, workspace)) = found else {
         return Ok(None);
     };
     let statuses = sqlx::query_as(
@@ -117,6 +151,7 @@ pub async fn read(
     Ok(Some(Project {
         key: key.to_owned(),
         name,
+        workspace,
         statuses,
         version,
     }))
@@ -183,14 +218,39 @@ pub async fn put(
         },
     };
     let plan = status::plan(&existing, &wanted).map_err(|refusal| refused(&key, refusal))?;
+    let current: Option<String> = sqlx::query_scalar(
+        "SELECT workspace_id FROM projects WHERE organisation_id = $1 AND key = $2",
+    )
+    .bind(&actor.organisation_id)
+    .bind(&key)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let asked = new.workspace.as_deref();
+    let organisation = &actor.organisation_id;
+    let workspace = match current {
+        None => {
+            workspaces::for_new(&mut transaction, organisation, asked)
+                .await?
+                .id
+        }
+        Some(current) => match asked {
+            Some(asked) => workspaces::move_to(&mut transaction, &actor, &current, asked)
+                .await?
+                .map_or(current, |moved| moved.id),
+            None => current,
+        },
+    };
     sqlx::query(
-        "INSERT INTO projects AS p (organisation_id, key, name) VALUES ($1, $2, $3)
+        "INSERT INTO projects AS p (organisation_id, key, name, workspace_id)
+         VALUES ($1, $2, $3, $4)
          ON CONFLICT (organisation_id, key) DO UPDATE
-         SET name = excluded.name, version = p.version + 1",
+         SET name = excluded.name, workspace_id = excluded.workspace_id,
+             version = p.version + 1",
     )
     .bind(&actor.organisation_id)
     .bind(&key)
     .bind(&name)
+    .bind(&workspace)
     .execute(&mut *transaction)
     .await?;
     sqlx::query(
@@ -225,7 +285,11 @@ pub async fn put(
         &actor,
         "project.saved",
         &key,
-        json!({ "name": project.name, "statuses": project.statuses }),
+        json!({
+            "name": project.name,
+            "workspace": project.workspace,
+            "statuses": project.statuses,
+        }),
     )
     .await?;
     transaction.commit().await?;
@@ -282,6 +346,8 @@ pub struct BoardQuery {
     pub cycle: Option<String>,
     /// The most items per column.
     pub limit: Option<i64>,
+    /// The columns of a project in another workspace are empty.
+    pub workspace: Option<String>,
 }
 
 pub async fn board(
@@ -300,6 +366,10 @@ pub async fn board(
     let project = read(&mut transaction, &actor.organisation_id, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
+    let asked = query.workspace.as_deref();
+    let workspace = workspaces::filter(&mut transaction, &actor.organisation_id, asked).await?;
+    // A project is in one workspace, so this shows all of its cards or none.
+    let is_elsewhere = workspace.is_some() && asked != Some(project.workspace.as_str());
     let mut columns = Vec::new();
     for status in &project.statuses {
         let (cards, total) = items::column(
@@ -308,9 +378,10 @@ pub async fn board(
             &key,
             &status.id,
             query.cycle.as_deref(),
-            limit,
+            if is_elsewhere { 0 } else { limit },
         )
         .await?;
+        let total = if is_elsewhere { 0 } else { total };
         columns.push(json!({
             "id": status.id,
             "name": status.name,
@@ -321,7 +392,12 @@ pub async fn board(
         }));
     }
     Ok(Json(json!({
-        "project": { "key": project.key, "name": project.name, "version": project.version },
+        "project": {
+            "key": project.key,
+            "name": project.name,
+            "workspace": project.workspace,
+            "version": project.version,
+        },
         "cycle": query.cycle,
         "columns": columns,
     })))

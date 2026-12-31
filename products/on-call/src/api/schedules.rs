@@ -6,7 +6,8 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
-use chrono::{DateTime, Datelike, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
+use chrono_tz::Tz;
 use polder_core::{
     audit,
     auth::Actor,
@@ -14,6 +15,7 @@ use polder_core::{
     http::{Body, Query, check_key, check_version, etag},
     id,
     people::check_people,
+    workspaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,22 +23,40 @@ use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
 use crate::rotation::{Override, Rotation, on_call, plan};
 
-pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+#[derive(Deserialize)]
+pub struct InWorkspace {
+    /// The key of a workspace.
+    workspace: Option<String>,
+}
+
+pub async fn list(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Query(query): Query<InWorkspace>,
+) -> Result<Json<Value>, ApiError> {
     actor.require("schedules:read")?;
     let mut connection = pool.acquire().await?;
-    let ids: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM schedules WHERE organisation_id = $1 ORDER BY id")
-            .bind(&actor.organisation_id)
-            .fetch_all(&mut *connection)
-            .await?;
+    let asked = query.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let found: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.id, w.key FROM schedules s JOIN workspaces w ON w.id = s.workspace_id
+         WHERE s.organisation_id = $1 AND ($2::text IS NULL OR s.workspace_id = $2)
+         ORDER BY s.id",
+    )
+    .bind(&actor.organisation_id)
+    .bind(workspace)
+    .fetch_all(&mut *connection)
+    .await?;
+    let ids: Vec<String> = found.iter().map(|(id, _)| id.clone()).collect();
     let now = Utc::now();
     let schedules = load(&mut connection, &actor.organisation_id, &ids, now).await?;
-    let items: Vec<Value> = ids
+    let items: Vec<Value> = found
         .iter()
-        .filter_map(|id| {
+        .filter_map(|(id, workspace)| {
             let (rotation, overrides) = schedules.get(id)?;
             Some(json!({
                 "id": id,
+                "workspace": workspace,
                 "name": rotation.name,
                 "time_zone": rotation.time_zone,
                 "shift_days": rotation.shift_days,
@@ -84,15 +104,43 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("schedules:read")?;
-    let (rotation, version): (Jsonb<Rotation>, i32) = sqlx::query_as(
-        "SELECT rotation, version FROM schedules WHERE organisation_id = $1 AND id = $2",
+    let (rotation, version, workspace): (Jsonb<Rotation>, i32, String) = sqlx::query_as(
+        "SELECT s.rotation, s.version, w.key
+         FROM schedules s JOIN workspaces w ON w.id = s.workspace_id
+         WHERE s.organisation_id = $1 AND s.id = $2",
     )
     .bind(&actor.organisation_id)
     .bind(&id)
     .fetch_optional(&pool)
     .await?
     .ok_or_else(|| unknown(&id))?;
-    Ok((etag(version), Json(rotation.0)))
+    let saved = Saved {
+        workspace,
+        rotation: rotation.0,
+    };
+    Ok((etag(version), Json(saved)))
+}
+
+/// A rotation and where it is.
+#[derive(Serialize)]
+struct Saved {
+    workspace: String,
+    #[serde(flatten)]
+    rotation: Rotation,
+}
+
+/// The fields of a `Rotation`, and the key of a workspace.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSchedule {
+    /// Left out keeps it where it is, or for a new one is the only workspace.
+    workspace: Option<String>,
+    name: String,
+    time_zone: Tz,
+    starts_on: NaiveDate,
+    handoff_time: NaiveTime,
+    shift_days: u16,
+    people: Vec<String>,
 }
 
 pub async fn put(
@@ -100,11 +148,20 @@ pub async fn put(
     actor: Actor,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Body(rotation): Body<Rotation>,
+    Body(new): Body<NewSchedule>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("schedules:write")?;
     actor.refuse_agent()?;
     check_key("schedule", &id)?;
+    let asked = new.workspace;
+    let rotation = Rotation {
+        name: new.name,
+        time_zone: new.time_zone,
+        starts_on: new.starts_on,
+        handoff_time: new.handoff_time,
+        shift_days: new.shift_days,
+        people: new.people,
+    };
     if rotation.people.is_empty() || rotation.people.len() > 100 {
         return Err(ApiError::invalid(
             "A schedule needs 1 to 100 people",
@@ -121,35 +178,58 @@ pub async fn put(
 
     let mut transaction = pool.begin().await?;
     check_people(&mut transaction, &actor.organisation_id, &rotation.people).await?;
-    let current: Option<i32> = sqlx::query_scalar(
-        "SELECT version FROM schedules WHERE organisation_id = $1 AND id = $2 FOR UPDATE",
+    let current: Option<(i32, String, String)> = sqlx::query_as(
+        "SELECT s.version, w.id, w.key
+         FROM schedules s JOIN workspaces w ON w.id = s.workspace_id
+         WHERE s.organisation_id = $1 AND s.id = $2 FOR UPDATE OF s",
     )
     .bind(&actor.organisation_id)
     .bind(&id)
     .fetch_optional(&mut *transaction)
     .await?;
-    check_version(&headers, current)?;
+    check_version(&headers, current.as_ref().map(|(version, ..)| *version))?;
+    let organisation = &actor.organisation_id;
+    let asked = asked.as_deref();
+    let (workspace_id, workspace) = match current {
+        None => {
+            let new = workspaces::for_new(&mut transaction, organisation, asked).await?;
+            (new.id, new.key)
+        }
+        Some((_, at, key)) => match asked {
+            None => (at, key),
+            Some(asked) => workspaces::move_to(&mut transaction, &actor, &at, asked)
+                .await?
+                .map_or((at, key), |moved| (moved.id, moved.key)),
+        },
+    };
     let version: i32 = sqlx::query_scalar(
-        "INSERT INTO schedules AS s (organisation_id, id, rotation) VALUES ($1, $2, $3)
+        "INSERT INTO schedules AS s (organisation_id, id, rotation, workspace_id)
+         VALUES ($1, $2, $3, $4)
          ON CONFLICT (organisation_id, id)
-         DO UPDATE SET rotation = excluded.rotation, version = s.version + 1
+         DO UPDATE SET rotation = excluded.rotation, workspace_id = excluded.workspace_id,
+             version = s.version + 1
          RETURNING version",
     )
-    .bind(&actor.organisation_id)
+    .bind(organisation)
     .bind(&id)
     .bind(Jsonb(&rotation))
+    .bind(&workspace_id)
     .fetch_one(&mut *transaction)
     .await?;
+    let saved = Saved {
+        workspace,
+        rotation,
+    };
     audit::record(
         &mut transaction,
         &actor,
         "schedule.saved",
         &id,
-        json!(rotation),
+        json!(saved),
     )
     .await?;
     transaction.commit().await?;
-    Ok((etag(version), Json(rotation)))
+    Ok((etag(version), Json(saved)))
 }
 
 #[derive(Deserialize, Serialize)]

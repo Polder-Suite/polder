@@ -1,10 +1,10 @@
-//! How the pages of a space hang together. No database and no clock.
+//! How the pages of a workspace hang together. No database and no clock.
 
 use std::collections::HashMap;
 
 use serde::Serialize;
 
-/// How many pages deep a space can go.
+/// How many pages deep a tree can go.
 pub const MAX_DEPTH: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Refusal {
     TooDeep,
 }
 
-/// May `page` go under `parent`? `parents` has every page of the space with its
+/// May `page` go under `parent`? `parents` has every page of the workspace with its
 /// parent. A new page is `None`.
 pub fn check_parent(
     parents: &HashMap<String, Option<String>>,
@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn a_space_goes_only_so_deep() {
+    fn a_tree_goes_only_so_deep() {
         let mut pages = parents(&[("0", ""), ("top", ""), ("under", "top")]);
         for depth in 1..MAX_DEPTH {
             pages.insert(depth.to_string(), Some((depth - 1).to_string()));

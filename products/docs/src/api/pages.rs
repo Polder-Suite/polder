@@ -15,6 +15,7 @@ use polder_core::{
     error::ApiError,
     http::{Body, Query, check_key},
     id,
+    workspaces::{self, Workspace},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,7 +23,8 @@ use sqlx::{PgConnection, PgPool};
 
 use super::{
     List, MAX_BODY, apply_edits, check_revision, cursor, cut, edits_of, limited, lock_organisation,
-    not_null, note_of, nullable, require_if_match, required, revision_etag, spaces,
+    not_null, note_of, nullable, require_if_match, required, revision_etag,
+    workspaces::agents_edit_directly,
 };
 use crate::{
     edits::{self, Edit},
@@ -51,7 +53,9 @@ impl Kind {
 
 macro_rules! summary_columns {
     () => {
-        "seq, id, space, title, parent, position, kind, services, revision,
+        "seq, id, workspace_id,
+         (SELECT key FROM workspaces w WHERE w.id = pages.workspace_id) AS workspace,
+         title, parent, position, kind, services, revision,
          created_by, created_actor, created_at, updated_by, updated_actor, updated_at,
          archived_at, '/pages/' || id AS link"
     };
@@ -63,7 +67,10 @@ pub struct Summary {
     #[serde(skip)]
     seq: i64,
     pub id: String,
-    pub space: String,
+    #[serde(skip)]
+    pub(crate) workspace_id: String,
+    /// The key of its workspace.
+    pub workspace: String,
     pub title: String,
     pub parent: Option<String>,
     pub position: i32,
@@ -130,7 +137,8 @@ pub(crate) fn sections(passages: &[Passage]) -> Vec<Section> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewPage {
-    space: String,
+    /// The key of a workspace. Left out is that of the parent, or else the only one.
+    workspace: Option<String>,
     title: String,
     body: Option<String>,
     parent: Option<String>,
@@ -150,7 +158,10 @@ pub struct Changes {
     note: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     title: Option<Option<String>>,
-    /// Null puts it at the top of the space.
+    /// Moves the page with everything under it. Without a parent it goes to the top.
+    #[serde(default, deserialize_with = "nullable")]
+    workspace: Option<Option<String>>,
+    /// Null puts it at the top of the workspace.
     #[serde(default, deserialize_with = "nullable")]
     parent: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable")]
@@ -216,8 +227,8 @@ pub(crate) fn check_not_archived(page: &Page) -> Result<(), ApiError> {
     ))
 }
 
-/// Who may change this page: a person, or an agent acting for one where the space
-/// allows that.
+/// Who may change this page: a person, or an agent acting for one where the
+/// workspace allows that.
 pub(crate) async fn check_editor(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -228,16 +239,18 @@ pub(crate) async fn check_editor(
     if actor.kind != ActorKind::Agent {
         return Ok(());
     }
-    let Summary { id, space, .. } = &page.summary;
-    let direct = spaces::read(connection, &actor.organisation_id, space)
-        .await?
-        .is_some_and(|space| space.agents_edit_directly);
-    if direct {
+    let Summary {
+        id,
+        workspace,
+        workspace_id,
+        ..
+    } = &page.summary;
+    if agents_edit_directly(connection, &actor.organisation_id, workspace_id).await? {
         return Ok(());
     }
     Err(ApiError::forbidden(
         "agent_must_suggest",
-        format!("An agent cannot change an existing page in the space {space}"),
+        format!("An agent cannot change an existing page in the workspace {workspace}"),
         format!(
             "Propose the change with POST /v1/pages/{id}/suggestions or the tool suggest_edit. \
              A person accepts it."
@@ -262,31 +275,49 @@ fn services_of(asked: Vec<String>) -> Result<Vec<String>, ApiError> {
     Ok(services)
 }
 
-/// Checks that a page can go under a parent. A new page is `None`.
+/// Checks that a page can go under a parent in a workspace. A new page is `None`.
 async fn check_parent(
     connection: &mut PgConnection,
     organisation_id: &str,
-    space: &str,
+    workspace_id: &str,
     page: Option<&str>,
     parent: &str,
 ) -> Result<(), ApiError> {
+    // With what is under the page, which may come from another workspace.
     let parents: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT id, parent FROM pages
-         WHERE organisation_id = $1 AND space = $2 AND archived_at IS NULL",
+        "WITH RECURSIVE moved AS (
+             SELECT id FROM pages WHERE organisation_id = $1 AND id = $3
+             UNION
+             SELECT p.id FROM pages p JOIN moved m ON p.parent = m.id
+             WHERE p.organisation_id = $1)
+         SELECT id, parent FROM pages
+         WHERE organisation_id = $1 AND archived_at IS NULL
+           AND (workspace_id = $2 OR id IN (SELECT id FROM moved))",
     )
     .bind(organisation_id)
-    .bind(space)
-    .fetch_all(connection)
+    .bind(workspace_id)
+    .bind(page)
+    .fetch_all(&mut *connection)
     .await?;
     let parents: HashMap<_, _> = parents.into_iter().collect();
-    tree::check_parent(&parents, page, parent).map_err(|refusal| match refusal {
-        Refusal::UnknownParent => ApiError::invalid(
-            format!("The space {space} has no page {parent} to put this under"),
-            format!(
-                "Use a page from GET /v1/spaces/{space}/tree. A parent is in the same space and \
-                 is not archived."
-            ),
-        ),
+    // A page that comes from elsewhere does not make a page there a parent.
+    let is_there: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pages
+         WHERE organisation_id = $1 AND workspace_id = $2 AND id = $3)",
+    )
+    .bind(organisation_id)
+    .bind(workspace_id)
+    .bind(parent)
+    .fetch_one(connection)
+    .await?;
+    let there = if is_there {
+        Ok(())
+    } else {
+        Err(Refusal::UnknownParent)
+    };
+    let checked = tree::check_parent(&parents, page, parent).and(there);
+    checked.map_err(|refusal| match refusal {
+        Refusal::UnknownParent => unknown_parent(parent),
         Refusal::Cycle => ApiError::conflict(
             "page_under_itself",
             format!("{parent} is this page, or is somewhere under it"),
@@ -300,21 +331,62 @@ async fn check_parent(
     })
 }
 
-/// The ids of the pages with this parent, in order.
+fn unknown_parent(parent: &str) -> ApiError {
+    ApiError::invalid(
+        format!("The workspace has no page {parent} to put this under"),
+        "Use a page from GET /v1/tree. A parent is in the same workspace and is not archived.",
+    )
+}
+
+/// The workspace of a new page: that of its parent, or else the one for something new.
+async fn workspace_of_new(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    asked: Option<&str>,
+    parent: Option<&str>,
+) -> Result<String, ApiError> {
+    let Some(parent) = parent else {
+        let workspace: Workspace = workspaces::for_new(connection, organisation_id, asked).await?;
+        return Ok(workspace.id);
+    };
+    let found: Option<String> =
+        sqlx::query_scalar("SELECT workspace_id FROM pages WHERE organisation_id = $1 AND id = $2")
+            .bind(organisation_id)
+            .bind(parent)
+            .fetch_optional(&mut *connection)
+            .await?;
+    let found = found.ok_or_else(|| unknown_parent(parent))?;
+    if let Some(asked) = asked
+        && workspaces::find(connection, organisation_id, asked)
+            .await?
+            .id
+            != found
+    {
+        return Err(ApiError::invalid(
+            format!("The page {parent} is not in the workspace {asked}"),
+            "Leave out workspace, or choose a parent in that workspace",
+        ));
+    }
+    workspaces::check_open_id(connection, organisation_id, &found).await?;
+    Ok(found)
+}
+
+/// The ids of the pages with this parent, in order. Without a parent those at the top
+/// of the workspace.
 async fn siblings(
     connection: &mut PgConnection,
     organisation_id: &str,
-    space: &str,
+    workspace_id: &str,
     parent: Option<&str>,
 ) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT id FROM pages
-         WHERE organisation_id = $1 AND space = $2 AND parent IS NOT DISTINCT FROM $3
+         WHERE organisation_id = $1 AND workspace_id = $2 AND parent IS NOT DISTINCT FROM $3
            AND archived_at IS NULL
          ORDER BY position, id",
     )
     .bind(organisation_id)
-    .bind(space)
+    .bind(workspace_id)
     .bind(parent)
     .fetch_all(connection)
     .await
@@ -345,7 +417,7 @@ async fn leave(
     page: &Summary,
 ) -> Result<(), sqlx::Error> {
     let parent = page.parent.as_deref();
-    let mut order = siblings(connection, organisation_id, &page.space, parent).await?;
+    let mut order = siblings(connection, organisation_id, &page.workspace_id, parent).await?;
     order.retain(|id| *id != page.id);
     number(connection, organisation_id, &order).await
 }
@@ -463,19 +535,18 @@ pub(crate) async fn create(
     limited("body", &body, MAX_BODY)?;
     let services = services_of(new.services.unwrap_or_default())?;
     let note = note_of(new.note)?;
-    let space = new.space;
-    spaces::read(connection, organisation, &space)
-        .await?
-        .ok_or_else(|| spaces::unknown(&space))?;
-    if let Some(parent) = &new.parent {
-        check_parent(connection, organisation, &space, None, parent).await?;
+    let asked = new.workspace.as_deref();
+    let parent = new.parent.as_deref();
+    let workspace = workspace_of_new(connection, organisation, asked, parent).await?;
+    if let Some(parent) = parent {
+        check_parent(connection, organisation, &workspace, None, parent).await?;
     }
     let id = id::new("pag");
-    let siblings = siblings(connection, organisation, &space, new.parent.as_deref()).await?;
+    let siblings = siblings(connection, organisation, &workspace, parent).await?;
     let (order, position) = tree::place(siblings, &id, new.position.map(|p| p as usize));
     let page: Page = sqlx::query_as(concat!(
         "INSERT INTO pages
-            (id, organisation_id, space, title, body, parent, position, kind, services,
+            (id, organisation_id, workspace_id, title, body, parent, position, kind, services,
              created_by, created_actor, created_at, updated_by, updated_actor, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $10, $11, $12)
          RETURNING body, ",
@@ -483,7 +554,7 @@ pub(crate) async fn create(
     ))
     .bind(&id)
     .bind(organisation)
-    .bind(&space)
+    .bind(&workspace)
     .bind(&title)
     .bind(&body)
     .bind(&new.parent)
@@ -514,6 +585,7 @@ pub(crate) async fn save(
 ) -> Result<Page, ApiError> {
     let (was, is) = (&old.summary, &new.summary);
     let changed: Vec<&str> = [
+        ("workspace", was.workspace_id != is.workspace_id),
         ("title", was.title != is.title),
         ("body", old.body != new.body),
         ("parent", was.parent != is.parent),
@@ -531,7 +603,7 @@ pub(crate) async fn save(
     let page: Page = sqlx::query_as(concat!(
         "UPDATE pages SET title = $3, body = $4, parent = $5, position = $6, kind = $7,
              services = $8, archived_at = $9, updated_by = $10, updated_actor = $11,
-             updated_at = $12, revision = revision + 1
+             updated_at = $12, workspace_id = $13, revision = revision + 1
          WHERE organisation_id = $1 AND id = $2
          RETURNING body, ",
         summary_columns!()
@@ -548,6 +620,7 @@ pub(crate) async fn save(
     .bind(&actor.person_key)
     .bind(actor.kind.as_str())
     .bind(Utc::now())
+    .bind(&is.workspace_id)
     .fetch_one(&mut *connection)
     .await?;
     if changed.contains(&"title") || changed.contains(&"body") {
@@ -615,27 +688,82 @@ pub async fn patch(
         Some(position) => Some(not_null("position", position)? as usize),
         None => None,
     };
-    let parent = changes.parent.unwrap_or(old.summary.parent.clone());
-    let moves = parent != old.summary.parent;
+    let mut workspace = old.summary.workspace_id.clone();
+    if let Some(asked) = changes.workspace {
+        let asked = not_null("workspace", asked)?;
+        let moved = workspaces::move_to(&mut transaction, &actor, &workspace, &asked).await?;
+        if let Some(moved) = moved {
+            workspace = moved.id;
+        }
+    }
+    let elsewhere = workspace != old.summary.workspace_id;
+    // In another workspace the old parent is not there, so the page goes to the top.
+    let kept = if elsewhere {
+        None
+    } else {
+        old.summary.parent.clone()
+    };
+    let parent = changes.parent.unwrap_or(kept);
+    let moves = elsewhere || parent != old.summary.parent;
     if moves {
         if let Some(parent) = &parent {
-            let space = &old.summary.space;
-            check_parent(&mut transaction, organisation, space, Some(&id), parent).await?;
+            check_parent(
+                &mut transaction,
+                organisation,
+                &workspace,
+                Some(&id),
+                parent,
+            )
+            .await?;
         }
         leave(&mut transaction, organisation, &old.summary).await?;
     }
     if moves || position.is_some() {
-        let space = &old.summary.space;
-        let siblings = siblings(&mut transaction, organisation, space, parent.as_deref()).await?;
+        let parent_id = parent.as_deref();
+        let siblings = siblings(&mut transaction, organisation, &workspace, parent_id).await?;
         let (order, position) = tree::place(siblings, &id, position);
         number(&mut transaction, organisation, &order).await?;
         new.summary.parent = parent;
         new.summary.position = position as i32;
+        new.summary.workspace_id = workspace.clone();
     }
     let why = Why::new("changed", note.as_deref());
     let page = save(&mut transaction, &actor, &old, new, why).await?;
+    if elsewhere {
+        move_under(&mut transaction, &actor, &id, &workspace, note.as_deref()).await?;
+    }
     transaction.commit().await?;
     Ok((revision_etag(page.summary.revision), Json(Full::from(page))))
+}
+
+/// Takes everything under a page along to its workspace, also the archived pages.
+/// Each of them gets a revision. The caller holds the lock of the organisation.
+async fn move_under(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    id: &str,
+    workspace_id: &str,
+    note: Option<&str>,
+) -> Result<(), ApiError> {
+    let under: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE under AS (
+             SELECT id FROM pages WHERE organisation_id = $1 AND parent = $2
+             UNION
+             SELECT p.id FROM pages p JOIN under u ON p.parent = u.id
+             WHERE p.organisation_id = $1)
+         SELECT id FROM under ORDER BY id",
+    )
+    .bind(&actor.organisation_id)
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await?;
+    for id in under {
+        let old = read(connection, &actor.organisation_id, &id).await?;
+        let mut new = old.clone();
+        new.summary.workspace_id = workspace_id.to_owned();
+        save(connection, actor, &old, new, Why::new("changed", note)).await?;
+    }
+    Ok(())
 }
 
 /// Hides a page from the tree, search and runbooks. Nothing is lost.
@@ -653,8 +781,8 @@ pub async fn archive(
     check_revision(&headers, old.summary.revision)?;
     let mut new = old.clone();
     if old.summary.archived_at.is_none() {
-        let space = &old.summary.space;
-        let under = siblings(&mut transaction, organisation, space, Some(&id)).await?;
+        let workspace = &old.summary.workspace_id;
+        let under = siblings(&mut transaction, organisation, workspace, Some(&id)).await?;
         if !under.is_empty() {
             return Err(ApiError::conflict(
                 "page_has_children",
@@ -672,7 +800,7 @@ pub async fn archive(
 }
 
 /// Brings a page back as the last one under its old parent, or at the top of the
-/// space when that parent is archived.
+/// workspace when that parent is archived.
 pub async fn unarchive(
     State(pool): State<PgPool>,
     actor: Actor,
@@ -687,16 +815,16 @@ pub async fn unarchive(
     check_revision(&headers, old.summary.revision)?;
     let mut new = old.clone();
     if old.summary.archived_at.is_some() {
-        let space = &old.summary.space;
+        let workspace = &old.summary.workspace_id;
         if let Some(parent) = &old.summary.parent
-            && check_parent(&mut transaction, organisation, space, None, parent)
+            && check_parent(&mut transaction, organisation, workspace, None, parent)
                 .await
                 .is_err_and(|error| error.status.is_client_error())
         {
             new.summary.parent = None;
         }
         let parent = new.summary.parent.as_deref();
-        let siblings = siblings(&mut transaction, organisation, space, parent).await?;
+        let siblings = siblings(&mut transaction, organisation, workspace, parent).await?;
         new.summary.position = tree::place(siblings, &id, None).1 as i32;
         new.summary.archived_at = None;
     }
@@ -717,7 +845,8 @@ fn archiver(actor: &Actor) -> Result<(), ApiError> {
 
 #[derive(Deserialize, Default)]
 pub struct Filter {
-    pub space: Option<String>,
+    /// The key of a workspace.
+    pub workspace: Option<String>,
     pub kind: Option<Kind>,
     pub service: Option<String>,
     /// `true` for only the archived pages. Otherwise only the others.
@@ -730,12 +859,15 @@ pub struct Filter {
 async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<List<Summary>, ApiError> {
     actor.require("pages:read")?;
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
+    let mut connection = pool.acquire().await?;
+    let asked = filter.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
     let pages: Vec<Summary> = sqlx::query_as(concat!(
         "SELECT ",
         summary_columns!(),
         " FROM pages
           WHERE organisation_id = $1
-            AND ($2::text IS NULL OR space = $2)
+            AND ($2::text IS NULL OR workspace_id = $2)
             AND ($3::text IS NULL OR kind = $3)
             AND ($4::text IS NULL OR $4 = ANY(services))
             AND (archived_at IS NOT NULL) = $5
@@ -743,13 +875,13 @@ async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<List<Summa
           ORDER BY seq DESC LIMIT $7"
     ))
     .bind(&actor.organisation_id)
-    .bind(filter.space)
+    .bind(workspace)
     .bind(filter.kind.map(Kind::as_str))
     .bind(filter.service)
     .bind(filter.archived.unwrap_or(false))
     .bind(cursor(filter.cursor.as_deref())?)
     .bind(limit + 1)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     Ok(cut(pages, limit, |page| page.seq.to_string()))
 }
@@ -766,6 +898,7 @@ pub(crate) async fn find_runbooks(
     pool: &PgPool,
     actor: &Actor,
     service: String,
+    workspace: Option<String>,
     limit: Option<i64>,
     cursor: Option<String>,
 ) -> Result<List<Summary>, ApiError> {
@@ -774,6 +907,7 @@ pub(crate) async fn find_runbooks(
     let filter = Filter {
         kind: Some(Kind::Runbook),
         service: Some(service),
+        workspace,
         limit,
         cursor,
         ..Filter::default()
@@ -784,6 +918,7 @@ pub(crate) async fn find_runbooks(
 #[derive(Deserialize)]
 pub struct RunbookQuery {
     service: String,
+    workspace: Option<String>,
     limit: Option<i64>,
     cursor: Option<String>,
 }
@@ -793,7 +928,13 @@ pub async fn runbooks(
     actor: Actor,
     Query(query): Query<RunbookQuery>,
 ) -> Result<Json<List<Summary>>, ApiError> {
-    find_runbooks(&pool, &actor, query.service, query.limit, query.cursor)
+    let RunbookQuery {
+        service,
+        workspace,
+        limit,
+        cursor,
+    } = query;
+    find_runbooks(&pool, &actor, service, workspace, limit, cursor)
         .await
         .map(Json)
 }

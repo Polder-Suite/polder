@@ -1,4 +1,4 @@
-/** The runbooks, and the archived pages of a space. */
+/** The runbooks, and the archived pages of a workspace. */
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   api,
@@ -32,7 +32,7 @@ export function RunbooksPage() {
 
   return (
     <>
-      <PageHeader title="Runbooks">Pages for when something breaks, in every space.</PageHeader>
+      <PageHeader title="Runbooks">Pages for when something breaks, in every workspace.</PageHeader>
       {!allowed ? (
         <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
       ) : (
@@ -80,7 +80,7 @@ export function RunbooksPage() {
 export function ArchivedPage({ space }: { space: Space }) {
   const { can } = useSession();
   const list = usePaged<Summary>(
-    can('pages:read') ? `/v1/pages?space=${encodeURIComponent(space.key)}&archived=true` : null,
+    can('pages:read') ? `/v1/pages?workspace=${encodeURIComponent(space.key)}&archived=true` : null,
   );
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<unknown>();
@@ -102,7 +102,7 @@ export function ArchivedPage({ space }: { space: Space }) {
 
   return (
     <>
-      <PageHeader title="Archived pages">Of the space {space.name}. Nothing here is lost.</PageHeader>
+      <PageHeader title="Archived pages">Of the workspace {space.name}. Nothing here is lost.</PageHeader>
       <p role="status" className="pl-muted">
         {done && `“${done}” is back in the tree.`}
       </p>

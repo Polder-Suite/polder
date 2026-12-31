@@ -13,7 +13,7 @@ use polder_core::{
     auth::{Actor, ActorKind},
     error::ApiError,
     http::{Body, Query, check_version, etag},
-    id, people,
+    id, people, workspaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ macro_rules! select_incidents {
     () => {
         "SELECT i.number, i.title, i.severity, i.status, i.services, i.from_alert,
             i.declared_at, i.declared_by, i.declared_actor, i.resolved_at, i.version,
+            (SELECT key FROM workspaces w WHERE w.id = i.workspace_id) AS workspace,
             (SELECT person_key FROM incident_roles r WHERE r.organisation_id = i.organisation_id
                 AND r.incident_number = i.number AND r.role = 'lead') AS lead,
             (SELECT person_key FROM incident_roles r WHERE r.organisation_id = i.organisation_id
@@ -41,6 +42,7 @@ macro_rules! select_incidents {
 #[derive(sqlx::FromRow)]
 struct Row {
     number: i32,
+    workspace: Option<String>,
     title: String,
     severity: i16,
     status: String,
@@ -59,6 +61,8 @@ struct Row {
 #[derive(Serialize)]
 pub struct Incident {
     pub key: String,
+    /// The key of its workspace. Empty when there is none.
+    pub workspace: Option<String>,
     pub title: String,
     pub severity: i16,
     pub status: String,
@@ -80,6 +84,7 @@ impl From<Row> for Incident {
     fn from(row: Row) -> Self {
         Self {
             key: key_of(row.number),
+            workspace: row.workspace,
             title: row.title,
             severity: row.severity,
             status: row.status,
@@ -149,6 +154,8 @@ pub struct Declare {
     #[serde(default)]
     services: Vec<String>,
     from_alert: Option<String>,
+    /// The key of a workspace. Left out is that of the alert.
+    workspace: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +194,8 @@ pub struct Filter {
     /// `open` for every status but `resolved`, or one status.
     pub status: Option<String>,
     pub service: Option<String>,
+    /// The key of a workspace. Incidents without one are always included.
+    pub workspace: Option<String>,
     /// Only those declared from this alert.
     pub alert: Option<String>,
     pub limit: Option<i64>,
@@ -229,12 +238,16 @@ pub async fn find(
         })?),
     };
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
+    let mut connection = pool.acquire().await?;
+    let asked = filter.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
     let rows: Vec<Row> = sqlx::query_as(concat!(
         select_incidents!(),
         " WHERE i.organisation_id = $1 AND i.status = ANY($2)
             AND ($3::text IS NULL OR $3 = ANY(i.services))
             AND ($4::text IS NULL OR i.from_alert = $4)
             AND ($5::integer IS NULL OR i.number < $5)
+            AND ($7::text IS NULL OR i.workspace_id = $7 OR i.workspace_id IS NULL)
           ORDER BY i.number DESC LIMIT $6"
     ))
     .bind(&actor.organisation_id)
@@ -243,7 +256,8 @@ pub async fn find(
     .bind(filter.alert)
     .bind(before)
     .bind(limit + 1)
-    .fetch_all(pool)
+    .bind(workspace)
+    .fetch_all(&mut *connection)
     .await?;
     let more = rows.len() as i64 > limit;
     let items: Vec<Incident> = rows
@@ -384,21 +398,31 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     .await?;
     // After the lock, so that the entries sort in the order they were written.
     let now = Utc::now();
+    let mut workspace = match &new.workspace {
+        None => None,
+        Some(key) => {
+            let asked = workspaces::find(&mut transaction, &actor.organisation_id, key).await?;
+            workspaces::check_open(&asked)?;
+            Some(asked.id)
+        }
+    };
     if let Some(alert_id) = &new.from_alert {
         // Without a lock: the pager must never wait for this.
-        let service: String =
-            sqlx::query_scalar("SELECT service FROM alerts WHERE organisation_id = $1 AND id = $2")
-                .bind(&actor.organisation_id)
-                .bind(alert_id)
-                .fetch_optional(&mut *transaction)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::not_found(
-                        format!("There is no alert {alert_id}"),
-                        "Find the id with GET /v1/alerts, or leave from_alert out",
-                    )
-                })?;
+        let (service, of_alert): (String, Option<String>) = sqlx::query_as(
+            "SELECT service, workspace_id FROM alerts WHERE organisation_id = $1 AND id = $2",
+        )
+        .bind(&actor.organisation_id)
+        .bind(alert_id)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                format!("There is no alert {alert_id}"),
+                "Find the id with GET /v1/alerts, or leave from_alert out",
+            )
+        })?;
         add_service(&mut services, service);
+        workspace = workspace.or(of_alert);
         let existing: Option<i32> = sqlx::query_scalar(
             "SELECT number FROM incidents
              WHERE organisation_id = $1 AND from_alert = $2 AND status <> 'resolved'",
@@ -419,8 +443,8 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     sqlx::query(
         "INSERT INTO incidents
             (organisation_id, number, title, severity, status, services, from_alert, declared_at,
-             declared_by, declared_actor)
-         VALUES ($1, $2, $3, $4, 'investigating', $5, $6, $7, $8, $9)",
+             declared_by, declared_actor, workspace_id)
+         VALUES ($1, $2, $3, $4, 'investigating', $5, $6, $7, $8, $9, $10)",
     )
     .bind(&actor.organisation_id)
     .bind(number)
@@ -431,6 +455,7 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     .bind(now)
     .bind(person)
     .bind(actor.kind.as_str())
+    .bind(&workspace)
     .execute(&mut *transaction)
     .await?;
     save_role(&mut transaction, actor, number, "lead", person).await?;

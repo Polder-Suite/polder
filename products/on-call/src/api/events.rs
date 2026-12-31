@@ -128,13 +128,17 @@ pub async fn receive(
                 tracing::error!(service = event.service, "An alert has no escalation policy");
                 warning = Some("Nobody is paged: there is no policy for this service or default");
             }
-            let steps = policy.map(|(_, steps)| steps).unwrap_or_default();
+            // The workspace of the policy, also when it is archived: an alert is never lost.
+            let (workspace, steps) = match policy {
+                Some(policy) => (Some(policy.workspace_id), policy.steps.0),
+                None => (None, Vec::new()),
+            };
             let alert_id = id::new("alr");
             sqlx::query(
                 "INSERT INTO alerts
                     (id, organisation_id, service, dedup_key, status, severity, title, details,
-                     links, triggered_at, steps, steps_start_at, next_step_at)
-                 VALUES ($1, $2, $3, $4, 'triggered', $5, $6, $7, $8, $9, $10, $9, $11)",
+                     links, triggered_at, steps, steps_start_at, next_step_at, workspace_id)
+                 VALUES ($1, $2, $3, $4, 'triggered', $5, $6, $7, $8, $9, $10, $9, $11, $12)",
             )
             .bind(&alert_id)
             .bind(&actor.organisation_id)
@@ -148,6 +152,7 @@ pub async fn receive(
             .bind(Jsonb(&steps))
             // The worker decides when the first step is due.
             .bind((!steps.is_empty()).then_some(now))
+            .bind(&workspace)
             .execute(&mut *transaction)
             .await?;
             let details = json!({ "event": event_id });

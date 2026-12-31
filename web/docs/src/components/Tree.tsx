@@ -1,4 +1,4 @@
-/** The pages of a space. Arrow keys move through it, right and left open and close. */
+/** The pages of a workspace. Arrow keys move through it, right and left open and close. */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon, Link, type Data } from '@polder/ui';
 import { pageHref, store, type TreeNode } from '../data';
@@ -127,7 +127,7 @@ export function Tree({ space, name, current, tree }: Props) {
       <div ref={list} onKeyDown={onKeyDown}>
         {items && (items.length === 0 ? <p className="dc-tree__none">No pages yet.</p> : branch(items))}
       </div>
-      <Link href={`/archived?space=${encodeURIComponent(space)}`} className="dc-tree__archived">
+      <Link href={`/archived?workspace=${encodeURIComponent(space)}`} className="dc-tree__archived">
         Archived pages
       </Link>
     </nav>

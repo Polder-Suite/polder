@@ -97,6 +97,33 @@ impl Api {
         }
     }
 
+    /// Another workspace next to `general`, as if it was copied from Hub.
+    pub async fn workspace(&self, organisation_id: &str, key: &str) {
+        sqlx::query(
+            "INSERT INTO workspaces (id, organisation_id, key, name)
+             VALUES ('wsk_' || $1 || '_' || $2, $1, $2, initcap($2))",
+        )
+        .bind(organisation_id)
+        .bind(key)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    /// Archives a workspace, as if Hub did.
+    pub async fn archive_workspace(&self, organisation_id: &str, key: &str) {
+        let changed = sqlx::query(
+            "UPDATE workspaces SET archived_at = now(), version = version + 1
+             WHERE organisation_id = $1 AND key = $2",
+        )
+        .bind(organisation_id)
+        .bind(key)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+    }
+
     pub async fn send(
         &self,
         token: &str,
@@ -295,16 +322,38 @@ pub async fn assert_organisation_kept(product: &Product, api: &Api) {
     .await
     .unwrap();
     assert_eq!(found, ("wsp_old".to_owned(), "noor".to_owned(), 1));
+    // Workspaces are something else now. No name from when the word meant organisation
+    // is left.
     let old_names: Vec<String> = sqlx::query_scalar(
         "SELECT relname::text FROM pg_class
-         WHERE relnamespace = 'public'::regnamespace AND relname LIKE '%workspace%'
+         WHERE relnamespace = 'public'::regnamespace
+           AND (relname LIKE '%workspace\\_id%' OR relname = 'hub_workspaces')
          UNION ALL SELECT conname::text FROM pg_constraint
-         WHERE connamespace = 'public'::regnamespace AND conname LIKE '%workspace%'
-         UNION ALL SELECT column_name::text FROM information_schema.columns
-         WHERE table_schema = 'public' AND column_name LIKE '%workspace%'",
+         WHERE connamespace = 'public'::regnamespace AND conname LIKE '%workspace\\_id%'
+         -- A column of this name points to a workspace, and not to an organisation.
+         UNION ALL SELECT c.table_name || '.' || c.column_name
+         FROM information_schema.columns c
+         JOIN information_schema.tables t USING (table_schema, table_name)
+         WHERE c.table_schema = 'public' AND c.column_name LIKE '%workspace%'
+           AND t.table_type = 'BASE TABLE'
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_constraint f
+               JOIN pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = ANY(f.conkey)
+               WHERE f.contype = 'f' AND f.conrelid = c.table_name::regclass
+                 AND f.confrelid = 'workspaces'::regclass AND a.attname = c.column_name)",
     )
     .fetch_all(&api.pool)
     .await
     .unwrap();
     assert_eq!(old_names, Vec::<String>::new());
+    // Every organisation has its first workspace.
+    let without: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM organisations o WHERE NOT EXISTS
+            (SELECT 1 FROM workspaces w
+             WHERE w.organisation_id = o.id AND w.key = 'general' AND w.name = 'General')",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(without, 0);
 }

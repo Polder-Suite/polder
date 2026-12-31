@@ -49,6 +49,8 @@ pub struct SignIn {
     github: OnceLock<GitHubApp>,
     local_hub: OnceLock<Router>,
     pub limiter: Limiter,
+    /// Held while Hub is asked for the workspaces. Says whether the last time worked.
+    pub(crate) refreshing: Arc<tokio::sync::Mutex<bool>>,
 }
 
 impl SignIn {
@@ -72,6 +74,7 @@ impl SignIn {
             github: OnceLock::new(),
             local_hub: OnceLock::new(),
             limiter: Limiter::default(),
+            refreshing: Arc::default(),
         })
     }
 

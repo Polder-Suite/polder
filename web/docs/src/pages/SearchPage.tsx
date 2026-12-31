@@ -18,14 +18,14 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
   const allowed = useSession().can('pages:read');
   const search = useSearch();
   const q = (search.get('q') ?? '').trim();
-  const space = search.get('space') ?? '';
+  const space = search.get('workspace') ?? '';
   const [text, setText] = useState(q);
   useEffect(() => setText(q), [q]);
 
   function show(nextQ: string, nextSpace: string) {
     const query = new URLSearchParams();
     if (nextQ) query.set('q', nextQ);
-    if (nextSpace) query.set('space', nextSpace);
+    if (nextSpace) query.set('workspace', nextSpace);
     navigate(`/search?${query}`);
   }
 
@@ -34,7 +34,7 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
     show(text.trim(), space);
   }
 
-  const query = new URLSearchParams({ q, ...(space ? { space } : {}) });
+  const query = new URLSearchParams({ q, ...(space ? { workspace: space } : {}) });
   const results = usePaged<Found>(allowed && q ? `/v1/search?${query}` : null);
   const spaceName = (key: string) => spaces.find((one) => one.key === key)?.name ?? key;
 
@@ -56,8 +56,8 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
               required
               autoFocus={!q}
             />
-            <Select label="In space" value={space} onChange={(event) => show(q, event.target.value)}>
-              <option value="">All spaces</option>
+            <Select label="In workspace" value={space} onChange={(event) => show(q, event.target.value)}>
+              <option value="">All workspaces</option>
               {spaces.map((one) => (
                 <option key={one.key} value={one.key}>
                   {one.name}
@@ -79,7 +79,7 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
                   </p>
                   {found.length === 0 ? (
                     <EmptyState title={`Nothing found for “${q}”`}>
-                      Try fewer words, another spelling{space ? ', or all spaces' : ''}.
+                      Try fewer words, another spelling{space ? ', or all workspaces' : ''}.
                     </EmptyState>
                   ) : (
                     <ul className="dc-list">
@@ -90,7 +90,7 @@ export function SearchPage({ spaces }: { spaces: Space[] }) {
                               {one.title}
                               {one.heading && <span className="dc-result__heading"> › {one.heading}</span>}
                             </Link>
-                            <span className="pl-muted">{spaceName(one.space)}</span>
+                            <span className="pl-muted">{spaceName(one.workspace)}</span>
                             {/* Plain text, as the server says: never read as Markdown or HTML. */}
                             <span>{one.excerpt}</span>
                           </div>

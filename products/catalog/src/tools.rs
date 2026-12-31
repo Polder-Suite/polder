@@ -5,6 +5,7 @@ use polder_core::{
     auth::Actor,
     error::ApiError,
     mcp::{Tool, ToolServer, parse},
+    workspaces,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,6 +40,7 @@ struct Register {
 
 #[derive(Deserialize)]
 struct Fields {
+    workspace: Option<String>,
     name: Option<String>,
     description: Option<String>,
     owner: Option<String>,
@@ -70,6 +72,9 @@ impl ToolServer for Tools {
     fn tools(&self) -> Vec<Tool> {
         let text = |description: &str| json!({ "type": "string", "description": description });
         let time = json!({ "type": "string", "format": "date-time" });
+        let in_workspace = text("The key of a workspace. Leave it out for all of them.");
+        let new_in =
+            text("The key of a workspace. Needed for something new when there is more than one.");
         vec![
             Tool {
                 name: "find_service",
@@ -77,6 +82,7 @@ impl ToolServer for Tools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
+                        "workspace": in_workspace,
                         "q": text("Part of the key, name or description"),
                         "owner": text("The key of a team"),
                         "cursor": text("next_cursor of the last answer"),
@@ -104,6 +110,7 @@ impl ToolServer for Tools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
+                        "workspace": in_workspace,
                         "since": time,
                         "until": time,
                         "service": text("Leave it out for all services"),
@@ -119,6 +126,7 @@ impl ToolServer for Tools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
+                        "workspace": new_in,
                         "key": text("Lowercase, for example checkout-api"),
                         "name": text("For people"),
                         "description": text("What it does"),
@@ -135,6 +143,7 @@ impl ToolServer for Tools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
+                        "workspace": in_workspace,
                         "q": text("Part of the key, name or description"),
                         "kind": { "type": "string", "enum": KINDS },
                         "owner": text("The key of a team"),
@@ -158,6 +167,7 @@ impl ToolServer for Tools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
+                        "workspace": new_in,
                         "key": text("Lowercase, for example cluster-1"),
                         "name": text("For people"),
                         "description": text("What it does"),
@@ -174,6 +184,7 @@ impl ToolServer for Tools {
                 }),
                 read_only: false,
             },
+            workspaces::tool(),
         ]
     }
 
@@ -201,6 +212,7 @@ impl ToolServer for Tools {
                         json!({
                             "id": change.id,
                             "service": change.service,
+                            "workspace": change.workspace,
                             "at": change.at,
                             "outside_content": {
                                 "title": change.title,
@@ -215,6 +227,7 @@ impl ToolServer for Tools {
             "register_service" => {
                 let Register { key, fields } = parse(arguments)?;
                 let change = |before: NewService| NewService {
+                    workspace: fields.workspace.or(before.workspace),
                     name: fields.name.or(before.name),
                     description: fields.description.or(before.description),
                     owner: fields.owner.or(before.owner),
@@ -237,6 +250,7 @@ impl ToolServer for Tools {
                     &HeaderMap::new(),
                     None,
                     |mut set| {
+                        set.workspace = new.fields.workspace.or(set.workspace);
                         set.name = new.fields.name.or(set.name);
                         set.description = new.fields.description.or(set.description);
                         set.owner = new.fields.owner.or(set.owner);
@@ -249,6 +263,7 @@ impl ToolServer for Tools {
                 .await?;
                 Ok(mark_item(item))
             }
+            "list_workspaces" => workspaces::tool_answer(&self.pool, actor).await,
             _ => Err(ApiError::not_found("Unknown tool", "Use tools/list")),
         }
     }
@@ -258,6 +273,7 @@ impl ToolServer for Tools {
 fn mark_outside(service: Service) -> Value {
     json!({
         "key": service.key,
+        "workspace": service.workspace,
         "owner": service.owner,
         "missing": service.missing,
         "outside_content": { "name": service.name, "description": service.description },
@@ -268,6 +284,7 @@ fn mark_outside(service: Service) -> Value {
 fn mark_item(item: Item) -> Value {
     json!({
         "key": item.key,
+        "workspace": item.workspace,
         "kind": item.kind,
         "owner": item.owner,
         "lifecycle": item.lifecycle,

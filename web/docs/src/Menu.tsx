@@ -1,13 +1,10 @@
-/** The spaces in the menu of Docs, with the pages of the one that is open. */
-import { useEffect, useRef, useState } from 'react';
+/** The workspaces in the menu of Docs, with the pages of the one that is open. */
+import { useEffect, useRef } from 'react';
 import {
   api,
-  Button,
-  Dialog,
   Link,
   MenuCount,
   MenuSection,
-  navigate,
   useFolded,
   usePath,
   useSearch,
@@ -15,7 +12,6 @@ import {
   useSharedData,
   type Page,
 } from '@polder/ui';
-import { SpaceForm } from './components/SpaceForm';
 import { Tree } from './components/Tree';
 import { homeHref, store, STORED_SPACE, useShownSpace, useSpaces, useTree, type Suggestion } from './data';
 
@@ -31,26 +27,11 @@ export function SuggestionCount() {
   return <MenuCount count={found.data.items.length} more={found.data.next_cursor !== null} label="waiting" />;
 }
 
-/** Where someone goes after making a space: it is empty, so writing comes next. */
-export function useSpaceMade() {
-  const { can } = useSession();
-  const spaces = useSpaces();
-  return async (key: string) => {
-    store.set(STORED_SPACE, key);
-    await spaces.refetch();
-    navigate(`${can('pages:write') ? '/new' : '/'}?space=${encodeURIComponent(key)}`);
-  };
-}
-
 export function DocsMenu() {
-  const { can } = useSession();
   const spaces = useSpaces();
   const path = usePath();
-  const inAddress = useSearch().get('space');
+  const inAddress = useSearch().get('workspace');
   const shownSpace = useShownSpace();
-  const [making, setMaking] = useState(false);
-  const made = useSpaceMade();
-
   const wanted = shownSpace ?? inAddress ?? store.get(STORED_SPACE);
   const current = spaces.data?.find((space) => space.key === wanted) ?? spaces.data?.[0];
   const pages = useTree(current?.key);
@@ -64,15 +45,10 @@ export function DocsMenu() {
     before.current = path;
   }, [path]);
 
-  const add = can('spaces:write') && (
-    <Button variant="quiet" icon="plus" onClick={() => setMaking(true)}>
-      New space
-    </Button>
-  );
-  if (!spaces.data || (shown.length === 0 && !add)) return null;
+  if (!spaces.data) return null;
 
   return (
-    <MenuSection title="Spaces">
+    <MenuSection title="Workspaces">
       <ul>
         {shown.map((space) => (
           <li key={space.key}>
@@ -81,6 +57,7 @@ export function DocsMenu() {
               aria-current={space === current ? (path === '/' ? 'page' : 'true') : undefined}
             >
               {space.name}
+              {space.archived && ' (archived)'}
             </Link>
             {space === current && (
               <Tree key={space.key} space={space.key} name={space.name} current={page} tree={pages} />
@@ -89,17 +66,6 @@ export function DocsMenu() {
         ))}
       </ul>
       {more}
-      {add}
-      <Dialog open={making} title="New space" onClose={() => setMaking(false)}>
-        <SpaceForm
-          spaces={spaces.data}
-          onCancel={() => setMaking(false)}
-          onSaved={(key) => {
-            setMaking(false);
-            void made(key);
-          }}
-        />
-      </Dialog>
     </MenuSection>
   );
 }

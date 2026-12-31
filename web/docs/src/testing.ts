@@ -11,15 +11,13 @@ export const SESSION = { ...TEST_SESSION, product: 'Polder Docs', permissions: A
 export const PAYMENTS: Space = {
   key: 'payments',
   name: 'Payments',
-  description: null,
-  agents_edit_directly: false,
-  version: 1,
+  archived: false,
 };
 
 export function page(more: Partial<FullPage> = {}): FullPage {
   return {
     id: 'pag_1',
-    space: 'payments',
+    workspace: 'payments',
     title: 'Card payments failing',
     parent: null,
     position: 0,
@@ -50,7 +48,7 @@ export function suggestion(more: Partial<Suggestion> = {}): Suggestion {
     id: 'sug_1',
     page: 'pag_1',
     page_title: 'Card payments failing',
-    space: 'payments',
+    workspace: 'payments',
     revision: 1,
     edits: [{ find: 'Page the Platform team', replace: 'Page the Payments team' }],
     note: 'Payments owns this',
@@ -72,8 +70,8 @@ export function mockDocs(routes: Parameters<typeof mockApi>[0] = {}) {
       { id: 'per_1', key: 'noor', name: 'Noor Bakker', email: null },
       { id: 'per_2', key: 'eva', name: 'Eva Smit', email: null },
     ),
-    'GET /v1/spaces?limit=200': list(PAYMENTS),
-    'GET /v1/spaces/payments/tree': {
+    'GET /v1/workspaces': list(PAYMENTS),
+    'GET /v1/tree?workspace=payments': {
       body: { items: [{ id: 'pag_1', title: 'Card payments failing', kind: 'page', link: '/pages/pag_1', children: [] }] },
     },
     'GET /v1/pages/pag_1': found(page()),

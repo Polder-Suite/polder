@@ -565,7 +565,7 @@ async fn an_agent_can_help_through_mcp(pool: PgPool) {
     );
     let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
     let answer = api.post(&api.agent, "/mcp", list.clone()).await.body;
-    assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 8);
 
     let (_, who) = api
         .tool(
@@ -637,6 +637,7 @@ async fn schedules_are_listed_with_who_is_on_call(pool: PgPool) {
         later,
         &json!({
             "id": "later",
+            "workspace": "general",
             "name": "Payments",
             "time_zone": "Europe/Amsterdam",
             "shift_days": 7,
@@ -777,4 +778,217 @@ async fn schedules_and_policies_stay_in_their_organisation(pool: PgPool) {
     }
     // It is still there.
     assert_eq!(api.get(shifts).await.body["items"][1]["override_id"], id);
+}
+
+/// The default policy in `general`, and one for `search` in `ops`.
+async fn two_workspaces(pool: PgPool) -> Api {
+    let api = Api::new(pool).await;
+    api.add_policy().await;
+    api.workspace("org_1", "ops").await;
+    let steps = json!([{ "after_minutes": 0, "person": "eva", "notify": ["push"] }]);
+    let policy = json!({ "name": "Search", "workspace": "ops", "services": ["search"],
+        "steps": steps });
+    let answer = api.put("/v1/escalation-policies/search", policy).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    api
+}
+
+fn ids(list: &Value) -> Vec<&str> {
+    list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn schedules_and_policies_are_in_a_workspace(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let refused = api.put("/v1/schedules/primary", weekly(&["noor"])).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["code"], "workspace_required");
+    let mut body = weekly(&["noor"]);
+    body["workspace"] = json!("nope");
+    let refused = api.put("/v1/schedules/primary", body.clone()).await;
+    assert_eq!(refused.body["code"], "unknown_workspace");
+    body["workspace"] = json!("ops");
+    let made = api.put("/v1/schedules/primary", body).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(made.body["workspace"], "ops");
+    // Left out, it stays where it is.
+    let saved = api.put("/v1/schedules/primary", weekly(&["eva"])).await;
+    assert_eq!(saved.body["workspace"], "ops");
+    let read = api.get("/v1/schedules/primary").await;
+    assert_eq!(read.body, saved.body);
+    for (workspace, count) in [("ops", 1), ("general", 0)] {
+        let list = api
+            .get(&format!("/v1/schedules?workspace={workspace}"))
+            .await;
+        assert_eq!(ids(&list.body).len(), count, "{workspace}");
+    }
+    let list = api.get("/v1/escalation-policies?workspace=ops").await.body;
+    assert_eq!(ids(&list), ["search"]);
+    for path in [
+        "/v1/schedules?workspace=nope",
+        "/v1/escalation-policies?workspace=nope",
+        "/v1/alerts?workspace=nope",
+        "/v1/incidents?workspace=nope",
+        "/v1/on-call?service=search&workspace=nope",
+    ] {
+        let refused = api.get(path).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
+    }
+
+    // Moving, by a person. An agent may not change these at all.
+    let mut body = weekly(&["eva"]);
+    body["workspace"] = json!("general");
+    let refused = api
+        .send(
+            &api.agent,
+            "PUT",
+            "/v1/schedules/primary",
+            &[],
+            body.clone(),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let moved = api.put("/v1/schedules/primary", body.clone()).await;
+    assert_eq!(moved.body["workspace"], "general");
+
+    // Nothing new in an archived workspace, and nothing moves there.
+    api.archive_workspace("org_1", "ops").await;
+    body["workspace"] = json!("ops");
+    for path in ["/v1/schedules/primary", "/v1/schedules/other"] {
+        let refused = api.put(path, body.clone()).await;
+        assert_eq!(refused.body["code"], "workspace_archived", "{path}");
+    }
+    let new = api.put("/v1/schedules/other", weekly(&["noor"])).await;
+    assert_eq!(new.body["workspace"], "general", "{}", new.body);
+    let list = api.get("/v1/escalation-policies?workspace=ops").await.body;
+    assert_eq!(ids(&list), ["search"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_alert_is_in_the_workspace_of_its_policy(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let in_general = api.trigger().await;
+    let mut search = event();
+    search["service"] = json!("search");
+    // An archived workspace never loses an alert.
+    api.archive_workspace("org_1", "ops").await;
+    let answer = api.post(&api.service, "/v1/events", search).await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let in_ops = answer.body["alert_id"].as_str().unwrap().to_owned();
+    let read = api.get(&format!("/v1/alerts/{in_ops}")).await.body;
+    assert_eq!(read["workspace"], "ops");
+    let list = api.get("/v1/alerts?workspace=ops").await.body;
+    assert_eq!(ids(&list), [&in_ops]);
+    let list = api.get("/v1/alerts?workspace=general").await.body;
+    assert_eq!(ids(&list), [&in_general]);
+    let taken = api
+        .post(
+            &api.noor,
+            &format!("/v1/alerts/{in_ops}/acknowledge"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(taken.body["workspace"], "ops", "{}", taken.body);
+
+    // Asking in another workspace never reads as if nobody is paged.
+    let answer = api
+        .get("/v1/on-call?service=search&workspace=general")
+        .await;
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.body["code"], "other_workspace");
+    assert!(answer.body["title"].as_str().unwrap().contains("ops"));
+    let answer = api.get("/v1/on-call?service=search").await.body;
+    assert_eq!(answer["workspace"], "ops");
+    assert_eq!(answer["steps"][0]["person"], "eva");
+
+    // Without a policy there is no workspace, and it is never filtered away.
+    sqlx::raw_sql("DELETE FROM service_policies; DELETE FROM escalation_policies")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let mut other = event();
+    other["service"] = json!("other");
+    let answer = api.post(&api.service, "/v1/events", other).await;
+    let nowhere = answer.body["alert_id"].as_str().unwrap().to_owned();
+    let list = api.get("/v1/alerts?workspace=ops").await.body;
+    assert_eq!(ids(&list), [&nowhere, &in_ops]);
+
+    // An incident takes the workspace of its alert, or the one given.
+    let declare = |body: Value| api.post(&api.noor, "/v1/incidents", body);
+    let from = declare(json!({ "title": "One", "severity": 2, "from_alert": in_general })).await;
+    assert_eq!(from.status, StatusCode::CREATED, "{}", from.body);
+    assert_eq!(from.body["workspace"], "general");
+    let none = declare(json!({ "title": "Two", "severity": 2 })).await;
+    assert_eq!(none.body["workspace"], Value::Null, "{}", none.body);
+    let refused = declare(json!({ "title": "x", "severity": 2, "workspace": "ops" })).await;
+    assert_eq!(refused.body["code"], "workspace_archived");
+    api.workspace("org_1", "web").await;
+    let given = declare(json!({ "title": "Three", "severity": 2, "workspace": "web" })).await;
+    assert_eq!(given.body["workspace"], "web", "{}", given.body);
+    let list = api.get("/v1/incidents?workspace=web").await.body;
+    let titles: Vec<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Three", "Two"]);
+
+    let (_, open) = api
+        .tool(&api.agent, "list_open", json!({ "workspace": "web" }))
+        .await;
+    assert_eq!(open["items"][0]["id"], json!(nowhere));
+    assert_eq!(open["incidents"][0]["workspace"], "web", "{open}");
+    let (_, listed) = api.tool(&api.agent, "list_workspaces", json!({})).await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 3);
+    let question = json!({ "service": "x", "workspace": "nope" });
+    let (failed, answer) = api.tool(&api.agent, "who_is_on_call", question).await;
+    assert!(failed);
+    assert_eq!(answer["code"], "unknown_workspace");
+}
+
+#[sqlx::test(migrations = false)]
+async fn another_organisations_workspace_is_unknown(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let other = token(
+        &api.pool,
+        "org_2",
+        ActorKind::Person,
+        Some("noor"),
+        PRODUCT.permissions,
+    )
+    .await;
+    api.workspace("org_2", "theirs").await;
+    let mut body = weekly(&["noor"]);
+    body["workspace"] = json!("theirs");
+    let refused = api.put("/v1/schedules/primary", body).await;
+    assert_eq!(
+        refused.body["code"], "unknown_workspace",
+        "{}",
+        refused.body
+    );
+    let refused = api.get("/v1/alerts?workspace=theirs").await;
+    assert_eq!(refused.body["code"], "unknown_workspace");
+    let theirs = api
+        .send(
+            &other,
+            "GET",
+            "/v1/alerts?workspace=theirs",
+            &[],
+            Value::Null,
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
+    // Nor can the database hold it.
+    api.put("/v1/schedules/primary", weekly(&["noor"])).await;
+    let across = sqlx::query("UPDATE schedules SET workspace_id = 'wsk_org_2_theirs'")
+        .execute(&api.pool)
+        .await;
+    assert!(across.is_err());
 }

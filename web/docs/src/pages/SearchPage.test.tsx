@@ -13,13 +13,13 @@ const show = () =>
   );
 
 describe('Search', () => {
-  it('shows the space, heading and excerpt as text, and links to the section', async () => {
+  it('shows the workspace, heading and excerpt as text, and links to the section', async () => {
     const user = userEvent.setup();
     mockDocs({
       'GET /v1/search?q=roll+back': list({
         page: 'pag_1',
         title: 'Card payments failing',
-        space: 'payments',
+        workspace: 'payments',
         kind: 'runbook',
         heading: 'Roll back',
         anchor: 'roll-back',
@@ -37,14 +37,14 @@ describe('Search', () => {
     screen.getByText('Payments', { selector: 'span.pl-muted' });
   });
 
-  it('filters by space and says when there is nothing', async () => {
+  it('filters by workspace and says when there is nothing', async () => {
     const user = userEvent.setup();
-    mockDocs({ 'GET /v1/search?q=nothing': list(), 'GET /v1/search?q=nothing&space=payments': list() });
+    mockDocs({ 'GET /v1/search?q=nothing': list(), 'GET /v1/search?q=nothing&workspace=payments': list() });
     window.history.replaceState(null, '', '/search?q=nothing');
     show();
     await screen.findByRole('heading', { name: 'Nothing found for “nothing”' });
-    await choose(user, screen.getByLabelText('In space'), 'payments');
-    expect(window.location.search).toBe('?q=nothing&space=payments');
-    await screen.findByText(/or all spaces/);
+    await choose(user, screen.getByLabelText('In workspace'), 'payments');
+    expect(window.location.search).toBe('?q=nothing&workspace=payments');
+    await screen.findByText(/or all workspaces/);
   });
 });

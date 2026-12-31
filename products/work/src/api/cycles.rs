@@ -188,9 +188,7 @@ pub async fn post(
     let name = check_fields(&new.name, new.goal.as_deref(), new.starts_on, new.ends_on)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    projects::read(&mut transaction, &actor.organisation_id, &project)
-        .await?
-        .ok_or_else(|| projects::unknown(&project))?;
+    projects::check_open(&mut transaction, &actor.organisation_id, &project).await?;
     let id = id::new("cyc");
     sqlx::query(
         "INSERT INTO cycles (id, organisation_id, project, name, goal, starts_on, ends_on)

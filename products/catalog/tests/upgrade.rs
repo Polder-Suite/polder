@@ -41,6 +41,11 @@ async fn what_was_there_before_organisations_stays_and_works(pool: PgPool) {
     assert_eq!(read(&api, "/v1/items/db").await["name"], "db-prod");
     let changes = read(&api, "/v1/changes").await;
     assert_eq!(changes["items"][0]["title"], "Release");
+    // All of it is in general.
+    assert_eq!(web["workspace"], "general");
+    assert_eq!(changes["items"][0]["workspace"], "general");
+    let general = read(&api, "/v1/items?workspace=general").await;
+    assert_eq!(general["items"].as_array().unwrap().len(), 2);
 
     let body = json!({ "name": "Cache", "owner": "orders" });
     let made = api

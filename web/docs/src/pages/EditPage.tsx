@@ -44,8 +44,8 @@ const POLL_MS = 15_000;
 export function EditPage({ id }: { id: string }) {
   const { can, person } = useSession();
   const page = usePage(id, POLL_MS);
-  const tree = useTree(page.data?.data.space);
-  useShowSpace(page.data?.data.space);
+  const tree = useTree(page.data?.data.workspace);
+  useShowSpace(page.data?.data.workspace);
   const key = draftKey(person.key, id);
   // What this browser had when the page was opened. `null` once that is settled.
   const [found, setFound] = useState(() => readDraft(key) ?? null);

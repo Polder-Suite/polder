@@ -5,17 +5,21 @@ import { api, ApiError, newIdempotencyKey, useData, usePeople, useSession, useSh
 export type Kind = 'page' | 'runbook';
 export type ActorKind = 'person' | 'agent' | 'service';
 
+/** A workspace. The screens that replace these will use that word everywhere. */
 export interface Space {
   key: string;
   name: string;
-  description: string | null;
+  archived: boolean;
+}
+
+export interface Settings {
+  workspace: string;
   agents_edit_directly: boolean;
-  version: number;
 }
 
 export interface Summary {
   id: string;
-  space: string;
+  workspace: string;
   title: string;
   parent: string | null;
   position: number;
@@ -74,7 +78,7 @@ export interface Suggestion {
   id: string;
   page: string;
   page_title: string;
-  space: string;
+  workspace: string;
   revision: number;
   edits: Edit[];
   note: string | null;
@@ -93,7 +97,7 @@ export interface Suggestion {
 export interface Found {
   page: string;
   title: string;
-  space: string;
+  workspace: string;
   kind: Kind;
   heading: string | null;
   anchor: string | null;
@@ -105,8 +109,8 @@ export const MAX_BODY = 100_000;
 
 export const pagePath = (id: string) => `/v1/pages/${encodeURIComponent(id)}`;
 export const pageHref = (id: string) => `/pages/${encodeURIComponent(id)}`;
-export const spacePath = (key: string) => `/v1/spaces/${encodeURIComponent(key)}`;
-export const homeHref = (space: string) => `/?space=${encodeURIComponent(space)}`;
+export const settingsPath = (key: string) => `/v1/workspaces/${encodeURIComponent(key)}/settings`;
+export const homeHref = (space: string) => `/?workspace=${encodeURIComponent(space)}`;
 
 /** `a, b c` becomes `['a', 'b', 'c']`. */
 export const serviceList = (text: string) => text.split(/[\s,]+/).filter(Boolean);
@@ -128,22 +132,17 @@ export function actorName(person: string | null, actor: ActorKind, name: (key: s
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function useSpaces() {
-  const allowed = useSession().can('spaces:read');
-  return useSharedData(
-    allowed ? '/v1/spaces' : null,
-    (signal) => api.all<Space>('/v1/spaces?limit=200', { signal }),
-    { pollMs: 60_000 },
-  );
+  return useSharedData('/v1/workspaces', (signal) => api.all<Space>('/v1/workspaces', { signal }), { pollMs: 60_000 });
 }
 
 export function useTree(space: string | undefined) {
   const { can } = useSession();
-  const path = space && can('spaces:read') && can('pages:read') ? `${spacePath(space)}/tree` : null;
+  const path = space && can('pages:read') ? `/v1/tree?workspace=${encodeURIComponent(space)}` : null;
   return useSharedData(path, (signal) => api.get<{ items: TreeNode[] }>(path!, { signal }), { pollMs: 30_000 });
 }
 
 /** The space that was chosen last, in the storage of the browser. */
-export const STORED_SPACE = 'polder-docs.space';
+export const STORED_SPACE = 'polder-docs.workspace';
 
 /** The space of the page on screen, which the menu opens. */
 let shownSpace: string | undefined;

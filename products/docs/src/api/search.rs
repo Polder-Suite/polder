@@ -1,11 +1,11 @@
 //! Finding passages, with the full text search that is part of every Postgres.
 
 use axum::{Json, extract::State};
-use polder_core::{auth::Actor, error::ApiError, http::Query};
+use polder_core::{auth::Actor, error::ApiError, http::Query, workspaces};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-use super::{List, cursor, limited, required};
+use super::{List, cursor, required};
 use crate::passages::searchable;
 
 /// A cut-off after the words that Postgres picks, for words without an end.
@@ -15,7 +15,8 @@ const MAX_EXCERPT: usize = 300;
 pub struct Found {
     pub page: String,
     pub title: String,
-    pub space: String,
+    /// The key of the workspace of the page.
+    pub workspace: String,
     pub kind: String,
     /// Empty for the text before the first heading.
     pub heading: Option<String>,
@@ -29,7 +30,8 @@ pub struct Found {
 #[derive(Deserialize)]
 pub struct Question {
     pub q: String,
-    pub space: Option<String>,
+    /// The key of a workspace.
+    pub workspace: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
 }
@@ -43,9 +45,9 @@ pub async fn find(
 ) -> Result<List<Found>, ApiError> {
     actor.require("pages:read")?;
     let q = required("q", &question.q, 200)?;
-    if let Some(space) = &question.space {
-        limited("space", space, 64)?;
-    }
+    let mut connection = pool.acquire().await?;
+    let asked = question.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
     let limit = question.limit.unwrap_or(20).clamp(1, 50);
     let skip = cursor(question.cursor.as_deref())?.unwrap_or(0).max(0);
     let mut found: Vec<Found> = sqlx::query_as(
@@ -53,14 +55,15 @@ pub async fn find(
              SELECT websearch_to_tsquery('english', $2) AS query,
                  tsvector_to_array(to_tsvector('english', $2)) AS words),
          fits AS (
-             SELECT s.page, s.position, s.heading, s.anchor, s.text, p.title, p.space, p.kind,
+             SELECT s.page, s.position, s.heading, s.anchor, s.text, p.title, w.key AS workspace, p.kind,
                  ts_filter(s.words, '{a}') @@ asked.query AS in_title,
                  ts_rank(s.words, asked.query) AS rank
              FROM passages s
              JOIN pages p ON p.organisation_id = s.organisation_id AND p.id = s.page
+             JOIN workspaces w ON w.id = p.workspace_id
              CROSS JOIN asked
              WHERE s.organisation_id = $1 AND p.archived_at IS NULL
-               AND ($3::text IS NULL OR p.space = $3)
+               AND ($3::text IS NULL OR p.workspace_id = $3)
                AND s.words @@ asked.query
                AND (s.position = 0
                     OR tsvector_to_array(ts_filter(s.words, '{b,d}')) && asked.words)),
@@ -70,7 +73,7 @@ pub async fn find(
          shown AS (
              SELECT * FROM best WHERE place <= 3
              ORDER BY in_title DESC, rank DESC, page, position LIMIT $4 OFFSET $5)
-         SELECT page, title, space, kind, heading, anchor,
+         SELECT page, title, workspace, kind, heading, anchor,
              ts_headline('english', text, asked.query,
                  'StartSel="", StopSel="", MaxWords=35, MinWords=15') AS excerpt,
              '/pages/' || page || coalesce('#' || anchor, '') AS link
@@ -79,10 +82,10 @@ pub async fn find(
     )
     .bind(&actor.organisation_id)
     .bind(searchable(&q))
-    .bind(&question.space)
+    .bind(workspace)
     .bind(limit + 1)
     .bind(skip)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     for passage in &mut found {
         if passage.excerpt.chars().count() > MAX_EXCERPT {

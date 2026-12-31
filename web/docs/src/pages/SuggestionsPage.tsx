@@ -43,16 +43,16 @@ export function SuggestionsPage({ spaces }: { spaces: Space[] }) {
   const allowed = useSession().can('pages:read');
   const search = useSearch();
   const page = search.get('page') ?? '';
-  const space = search.get('space') ?? '';
+  const space = search.get('workspace') ?? '';
   const state = STATES.some((one) => one.value === search.get('state')) ? search.get('state')! : 'open';
 
   function show(next: Record<string, string>) {
-    const query = new URLSearchParams({ state, ...(space ? { space } : {}), ...(page ? { page } : {}), ...next });
+    const query = new URLSearchParams({ state, ...(space ? { workspace: space } : {}), ...(page ? { page } : {}), ...next });
     for (const [key, value] of [...query]) if (!value) query.delete(key);
     navigate(`/suggestions?${query}`);
   }
 
-  const query = new URLSearchParams({ state, limit: '20', ...(space && !page ? { space } : {}) });
+  const query = new URLSearchParams({ state, limit: '20', ...(space && !page ? { workspace: space } : {}) });
   const path = page ? `/v1/pages/${encodeURIComponent(page)}/suggestions?${query}` : `/v1/suggestions?${query}`;
   const list = usePaged<Suggestion>(allowed ? path : null);
 
@@ -65,11 +65,11 @@ export function SuggestionsPage({ spaces }: { spaces: Space[] }) {
         <>
           <div className="dc-filters">
             <Select
-              label="From space"
+              label="From workspace"
               value={page ? '' : space}
-              onChange={(event) => show({ space: event.target.value, page: '' })}
+              onChange={(event) => show({ workspace: event.target.value, page: '' })}
             >
-              <option value="">All spaces</option>
+              <option value="">All workspaces</option>
               {spaces.map((one) => (
                 <option key={one.key} value={one.key}>
                   {one.name}

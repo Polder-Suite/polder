@@ -236,8 +236,8 @@ async fn impact_shows_owners_and_how_sure_we_are(pool: PgPool) {
     assert_eq!(
         impact["items"],
         json!([
-            { "key": "order-service", "depth": 1, "owner": "orders", "known_from": "declared" },
-            { "key": "web-shop", "depth": 1, "owner": "storefront", "known_from": "traffic" },
+            { "key": "order-service", "workspace": "general", "depth": 1, "owner": "orders", "known_from": "declared" },
+            { "key": "web-shop", "workspace": "general", "depth": 1, "owner": "storefront", "known_from": "traffic" },
         ])
     );
     // Declaring nothing leaves what the source saw.

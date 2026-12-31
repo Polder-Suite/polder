@@ -11,7 +11,7 @@ export function MoveDialog({ page, etag, reload, onClose }: {
   reload: () => Promise<void>;
   onClose: () => void;
 }) {
-  const tree = useTree(page.space);
+  const tree = useTree(page.workspace);
   const draft = useDraft({ parent: page.parent ?? '', position: String(page.position) });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -63,7 +63,7 @@ export function MoveDialog({ page, etag, reload, onClose }: {
             />
           )}
         </Loaded>
-        <p className="pl-muted">Pages under this one move along. A page stays in its space.</p>
+        <p className="pl-muted">Pages under this one move along. A page stays in its workspace.</p>
         <Actions busy={busy} label="Move" onCancel={onClose} />
       </form>
     </Dialog>

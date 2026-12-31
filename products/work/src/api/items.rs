@@ -13,6 +13,7 @@ use polder_core::{
     error::ApiError,
     http::{Body, Query, check_key, check_version, etag},
     people::check_people,
+    workspaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -53,9 +54,11 @@ macro_rules! select_items {
         "SELECT i.seq, i.project, i.number, i.type, i.title, i.description, i.priority,
             i.assignee, i.services, i.cycle, s.name AS status, i.status AS status_id,
             s.grp AS status_group, i.created_by, i.created_actor, i.created_at, i.updated_at,
-            i.version, i.rank
+            i.version, i.rank, w.key AS workspace
          FROM items i
-         JOIN statuses s ON s.id = i.status"
+         JOIN statuses s ON s.id = i.status
+         JOIN projects p ON p.organisation_id = i.organisation_id AND p.key = i.project
+         JOIN workspaces w ON w.id = p.workspace_id"
     };
 }
 
@@ -81,12 +84,15 @@ pub struct Row {
     updated_at: DateTime<Utc>,
     pub version: i32,
     rank: i64,
+    workspace: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Item {
     pub key: String,
     pub project: String,
+    /// The key of the workspace of its project.
+    pub workspace: String,
     #[serde(rename = "type")]
     pub kind: String,
     pub title: String,
@@ -110,6 +116,7 @@ impl From<Row> for Item {
         Self {
             key: format!("{}-{}", row.project, row.number),
             project: row.project,
+            workspace: row.workspace,
             kind: row.kind,
             title: row.title,
             description: row.description,
@@ -194,6 +201,8 @@ pub struct Move {
 
 #[derive(Deserialize, Default)]
 pub struct Filter {
+    /// The key of a workspace.
+    pub workspace: Option<String>,
     pub project: Option<String>,
     pub status_group: Option<Group>,
     /// The id or name of a status.
@@ -249,6 +258,9 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
         limited("q", q, 200)?;
     }
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
+    let mut connection = pool.acquire().await?;
+    let asked = filter.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
     let rows: Vec<Row> = sqlx::query_as(concat!(
         select_items!(),
         " WHERE i.organisation_id = $1
@@ -264,6 +276,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
                  OR position(lower($10) IN lower(i.project || '-' || i.number)) > 0
                  OR position(lower($10) IN lower(i.title)) > 0)
             AND ($11::bigint IS NULL OR i.seq < $11)
+            AND ($13::text IS NULL OR p.workspace_id = $13)
           ORDER BY i.seq DESC LIMIT $12"
     ))
     .bind(&actor.organisation_id)
@@ -278,7 +291,8 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
     .bind(filter.q)
     .bind(cursor(filter.cursor.as_deref())?)
     .bind(limit + 1)
-    .fetch_all(pool)
+    .bind(workspace)
+    .fetch_all(&mut *connection)
     .await?;
     let Page {
         items: rows,
@@ -491,9 +505,7 @@ pub(crate) async fn create(
     let title = required("title", &new.title, 200)?;
     let description = description_of(new.description)?;
     let project = new.project;
-    projects::read(connection, organisation, &project)
-        .await?
-        .ok_or_else(|| projects::unknown(&project))?;
+    projects::check_open(connection, organisation, &project).await?;
     let mut warnings = Vec::new();
     if new.kind.is_none() {
         warnings.push("No type given, so it is a task".to_owned());

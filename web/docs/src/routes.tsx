@@ -11,7 +11,7 @@ import { SearchPage } from './pages/SearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SuggestionsPage } from './pages/SuggestionsPage';
 
-/** The spaces and their pages are in `DocsMenu`. */
+/** The workspaces and their pages are in `DocsMenu`. */
 export const nav: NavItem[] = [
   { label: 'Search', icon: 'search', href: '/search', permission: 'pages:read' },
   { label: 'Suggestions', icon: 'check', href: '/suggestions', permission: 'pages:read', extra: SuggestionCount },
@@ -19,7 +19,7 @@ export const nav: NavItem[] = [
 ];
 
 export const settings: NavItem[] = [
-  { label: 'Space settings', icon: 'page', href: '/settings', permission: 'spaces:read' },
+  { label: 'Workspace settings', icon: 'page', href: '/settings', permission: 'spaces:read' },
   { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
 ];
 

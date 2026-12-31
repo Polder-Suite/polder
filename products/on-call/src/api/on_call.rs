@@ -1,6 +1,6 @@
 use axum::{Json, extract::State};
 use chrono::{DateTime, Datelike, Utc};
-use polder_core::{auth::Actor, error::ApiError, http::Query};
+use polder_core::{auth::Actor, error::ApiError, http::Query, workspaces};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
@@ -14,6 +14,8 @@ use crate::{
 pub struct Question {
     pub service: String,
     pub at: Option<DateTime<Utc>>,
+    /// The key of a workspace. The answer is refused when another one handles the service.
+    pub workspace: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -21,6 +23,8 @@ pub struct Answer {
     service: String,
     at: DateTime<Utc>,
     policy: String,
+    /// The key of the workspace of that policy.
+    workspace: String,
     steps: Vec<AnswerStep>,
 }
 
@@ -45,7 +49,9 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
     let at = question.at.unwrap_or_else(Utc::now);
     schedules::check_year(at.year())?;
     let mut connection = pool.acquire().await?;
-    let (policy, steps) =
+    let asked = question.workspace.as_deref();
+    let filter = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let handling =
         policies::for_service(&mut connection, &actor.organisation_id, &question.service)
             .await?
             .ok_or_else(|| {
@@ -56,6 +62,18 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
                      with PUT /v1/escalation-policies/{id}",
                 )
             })?;
+    // Never an answer that reads as if nobody is paged.
+    if filter.is_some_and(|workspace| workspace != handling.workspace_id) {
+        return Err(ApiError::conflict(
+            "other_workspace",
+            format!(
+                "{} is handled in the workspace {}",
+                question.service, handling.workspace
+            ),
+            "Leave out workspace, or send that one",
+        ));
+    }
+    let steps = handling.steps.0;
     let ids = schedule_ids(&steps);
     let schedules = schedules::load(&mut connection, &actor.organisation_id, &ids, at).await?;
     let steps = steps
@@ -78,7 +96,8 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
     Ok(Answer {
         service: question.service,
         at,
-        policy,
+        policy: handling.id,
+        workspace: handling.workspace,
         steps,
     })
 }

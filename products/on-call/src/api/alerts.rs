@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
 };
 use chrono::{DateTime, Utc};
-use polder_core::{audit, auth::Actor, error::ApiError, http::Query};
+use polder_core::{audit, auth::Actor, error::ApiError, http::Query, workspaces};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
@@ -13,6 +13,8 @@ use crate::escalation::{Position, Step, run_next_now};
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Alert {
     pub id: String,
+    /// The key of the workspace of the policy that handles it. Empty without a policy.
+    pub workspace: Option<String>,
     pub service: String,
     pub status: String,
     pub severity: i16,
@@ -28,6 +30,13 @@ pub struct Alert {
     pub next_step_at: Option<DateTime<Utc>>,
 }
 
+/// Every column, and the key of the workspace.
+macro_rules! alert {
+    () => {
+        "*, (SELECT key FROM workspaces w WHERE w.id = alerts.workspace_id) AS workspace"
+    };
+}
+
 #[derive(Serialize)]
 pub struct Page<T> {
     pub items: Vec<T>,
@@ -39,6 +48,8 @@ pub struct Filter {
     /// `triggered`, `acknowledged`, `resolved`, or `open` for the first two.
     pub status: Option<String>,
     pub service: Option<String>,
+    /// The key of a workspace. Alerts without one are always included.
+    pub workspace: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
 }
@@ -68,18 +79,25 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<A
     .map(str::to_owned)
     .collect();
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
-    let mut items: Vec<Alert> = sqlx::query_as(
-        "SELECT * FROM alerts
+    let mut connection = pool.acquire().await?;
+    let asked = filter.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let mut items: Vec<Alert> = sqlx::query_as(concat!(
+        "SELECT ",
+        alert!(),
+        " FROM alerts
          WHERE organisation_id = $1 AND status = ANY($2) AND ($3::text IS NULL OR service = $3)
            AND ($4::text IS NULL OR id < $4)
-         ORDER BY id DESC LIMIT $5",
-    )
+           AND ($6::text IS NULL OR workspace_id = $6 OR workspace_id IS NULL)
+         ORDER BY id DESC LIMIT $5"
+    ))
     .bind(&actor.organisation_id)
     .bind(statuses)
     .bind(filter.service)
     .bind(filter.cursor)
     .bind(limit + 1)
-    .fetch_all(pool)
+    .bind(workspace)
+    .fetch_all(&mut *connection)
     .await?;
     let more = items.len() as i64 > limit;
     items.truncate(limit as usize);
@@ -97,12 +115,16 @@ pub async fn get(
 
 pub async fn one(pool: &PgPool, actor: &Actor, id: &str) -> Result<Alert, ApiError> {
     actor.require("alerts:read")?;
-    sqlx::query_as("SELECT * FROM alerts WHERE organisation_id = $1 AND id = $2")
-        .bind(&actor.organisation_id)
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| unknown(id))
+    sqlx::query_as(concat!(
+        "SELECT ",
+        alert!(),
+        " FROM alerts WHERE organisation_id = $1 AND id = $2"
+    ))
+    .bind(&actor.organisation_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| unknown(id))
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -158,11 +180,12 @@ pub async fn acknowledge(pool: &PgPool, actor: &Actor, id: &str) -> Result<Alert
         _ => return Err(already_resolved(id)),
     }
     let now = Utc::now();
-    let alert = sqlx::query_as(
+    let alert = sqlx::query_as(concat!(
         "UPDATE alerts SET status = 'acknowledged', acknowledged_at = $2, acknowledged_by = $3,
             next_step_at = NULL
-         WHERE id = $1 RETURNING *",
-    )
+         WHERE id = $1 RETURNING ",
+        alert!()
+    ))
     .bind(id)
     .bind(now)
     .bind(person)
@@ -185,10 +208,11 @@ pub async fn resolve(
         return Ok(Json(alert));
     }
     let now = Utc::now();
-    let alert = sqlx::query_as(
+    let alert = sqlx::query_as(concat!(
         "UPDATE alerts SET status = 'resolved', resolved_at = $2, next_step_at = NULL
-         WHERE id = $1 RETURNING *",
-    )
+         WHERE id = $1 RETURNING ",
+        alert!()
+    ))
     .bind(&id)
     .bind(now)
     .fetch_one(&mut *transaction)
@@ -240,10 +264,11 @@ pub async fn escalate(
             "Contact someone directly",
         )
     })?;
-    let alert = sqlx::query_as(
+    let alert = sqlx::query_as(concat!(
         "UPDATE alerts SET steps_start_at = $2, next_step_at = least(next_step_at, $3)
-         WHERE id = $1 RETURNING *",
-    )
+         WHERE id = $1 RETURNING ",
+        alert!()
+    ))
     .bind(&id)
     .bind(position.started_at)
     .bind(now)
@@ -255,12 +280,16 @@ pub async fn escalate(
 }
 
 async fn lock(connection: &mut PgConnection, actor: &Actor, id: &str) -> Result<Alert, ApiError> {
-    sqlx::query_as("SELECT * FROM alerts WHERE organisation_id = $1 AND id = $2 FOR UPDATE")
-        .bind(&actor.organisation_id)
-        .bind(id)
-        .fetch_optional(connection)
-        .await?
-        .ok_or_else(|| unknown(id))
+    sqlx::query_as(concat!(
+        "SELECT ",
+        alert!(),
+        " FROM alerts WHERE organisation_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(&actor.organisation_id)
+    .bind(id)
+    .fetch_optional(connection)
+    .await?
+    .ok_or_else(|| unknown(id))
 }
 
 /// Records what an actor did, in the timeline and in the audit log.

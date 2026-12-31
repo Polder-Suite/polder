@@ -220,6 +220,8 @@ async fn finish(
         .await
         .map_err(Failure::into_error)?;
     let (actor, secret) = sign_in_as(&pool, &sign_in, &who).await?;
+    // So that what they see first has the workspaces of now. It does not wait long.
+    super::refresh(pool.clone(), sign_in.clone()).await;
     let session = sign_in::session_body(&pool, &sign_in, &actor).await?;
     let body = json!({ "result": "signed_in", "return_to": flow.return_to, "session": session });
     let mut response = Json(body).into_response();

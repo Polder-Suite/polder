@@ -9,19 +9,14 @@ use sqlx::PgPool;
 
 const TEXT: &str = "Page the Platform team.\n\n## Roll back\n\nRun `deploy.sh` with the old version.\n\n```sh\n# not a heading\n./deploy.sh v212\n```\n\n## Contacts\n\nCall Noor.\n";
 
-/// An organisation with the space `eng`.
+/// An organisation with the workspace `general`, which every organisation has.
 async fn docs(pool: PgPool) -> Api {
-    let api = Api::new(&PRODUCT, pool).await;
-    let space = api
-        .put("/v1/spaces/eng", json!({ "name": "Engineering" }))
-        .await;
-    assert_eq!(space.status, StatusCode::OK, "{}", space.body);
-    api
+    Api::new(&PRODUCT, pool).await
 }
 
 /// Returns the id.
 async fn create(api: &Api, fields: Value) -> String {
-    let mut body = json!({ "space": "eng", "title": "Something" });
+    let mut body = json!({ "title": "Something" });
     for (name, value) in fields.as_object().unwrap() {
         body[name] = value.clone();
     }
@@ -99,7 +94,7 @@ fn outline(nodes: &Value) -> String {
 }
 
 async fn tree(api: &Api) -> String {
-    outline(&api.get("/v1/spaces/eng/tree").await.body["items"])
+    outline(&api.get("/v1/tree?workspace=general").await.body["items"])
 }
 
 async fn search(api: &Api, query: &str) -> Value {
@@ -108,54 +103,39 @@ async fn search(api: &Api, query: &str) -> Value {
     answer.body
 }
 
+const SETTINGS: &str = "/v1/workspaces/general/settings";
+
 #[sqlx::test(migrations = false)]
-async fn a_space_is_made_and_changed(pool: PgPool) {
+async fn what_agents_may_do_is_set_per_workspace(pool: PgPool) {
     let api = docs(pool).await;
-    let space = api.get("/v1/spaces/eng").await;
-    assert_eq!(space.headers["etag"], "\"1\"");
-    assert_eq!(space.body["agents_edit_directly"], false);
-    assert_eq!(space.body["description"], Value::Null);
-
-    let body = json!({ "name": "Eng", "description": "How we work", "agents_edit_directly": true });
-    let headers = [("if-match", "\"1\"")];
+    let settings = api.get(SETTINGS).await.body;
+    assert_eq!(
+        settings,
+        json!({ "workspace": "general", "agents_edit_directly": false })
+    );
     let saved = api
-        .send(&api.noor, "PUT", "/v1/spaces/eng", &headers, body.clone())
+        .put(SETTINGS, json!({ "agents_edit_directly": true }))
         .await;
-    assert_eq!(saved.headers["etag"], "\"2\"");
-    let stale = api
-        .send(&api.noor, "PUT", "/v1/spaces/eng", &headers, body)
-        .await;
-    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
-    // What is left out stays, null clears.
-    let saved = api.put("/v1/spaces/eng", json!({ "name": "Eng" })).await;
-    assert_eq!(saved.body["agents_edit_directly"], true);
-    assert_eq!(saved.body["description"], "How we work");
-    let body = json!({ "name": "Eng", "description": null });
-    let saved = api.put("/v1/spaces/eng", body).await;
-    assert_eq!(saved.body["description"], Value::Null);
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(api.get(SETTINGS).await.body, saved.body);
+    // Another workspace has its own.
+    api.workspace("org_1", "ops").await;
+    let other = api.get("/v1/workspaces/ops/settings").await.body;
+    assert_eq!(other["agents_edit_directly"], false);
 
-    api.put("/v1/spaces/ops", json!({ "name": "Ops" })).await;
-    let list = api.get("/v1/spaces?limit=1").await.body;
-    assert_eq!(all(&list, "key"), ["eng"]);
-    let list = api.get("/v1/spaces?cursor=eng").await.body;
-    assert_eq!(all(&list, "key"), ["ops"]);
-
-    for (key, body) in [
-        ("Eng", json!({ "name": "x" })),
-        ("x", json!({ "name": " " })),
-        ("x", json!({ "name": "x".repeat(101) })),
-        ("x", json!({ "name": "x", "private": true })),
+    let missing = api.get("/v1/workspaces/nope/settings").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    for body in [
+        json!({}),
+        json!({ "agents_edit_directly": true, "private": true }),
     ] {
-        let refused = api.put(&format!("/v1/spaces/{key}"), body).await;
-        assert!(refused.status.is_client_error(), "{key}");
-    }
-    for path in ["/v1/spaces/x", "/v1/spaces/x/tree"] {
-        assert_eq!(api.get(path).await.status, StatusCode::NOT_FOUND);
+        let refused = api.put(SETTINGS, body).await;
+        assert!(refused.status.is_client_error(), "{}", refused.body);
     }
     // An agent cannot give itself more room.
     for token in [&api.agent, &api.service] {
-        let body = json!({ "name": "x", "agents_edit_directly": true });
-        let refused = api.send(token, "PUT", "/v1/spaces/eng", &[], body).await;
+        let body = json!({ "agents_edit_directly": true });
+        let refused = api.send(token, "PUT", SETTINGS, &[], body).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN);
     }
 }
@@ -163,7 +143,7 @@ async fn a_space_is_made_and_changed(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn a_page_is_made_and_read(pool: PgPool) {
     let api = docs(pool).await;
-    let body = json!({ "space": "eng", "title": " Checkout ", "body": "# One\r\ntext\r\n\r\n# One",
+    let body = json!({ "title": " Checkout ", "body": "# One\r\ntext\r\n\r\n# One",
         "kind": "runbook", "services": ["checkout-api", "checkout-api"], "note": "First" });
     let made = api.post(&api.noor, "/v1/pages", body).await;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
@@ -188,18 +168,18 @@ async fn a_page_is_made_and_read(pool: PgPool) {
     );
 
     for body in [
-        json!({ "space": "nope", "title": "x" }),
-        json!({ "space": "eng", "title": " " }),
-        json!({ "space": "eng", "title": "x".repeat(201) }),
-        json!({ "space": "eng", "title": "x", "body": "x".repeat(100_001) }),
-        json!({ "space": "eng", "title": "x", "body": "a\u{0}b" }),
-        json!({ "space": "eng", "title": "x", "parent": "pag_nope" }),
-        json!({ "space": "eng", "title": "x", "position": -1 }),
-        json!({ "space": "eng", "title": "x", "kind": "wiki" }),
-        json!({ "space": "eng", "title": "x", "services": ["Not A Key"] }),
-        json!({ "space": "eng", "title": "x", "services": vec!["a"; 21] }),
-        json!({ "space": "eng", "title": "x", "note": "x".repeat(501) }),
-        json!({ "space": "eng", "title": "x", "html": "x" }),
+        json!({ "workspace": "nope", "title": "x" }),
+        json!({ "title": " " }),
+        json!({ "title": "x".repeat(201) }),
+        json!({ "title": "x", "body": "x".repeat(100_001) }),
+        json!({ "title": "x", "body": "a\u{0}b" }),
+        json!({ "title": "x", "parent": "pag_nope" }),
+        json!({ "title": "x", "position": -1 }),
+        json!({ "title": "x", "kind": "wiki" }),
+        json!({ "title": "x", "services": ["Not A Key"] }),
+        json!({ "title": "x", "services": vec!["a"; 21] }),
+        json!({ "title": "x", "note": "x".repeat(501) }),
+        json!({ "title": "x", "html": "x" }),
     ] {
         let refused = api.post(&api.noor, "/v1/pages", body.clone()).await;
         let shown: String = body.to_string().chars().take(80).collect();
@@ -207,7 +187,7 @@ async fn a_page_is_made_and_read(pool: PgPool) {
         assert!(refused.body["fix"].is_string());
     }
     let headers = [("idempotency-key", "one")];
-    let body = json!({ "space": "eng", "title": "Once" });
+    let body = json!({ "title": "Once" });
     let first = api
         .send(&api.noor, "POST", "/v1/pages", &headers, body.clone())
         .await;
@@ -228,7 +208,10 @@ async fn a_page_is_made_and_read(pool: PgPool) {
     let cursor = list["next_cursor"].as_str().unwrap();
     let rest = api.get(&format!("/v1/pages?cursor={cursor}")).await.body;
     assert_eq!(all(&rest, "title"), ["Once", "Checkout"]);
-    let runbooks = api.get("/v1/pages?kind=runbook&space=eng").await.body;
+    let runbooks = api
+        .get("/v1/pages?kind=runbook&workspace=general")
+        .await
+        .body;
     assert_eq!(all(&runbooks, "title"), ["Checkout"]);
 }
 
@@ -365,8 +348,8 @@ async fn pages_have_a_place_in_the_tree(pool: PgPool) {
     change(&api, &c, json!({ "parent": b, "title": "C2" })).await;
     assert_eq!(tree(&api).await, "A(D B(C2))");
 
-    api.put("/v1/spaces/ops", json!({ "name": "Ops" })).await;
-    let elsewhere = create(&api, json!({ "space": "ops" })).await;
+    api.workspace("org_1", "ops").await;
+    let elsewhere = create(&api, json!({ "workspace": "ops" })).await;
     for (parent, code) in [
         (&a, "page_under_itself"),
         (&c, "page_under_itself"),
@@ -383,7 +366,7 @@ async fn pages_have_a_place_in_the_tree(pool: PgPool) {
     for _ in 1..20 {
         parent = create(&api, json!({ "parent": parent })).await;
     }
-    let body = json!({ "space": "eng", "title": "x", "parent": parent });
+    let body = json!({ "title": "x", "parent": parent });
     let refused = api.post(&api.noor, "/v1/pages", body).await;
     assert_eq!(refused.body["code"], "tree_too_deep");
 }
@@ -446,7 +429,7 @@ async fn an_archived_page_is_hidden_and_can_come_back(pool: PgPool) {
     ] {
         assert_eq!(refused.body["code"], "page_archived");
     }
-    let body = json!({ "space": "eng", "title": "x", "parent": b });
+    let body = json!({ "title": "x", "parent": b });
     let refused = api.post(&api.noor, "/v1/pages", body).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
 
@@ -607,9 +590,13 @@ async fn a_suggestion_is_accepted_on_the_current_text(pool: PgPool) {
     let cursor = list["next_cursor"].as_str().unwrap();
     let rest = api.get(&format!("{path}?cursor={cursor}")).await.body;
     assert_eq!(all(&rest, "id"), [one]);
-    let open = api.get("/v1/suggestions?state=open&space=eng").await.body;
+    let open = api
+        .get("/v1/suggestions?state=open&workspace=general")
+        .await
+        .body;
     assert_eq!(all(&open, "page_title"), ["Something"]);
-    let none = api.get("/v1/suggestions?space=ops").await.body;
+    api.workspace("org_1", "ops").await;
+    let none = api.get("/v1/suggestions?workspace=ops").await.body;
     assert_eq!(none["items"], json!([]));
 }
 
@@ -635,7 +622,7 @@ async fn two_people_accepting_at_once_apply_it_once(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn agents_and_services_are_held_back(pool: PgPool) {
     let api = docs(pool).await;
-    let body = json!({ "space": "eng", "title": "By a machine", "body": "one" });
+    let body = json!({ "title": "By a machine", "body": "one" });
     for (token, actor, person) in [
         (&api.service, "service", Value::Null),
         (&api.agent, "agent", json!("noor")),
@@ -653,8 +640,8 @@ async fn agents_and_services_are_held_back(pool: PgPool) {
     let refused = patch(&api, &api.agent, &id, 1, json!({ "title": "x" })).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
 
-    let body = json!({ "name": "Engineering", "agents_edit_directly": true });
-    api.put("/v1/spaces/eng", body).await;
+    let body = json!({ "agents_edit_directly": true });
+    api.put(SETTINGS, body).await;
     let changed = patch(&api, &api.agent, &id, 1, edit("one", "two")).await;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     assert_eq!(changed.body["updated_actor"], "agent");
@@ -678,12 +665,13 @@ async fn agents_and_services_are_held_back(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn search_finds_passages(pool: PgPool) {
     let api = docs(pool).await;
-    api.put("/v1/spaces/ops", json!({ "name": "Ops" })).await;
-    let deploys = create(&api, json!({ "title": "Deploys", "body": TEXT })).await;
+    api.workspace("org_1", "ops").await;
+    let fields = json!({ "workspace": "general", "title": "Deploys", "body": TEXT });
+    let deploys = create(&api, fields).await;
     let body = "# Deploy\n\nWe deploy, deploying and deployed. <b>Deploy</b> deploy deploy.";
     let other = create(
         &api,
-        json!({ "space": "ops", "title": "Habits", "body": body }),
+        json!({ "workspace": "ops", "title": "Habits", "body": body }),
     )
     .await;
 
@@ -707,7 +695,7 @@ async fn search_finds_passages(pool: PgPool) {
         json!([{
             "page": deploys,
             "title": "Deploys",
-            "space": "eng",
+            "workspace": "general",
             "kind": "page",
             "heading": "Roll back",
             "anchor": "roll-back",
@@ -718,8 +706,7 @@ async fn search_finds_passages(pool: PgPool) {
     assert_eq!(found["next_cursor"], Value::Null);
 
     for (query, expected) in [
-        ("q=deploy&space=ops", 1),
-        ("q=deploy&space=nope", 0),
+        ("q=deploy&workspace=ops", 1),
         // Title and heading and text together.
         ("q=deploys%20contacts%20noor", 1),
         ("q=deploy%20-version%20-platform%20-noor", 1),
@@ -735,7 +722,13 @@ async fn search_finds_passages(pool: PgPool) {
         let count = found["items"].as_array().unwrap().len();
         assert_eq!(count, expected, "{query}: {found}");
     }
-    for query in ["", "?q=", "?q=x&cursor=x", "?q=a%00b"] {
+    for query in [
+        "",
+        "?q=",
+        "?q=x&cursor=x",
+        "?q=a%00b",
+        "?q=x&workspace=nope",
+    ] {
         let refused = api.get(&format!("/v1/search{query}")).await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{query}");
     }
@@ -750,7 +743,8 @@ async fn search_finds_passages(pool: PgPool) {
 
     // One page does not fill the whole answer, and a new title is found.
     let many = "## Same\n\nzebra\n\n".repeat(9);
-    let id = create(&api, json!({ "body": many })).await;
+    let fields = json!({ "workspace": "general", "body": many });
+    let id = create(&api, fields).await;
     assert_eq!(all(&search(&api, "q=zebra").await, "page").len(), 3);
     change(&api, &id, json!({ "title": "Giraffe" })).await;
     let found = search(&api, "q=giraffe").await;
@@ -783,23 +777,17 @@ async fn runbooks_are_found_by_service(pool: PgPool) {
     }
 }
 
-/// Every call about one page, suggestion or space.
+/// Every call about one page or suggestion.
 fn calls(id: &str, suggestion: &str) -> Vec<(&'static str, String, Value)> {
     let get = |path: String| ("GET", path, Value::Null);
     let post = |path: String, body: Value| ("POST", path, body);
     vec![
-        get("/v1/spaces/eng".to_owned()),
-        get("/v1/spaces/eng/tree".to_owned()),
         get(format!("/v1/pages/{id}")),
         get(format!("/v1/pages/{id}/revisions")),
         get(format!("/v1/pages/{id}/revisions/1")),
         get(format!("/v1/pages/{id}/suggestions")),
         get(format!("/v1/suggestions/{suggestion}")),
         ("PATCH", format!("/v1/pages/{id}"), edit("Noor", "x")),
-        post(
-            "/v1/pages".to_owned(),
-            json!({ "space": "eng", "title": "x" }),
-        ),
         post(format!("/v1/pages/{id}/archive"), Value::Null),
         post(format!("/v1/pages/{id}/unarchive"), Value::Null),
         post(format!("/v1/pages/{id}/revisions/1/restore"), Value::Null),
@@ -817,7 +805,8 @@ async fn permissions_are_checked(pool: PgPool) {
     let none = token(&api.pool, "org_1", ActorKind::Person, Some("noor"), &[]).await;
     let mut all = calls(&id, &suggestion);
     for path in [
-        "/v1/spaces",
+        "/v1/tree",
+        SETTINGS,
         "/v1/pages",
         "/v1/suggestions",
         "/v1/search?q=noor",
@@ -825,8 +814,10 @@ async fn permissions_are_checked(pool: PgPool) {
     ] {
         all.push(("GET", path.to_owned(), Value::Null));
     }
-    let space = json!({ "name": "x" });
-    all.push(("PUT", "/v1/spaces/eng".to_owned(), space));
+    let settings = json!({ "agents_edit_directly": true });
+    all.push(("PUT", SETTINGS.to_owned(), settings));
+    let new = json!({ "title": "x" });
+    all.push(("POST", "/v1/pages".to_owned(), new.clone()));
     for (method, path, body) in all {
         let refused = api
             .send(&none, method, &path, &[("if-match", "*")], body)
@@ -850,7 +841,11 @@ async fn permissions_are_checked(pool: PgPool) {
         &["pages:read", "spaces:read"],
     )
     .await;
-    for (method, path, body) in calls(&id, &suggestion) {
+    let mut readable = calls(&id, &suggestion);
+    readable.push(("GET", "/v1/tree".to_owned(), Value::Null));
+    readable.push(("GET", SETTINGS.to_owned(), Value::Null));
+    readable.push(("POST", "/v1/pages".to_owned(), new));
+    for (method, path, body) in readable {
         let answer = api
             .send(&reader, method, &path, &[("if-match", "*")], body)
             .await;
@@ -868,7 +863,7 @@ fn tools(id: &str) -> [(&'static str, Value); 5] {
         ("search_docs", json!({ "q": "noor" })),
         ("read_page", json!({ "page": id })),
         ("find_runbook", json!({ "service": "checkout-api" })),
-        ("write_page", json!({ "space": "eng", "title": "x" })),
+        ("write_page", json!({ "title": "x" })),
         ("suggest_edit", json!({ "page": id, "edits": edits })),
     ]
 }
@@ -909,24 +904,38 @@ async fn another_organisation_sees_and_touches_nothing(pool: PgPool) {
         }
     };
     for path in [
-        "/v1/spaces",
+        "/v1/tree",
         "/v1/pages",
         "/v1/suggestions",
         "/v1/search?q=noor",
-        "/v1/search?q=noor&space=eng",
+        "/v1/search?q=noor&workspace=general",
         "/v1/runbooks?service=checkout-api",
     ] {
         empty(&api, path).await;
     }
 
-    // Their own space with the same key stays apart.
-    let body = json!({ "name": "Theirs", "agents_edit_directly": true });
-    let theirs = api.send(&other, "PUT", "/v1/spaces/eng", &[], body).await;
-    assert_eq!(theirs.body["version"], 1);
-    empty(&api, "/v1/spaces/eng/tree").await;
-    let body = json!({ "space": "eng", "title": "x", "parent": id });
+    // Their own workspace with the same key stays apart.
+    let body = json!({ "agents_edit_directly": true });
+    let theirs = api.send(&other, "PUT", SETTINGS, &[], body).await;
+    assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
+    empty(&api, "/v1/tree?workspace=general").await;
+    let body = json!({ "title": "x", "parent": id });
     let refused = api.post(&other, "/v1/pages", body).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    // A workspace that only we have is unknown to them.
+    api.workspace("org_1", "ours").await;
+    for (method, path, body) in [
+        ("GET", "/v1/tree?workspace=ours", Value::Null),
+        ("GET", "/v1/search?q=noor&workspace=ours", Value::Null),
+        (
+            "POST",
+            "/v1/pages",
+            json!({ "title": "x", "workspace": "ours" }),
+        ),
+    ] {
+        let refused = api.send(&other, method, path, &[], body).await;
+        assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
+    }
     for (tool, arguments) in tools(&id) {
         let (failed, answer) = api.tool(&other, tool, arguments).await;
         match tool {
@@ -936,7 +945,7 @@ async fn another_organisation_sees_and_touches_nothing(pool: PgPool) {
         }
     }
     assert_eq!(page(&api, &id).await, before);
-    let mine = api.get("/v1/spaces/eng").await.body;
+    let mine = api.get(SETTINGS).await.body;
     assert_eq!(mine["agents_edit_directly"], false);
     let read = api.get(&format!("/v1/suggestions/{suggestion}")).await;
     assert_eq!(read.body["state"], "open");
@@ -945,7 +954,7 @@ async fn another_organisation_sees_and_touches_nothing(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn the_mcp_tools_work_like_the_api(pool: PgPool) {
     let api = docs(pool).await;
-    let body = json!({ "space": "eng", "title": "Checkout is down", "body": TEXT,
+    let body = json!({ "title": "Checkout is down", "body": TEXT,
         "kind": "runbook", "services": ["checkout-api"], "note": "From the outage" });
     let (failed, made) = api.tool(&api.agent, "write_page", body).await;
     assert!(!failed, "{made}");
@@ -1020,4 +1029,165 @@ async fn the_mcp_tools_work_like_the_api(pool: PgPool) {
         suggestion["id"].as_str().unwrap()
     );
     assert_eq!(act(&api, &api.noor, path).await.status, StatusCode::OK);
+}
+
+/// An organisation with the workspaces `general` and `ops`.
+async fn two_workspaces(pool: PgPool) -> Api {
+    let api = docs(pool).await;
+    api.workspace("org_1", "ops").await;
+    api
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_new_page_needs_to_know_its_workspace(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let body = json!({ "title": "x" });
+    let refused = api.post(&api.noor, "/v1/pages", body).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body["code"], "workspace_required");
+    let title = refused.body["title"].as_str().unwrap();
+    assert!(title.contains("general, ops"), "{title}");
+
+    // Under a parent it is that of the parent.
+    let top = create(&api, json!({ "workspace": "ops", "title": "Top" })).await;
+    let under = create(&api, json!({ "parent": top, "title": "Under" })).await;
+    assert_eq!(page(&api, &under).await["workspace"], "ops");
+    let body = json!({ "title": "x", "parent": top, "workspace": "general" });
+    let refused = api.post(&api.noor, "/v1/pages", body).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+
+    let all_pages = api.get("/v1/tree").await.body["items"].clone();
+    assert_eq!(outline(&all_pages), "Top(Under)");
+    assert_eq!(all_pages[0]["workspace"], "ops");
+    let none = api.get("/v1/pages?workspace=general").await.body;
+    assert_eq!(none["items"], json!([]));
+    for path in [
+        "/v1/pages?workspace=nope",
+        "/v1/tree?workspace=nope",
+        "/v1/suggestions?workspace=nope",
+        "/v1/runbooks?service=x&workspace=nope",
+    ] {
+        let refused = api.get(path).await;
+        assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
+    }
+
+    // Nothing new in an archived workspace, and what is there stays.
+    api.archive_workspace("org_1", "ops").await;
+    for body in [
+        json!({ "title": "x", "workspace": "ops" }),
+        json!({ "title": "x", "parent": top }),
+    ] {
+        let refused = api.post(&api.noor, "/v1/pages", body).await;
+        assert_eq!(refused.body["code"], "workspace_archived");
+    }
+    assert_eq!(page(&api, &under).await["workspace"], "ops");
+    let changed = change(&api, &under, json!({ "title": "Still here" })).await;
+    assert_eq!(changed["workspace"], "ops");
+    // The only one left is the one for something new.
+    let made = create(&api, json!({})).await;
+    assert_eq!(page(&api, &made).await["workspace"], "general");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_moves_with_everything_under_it(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let general = json!({ "workspace": "general", "title": "A" });
+    let a = create(&api, general).await;
+    let b = create(&api, json!({ "title": "B", "parent": a, "body": "zebra" })).await;
+    let c = create(&api, json!({ "title": "C", "parent": b })).await;
+    let gone = create(&api, json!({ "title": "Gone", "parent": c })).await;
+    act(&api, &api.noor, format!("/v1/pages/{gone}/archive")).await;
+    let z = create(&api, json!({ "workspace": "general", "title": "Z" })).await;
+    let target = create(&api, json!({ "workspace": "ops", "title": "T" })).await;
+
+    for token in [&api.agent, &api.service] {
+        let refused = patch(&api, token, &b, 1, json!({ "workspace": "ops" })).await;
+        assert!(refused.status == StatusCode::FORBIDDEN, "{}", refused.body);
+    }
+    // Where agents may edit directly they still do not move.
+    api.put(SETTINGS, json!({ "agents_edit_directly": true }))
+        .await;
+    let refused = patch(&api, &api.agent, &b, 1, json!({ "workspace": "ops" })).await;
+    assert_eq!(refused.body["code"], "agent_not_allowed");
+    for (body, code) in [
+        (json!({ "workspace": "nope" }), "unknown_workspace"),
+        (json!({ "workspace": null }), "invalid_request"),
+        // The parent has to be in the target.
+        (
+            json!({ "workspace": "ops", "parent": z }),
+            "invalid_request",
+        ),
+        (json!({ "parent": target }), "invalid_request"),
+    ] {
+        let refused = patch(&api, &api.noor, &b, 1, body).await;
+        assert_eq!(refused.body["code"], code, "{}", refused.body);
+    }
+
+    let moved = change(&api, &b, json!({ "workspace": "ops" })).await;
+    assert_eq!(moved["workspace"], "ops");
+    assert_eq!(moved["parent"], Value::Null);
+    assert_eq!(moved["position"], 1);
+    assert_eq!(tree(&api).await, "A Z");
+    let there = api.get("/v1/tree?workspace=ops").await.body;
+    assert_eq!(outline(&there["items"]), "T B(C)");
+    for id in [&c, &gone] {
+        let under = page(&api, id).await;
+        assert_eq!(under["workspace"], "ops");
+        let path = format!("/v1/pages/{id}/revisions?limit=1");
+        let last = api.get(&path).await.body;
+        assert_eq!(last["items"][0]["changed"], json!(["workspace"]));
+        assert_eq!(last["items"][0]["revision"], under["revision"]);
+    }
+    let found = search(&api, "q=zebra&workspace=ops").await;
+    assert_eq!(found["items"][0]["workspace"], "ops");
+
+    // And back, under a page of the target.
+    let body = json!({ "workspace": "general", "parent": z });
+    change(&api, &b, body).await;
+    assert_eq!(tree(&api).await, "A Z(B(C))");
+    act(&api, &api.noor, format!("/v1/pages/{gone}/unarchive")).await;
+    assert_eq!(tree(&api).await, "A Z(B(C(Gone)))");
+
+    api.archive_workspace("org_1", "ops").await;
+    let refused = patch(&api, &api.noor, &a, 1, json!({ "workspace": "ops" })).await;
+    assert_eq!(refused.body["code"], "workspace_archived");
+    // Postgres itself keeps a page and its parent together.
+    let split = sqlx::query(
+        "UPDATE pages SET workspace_id = (SELECT id FROM workspaces WHERE key = 'ops')
+         WHERE id = $1",
+    )
+    .bind(&b)
+    .execute(&api.pool)
+    .await;
+    assert!(split.is_err());
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_mcp_tools_know_workspaces(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    let (failed, answer) = api
+        .tool(&api.agent, "write_page", json!({ "title": "x" }))
+        .await;
+    assert!(failed);
+    assert_eq!(answer["code"], "workspace_required");
+    let (_, listed) = api.tool(&api.agent, "list_workspaces", json!({})).await;
+    assert_eq!(all(&listed, "key"), ["general", "ops"]);
+
+    let body = json!({ "title": "Zebra", "workspace": "ops", "kind": "runbook",
+        "services": ["search"], "body": "zebra" });
+    let (failed, made) = api.tool(&api.agent, "write_page", body).await;
+    assert!(!failed, "{made}");
+    assert_eq!(made["workspace"], "ops");
+    for (tool, arguments) in [
+        ("search_docs", json!({ "q": "zebra" })),
+        ("find_runbook", json!({ "service": "search" })),
+    ] {
+        for (workspace, count) in [("ops", 1), ("general", 0)] {
+            let mut arguments = arguments.clone();
+            arguments["workspace"] = json!(workspace);
+            let (failed, found) = api.tool(&api.agent, tool, arguments).await;
+            assert!(!failed, "{found}");
+            assert_eq!(found["items"].as_array().unwrap().len(), count, "{tool}");
+        }
+    }
 }

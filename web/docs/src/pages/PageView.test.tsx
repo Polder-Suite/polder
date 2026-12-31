@@ -60,7 +60,7 @@ describe('Page', () => {
     show(['pages:read', 'spaces:read']);
     await screen.findByRole('heading', { level: 1 });
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Archive|Move|New space/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Archive|Move/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'New page' })).toBeNull();
   });
 });

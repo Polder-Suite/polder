@@ -15,6 +15,7 @@ use polder_core::{
     auth::{Actor, ActorKind},
     error::ApiError,
     http::{Body, Query, check_key, check_version, etag},
+    workspaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -48,6 +49,8 @@ pub type Properties = Map<String, Value>;
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Item {
     pub key: String,
+    /// The key of its workspace.
+    pub workspace: String,
     pub name: String,
     pub description: Option<String>,
     pub owner: Option<String>,
@@ -66,6 +69,8 @@ pub struct Page<T> {
 
 #[derive(Deserialize, Default)]
 pub struct Filter {
+    /// The key of a workspace.
+    pub workspace: Option<String>,
     pub kind: Option<String>,
     pub owner: Option<String>,
     /// Retired items are left out when it is not given.
@@ -103,8 +108,11 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
         None => None,
     };
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
+    let mut connection = pool.acquire().await?;
+    let asked = filter.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
     let mut items: Vec<Item> = sqlx::query_as(
-        "SELECT key, name, description, owner, kind, properties, lifecycle, missing
+        "SELECT key, workspace, name, description, owner, kind, properties, lifecycle, missing
          FROM item_view
          WHERE organisation_id = $1 AND ($2::text IS NULL OR owner = $2)
            AND ($3::text IS NULL
@@ -113,6 +121,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
            AND ($6::text IS NULL OR kind = $6)
            AND CASE WHEN $7::text IS NULL THEN lifecycle <> 'retired' ELSE lifecycle = $7 END
            AND ($8::text IS NULL OR properties ->> $8 = $9)
+           AND ($10::text IS NULL OR workspace_id = $10)
          ORDER BY key LIMIT $5",
     )
     .bind(&actor.organisation_id)
@@ -124,7 +133,8 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
     .bind(filter.lifecycle)
     .bind(property.map(|(name, _)| name))
     .bind(property.map(|(_, value)| value))
-    .fetch_all(pool)
+    .bind(workspace)
+    .fetch_all(&mut *connection)
     .await?;
     let more = items.len() as i64 > limit;
     items.truncate(limit as usize);
@@ -209,6 +219,10 @@ pub async fn get(
 #[derive(Deserialize, Serialize, Default, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SetByHand {
+    /// The key of a workspace. Left out keeps the item where it is, or for a new one
+    /// is the only workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
     /// The key of a team.
@@ -271,14 +285,38 @@ pub async fn save(
             ));
         }
     }
+    let organisation = &actor.organisation_id;
+    let at: Option<String> = sqlx::query_scalar(
+        "SELECT workspace_id FROM items WHERE organisation_id = $1 AND key = $2",
+    )
+    .bind(organisation)
+    .bind(key)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let asked = new.workspace.as_deref();
+    let workspace_id = match at {
+        None => {
+            workspaces::for_new(&mut transaction, organisation, asked)
+                .await?
+                .id
+        }
+        Some(at) => match asked {
+            None => at,
+            Some(asked) => workspaces::move_to(&mut transaction, actor, &at, asked)
+                .await?
+                .map_or(at, |moved| moved.id),
+        },
+    };
     sqlx::query(
         "INSERT INTO items AS i
-            (organisation_id, key, by_hand, name, description, owner, kind, properties, lifecycle)
-         VALUES ($1, $2, true, $3, $4, $5, $6, $7, $8)
+            (organisation_id, key, by_hand, name, description, owner, kind, properties, lifecycle,
+             workspace_id)
+         VALUES ($1, $2, true, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (organisation_id, key) DO UPDATE
          SET by_hand = true, name = excluded.name, description = excluded.description,
              owner = excluded.owner, kind = excluded.kind, properties = excluded.properties,
-             lifecycle = excluded.lifecycle, version = i.version + 1",
+             lifecycle = excluded.lifecycle, workspace_id = excluded.workspace_id,
+             version = i.version + 1",
     )
     .bind(&actor.organisation_id)
     .bind(key)
@@ -288,6 +326,7 @@ pub async fn save(
     .bind(&new.kind)
     .bind(sqlx::types::Json(&new.properties))
     .bind(&lifecycle)
+    .bind(&workspace_id)
     .execute(&mut *transaction)
     .await?;
     let (item, version) = read(&mut transaction, &actor.organisation_id, key)
@@ -529,6 +568,7 @@ pub struct Reach {
 #[derive(Serialize)]
 pub struct Reached {
     pub key: String,
+    pub workspace: String,
     pub kind: String,
     pub depth: u32,
     pub owner: Option<String>,
@@ -585,16 +625,16 @@ pub async fn impact(
     let depth = reach.depth.unwrap_or(3).clamp(1, 20);
     let found = affected(&relations, &retired, key, reach.direction, depth);
     let keys: Vec<&str> = found.iter().map(|item| item.key.as_str()).collect();
-    let known: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT key, kind, owner FROM item_view WHERE organisation_id = $1 AND key = ANY($2)",
+    let known: Vec<(String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT key, kind, owner, workspace FROM item_view WHERE organisation_id = $1 AND key = ANY($2)",
     )
     .bind(&actor.organisation_id)
     .bind(&keys)
     .fetch_all(&mut *connection)
     .await?;
-    let known: HashMap<String, (String, Option<String>)> = known
+    let known: HashMap<String, (String, Option<String>, String)> = known
         .into_iter()
-        .map(|(key, kind, owner)| (key, (kind, owner)))
+        .map(|(key, kind, owner, workspace)| (key, (kind, owner, workspace)))
         .collect();
     let items = found
         .into_iter()
@@ -604,9 +644,10 @@ pub async fn impact(
                  depth,
                  known_from,
              }| {
-                let (kind, owner) = known.get(&key)?.clone();
+                let (kind, owner, workspace) = known.get(&key)?.clone();
                 Some(Reached {
                     key,
+                    workspace,
                     kind,
                     depth,
                     owner,
@@ -620,6 +661,8 @@ pub async fn impact(
 
 #[derive(Deserialize)]
 pub struct Sync {
+    /// For new items. An item can name its own.
+    workspace: Option<String>,
     items: Vec<Synced>,
 }
 
@@ -628,6 +671,8 @@ pub struct Sync {
 #[derive(Deserialize)]
 pub struct Synced {
     pub key: String,
+    /// Only used when the item is new.
+    pub workspace: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
     pub owner: Option<String>,
@@ -649,9 +694,9 @@ pub async fn put_source(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(source): Path<String>,
-    Body(Sync { items }): Body<Sync>,
+    Body(Sync { workspace, items }): Body<Sync>,
 ) -> Result<Json<Value>, ApiError> {
-    let result = sync(&pool, &actor, &source, "item", items, |result| {
+    let result = sync(&pool, &actor, &source, "item", workspace, items, |result| {
         json!({
             "synced": result.synced,
             "missing": result.missing,
@@ -671,6 +716,7 @@ pub async fn sync(
     actor: &Actor,
     source: &str,
     what: &str,
+    workspace: Option<String>,
     mut items: Vec<Synced>,
     answer: impl FnOnce(SyncResult) -> Value,
 ) -> Result<Value, ApiError> {
@@ -730,13 +776,18 @@ pub async fn sync(
         .map(|i| Value::Object(i.properties.clone().unwrap_or_default()))
         .collect();
 
+    let asked = workspace.as_deref();
+    let (new, workspaces) =
+        workspaces_of_new(&mut transaction, &actor.organisation_id, asked, &items).await?;
     sqlx::query(
-        "INSERT INTO items (organisation_id, key, by_hand)
-         SELECT $1, key, false FROM unnest($2::text[]) AS key
+        "INSERT INTO items (organisation_id, key, by_hand, workspace_id)
+         SELECT $1, key, false, workspace_id
+         FROM unnest($2::text[], $3::text[]) AS new (key, workspace_id)
          ON CONFLICT (organisation_id, key) DO NOTHING",
     )
     .bind(&actor.organisation_id)
-    .bind(&keys)
+    .bind(&new)
+    .bind(&workspaces)
     .execute(&mut *transaction)
     .await?;
     let missing: Vec<String> = sqlx::query_scalar(
@@ -810,6 +861,45 @@ pub async fn sync(
     Ok(result)
 }
 
+/// The keys that are not items yet, and the id of the workspace of each. Where an item
+/// is already stays, whatever a source says.
+async fn workspaces_of_new(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    of_sync: Option<&str>,
+    items: &[Synced],
+) -> Result<(Vec<String>, Vec<String>), ApiError> {
+    let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+    let known: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM items WHERE organisation_id = $1 AND key = ANY($2)")
+            .bind(organisation_id)
+            .bind(&keys)
+            .fetch_all(&mut *connection)
+            .await?;
+    let known: HashSet<String> = known.into_iter().collect();
+    let mut found: HashMap<Option<&str>, String> = HashMap::new();
+    let (mut new, mut ids) = (Vec::new(), Vec::new());
+    for item in items.iter().filter(|item| !known.contains(&item.key)) {
+        let asked = item.workspace.as_deref().or(of_sync);
+        let id = match found.get(&asked) {
+            Some(id) => id.clone(),
+            None => {
+                let workspace = workspaces::for_new(connection, organisation_id, asked)
+                    .await
+                    .map_err(|error| ApiError {
+                        title: format!("{}: {}", item.key, error.title),
+                        ..error
+                    })?;
+                found.insert(asked, workspace.id.clone());
+                workspace.id
+            }
+        };
+        new.push(item.key.clone());
+        ids.push(id);
+    }
+    Ok((new, ids))
+}
+
 pub async fn read(
     connection: &mut PgConnection,
     organisation_id: &str,
@@ -855,6 +945,8 @@ pub async fn set_by_hand(
     .fetch_optional(connection)
     .await?;
     Ok(row.map_or_else(SetByHand::default, |row| SetByHand {
+        // Not sent back: leaving it out keeps the item where it is.
+        workspace: None,
         name: row.name,
         description: row.description,
         owner: row.owner,

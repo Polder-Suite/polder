@@ -4,10 +4,10 @@ import { KindTag, LoadMore } from '../parts';
 
 export function HomePage({ space }: { space: Space }) {
   const { can } = useSession();
-  const list = usePaged<Summary>(can('pages:read') ? `/v1/pages?space=${encodeURIComponent(space.key)}` : null);
+  const list = usePaged<Summary>(can('pages:read') ? `/v1/pages?workspace=${encodeURIComponent(space.key)}` : null);
   return (
     <>
-      <PageHeader title={space.name}>{space.description ?? undefined}</PageHeader>
+      <PageHeader title={space.name} />
       {!can('pages:read') ? (
         <EmptyState title="You cannot read pages">Ask someone who manages accounts for access.</EmptyState>
       ) : (
@@ -15,10 +15,10 @@ export function HomePage({ space }: { space: Space }) {
           {(pages) =>
             pages.length === 0 ? (
               <EmptyState
-                title="This space has no pages yet"
+                title="This workspace has no pages yet"
                 action={
-                  can('pages:write') && (
-                    <LinkButton size="large" href={`/new?space=${encodeURIComponent(space.key)}`}>
+                  can('pages:write') && !space.archived && (
+                    <LinkButton size="large" href={`/new?workspace=${encodeURIComponent(space.key)}`}>
                       Write the first page
                     </LinkButton>
                   )

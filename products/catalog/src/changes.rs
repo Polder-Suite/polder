@@ -9,7 +9,7 @@ use polder_core::{
     auth::Actor,
     error::ApiError,
     http::{Body, Query},
-    id,
+    id, workspaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -25,10 +25,22 @@ pub struct Change {
     pub id: String,
     /// The key of the item, which can also be of another kind.
     pub service: String,
+    /// The key of the workspace of that item.
+    pub workspace: String,
     pub at: DateTime<Utc>,
     pub title: String,
     pub version: Option<String>,
     pub url: Option<String>,
+}
+
+/// The columns of a change.
+macro_rules! change {
+    () => {
+        "id, service, at, title, version, url,
+         (SELECT w.key FROM items i JOIN workspaces w ON w.id = i.workspace_id
+          WHERE i.organisation_id = changes.organisation_id AND i.key = changes.service)
+             AS workspace"
+    };
 }
 
 #[derive(Deserialize)]
@@ -76,12 +88,13 @@ async fn record(
     actor.require("changes:write")?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let change: Option<Change> = sqlx::query_as(
+    let change: Option<Change> = sqlx::query_as(concat!(
         "INSERT INTO changes (id, organisation_id, service, at, title, version, url)
          SELECT $1, organisation_id, key, $4, $5, $6, $7 FROM item_view
          WHERE organisation_id = $2 AND key = $3 AND ($8::text IS NULL OR kind = $8)
-         RETURNING id, service, at, title, version, url",
-    )
+         RETURNING ",
+        change!()
+    ))
     .bind(id::new("chg"))
     .bind(&actor.organisation_id)
     .bind(item)
@@ -112,6 +125,8 @@ pub struct Filter {
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
     pub service: Option<String>,
+    /// The key of a workspace.
+    pub workspace: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<String>,
 }
@@ -128,21 +143,29 @@ pub async fn list(
 pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<Change>, ApiError> {
     actor.require("services:read")?;
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
-    let mut items: Vec<Change> = sqlx::query_as(
-        "SELECT id, service, at, title, version, url FROM changes
+    let mut connection = pool.acquire().await?;
+    let asked = filter.workspace.as_deref();
+    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let mut items: Vec<Change> = sqlx::query_as(concat!(
+        "SELECT ",
+        change!(),
+        " FROM changes
          WHERE organisation_id = $1 AND ($2::timestamptz IS NULL OR at >= $2)
            AND ($3::timestamptz IS NULL OR at <= $3) AND ($4::text IS NULL OR service = $4)
            AND ($5::text IS NULL OR (at, id) <
                 (SELECT at, id FROM changes WHERE organisation_id = $1 AND id = $5))
-         ORDER BY at DESC, id DESC LIMIT $6",
-    )
+           AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM items i
+                WHERE i.organisation_id = $1 AND i.key = changes.service AND i.workspace_id = $7))
+         ORDER BY at DESC, id DESC LIMIT $6"
+    ))
     .bind(&actor.organisation_id)
     .bind(filter.since)
     .bind(filter.until)
     .bind(filter.service)
     .bind(filter.cursor)
     .bind(limit + 1)
-    .fetch_all(pool)
+    .bind(workspace)
+    .fetch_all(&mut *connection)
     .await?;
     let more = items.len() as i64 > limit;
     items.truncate(limit as usize);

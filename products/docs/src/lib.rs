@@ -19,7 +19,7 @@ use polder_core::{
 use rust_embed::RustEmbed;
 use sqlx::PgPool;
 
-use crate::api::{pages, revisions, search, spaces, suggestions};
+use crate::api::{pages, revisions, search, suggestions, workspaces};
 
 /// Read from disk in a debug build, and part of the program in a release build.
 #[derive(RustEmbed)]
@@ -46,9 +46,11 @@ pub const PRODUCT: Product = Product {
 
 pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     let api = Router::new()
-        .route("/spaces", get(spaces::list))
-        .route("/spaces/{key}", get(spaces::get).put(spaces::put))
-        .route("/spaces/{key}/tree", get(spaces::tree))
+        .route("/tree", get(workspaces::tree))
+        .route(
+            "/workspaces/{key}/settings",
+            get(workspaces::get_settings).put(workspaces::put_settings),
+        )
         .route("/pages", get(pages::list).post(pages::post))
         .route("/pages/{id}", get(pages::get).patch(pages::patch))
         .route("/pages/{id}/archive", post(pages::archive))

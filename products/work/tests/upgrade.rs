@@ -43,6 +43,9 @@ async fn what_was_there_before_organisations_stays_and_works(pool: PgPool) {
     assert_organisation_kept(&PRODUCT, &api).await;
     let item = read(&api, "/v1/items/PAY-1").await;
     assert_eq!(item["title"], "Pay by card");
+    assert_eq!(item["workspace"], "general");
+    let projects = read(&api, "/v1/projects?workspace=general").await;
+    assert_eq!(projects["items"][0]["workspace"], "general");
     let comments = read(&api, "/v1/items/PAY-1/comments").await;
     assert_eq!(comments["items"][0]["text"], "First");
     let history = read(&api, "/v1/items/PAY-1/history").await;

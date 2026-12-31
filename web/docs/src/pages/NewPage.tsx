@@ -35,9 +35,9 @@ export function NewPage({ space }: { space: Space }) {
   }
   return (
     <>
-      <PageHeader title="New page">In the space {space.name}.</PageHeader>
+      <PageHeader title="New page">In the workspace {space.name}.</PageHeader>
       {found && (
-        <Banner tone="progress" title="You have an unsaved new page in this space.">
+        <Banner tone="progress" title="You have an unsaved new page in this workspace.">
           <div className="pl-row">
             <Button
               onClick={() => {
@@ -98,7 +98,7 @@ function Writer({ space, tree, parent, storeKey, start }: {
     const under = draft.value('parent');
     const position = Number(draft.value('position'));
     const body = {
-      space,
+      workspace: space,
       title: draft.value('title').trim(),
       body: draft.value('body'),
       kind: draft.value('kind'),

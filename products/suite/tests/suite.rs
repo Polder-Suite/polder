@@ -353,3 +353,66 @@ async fn a_database_that_does_not_work_stops_only_its_product(database: PgPool) 
     }
     panic!("Docs did not come back");
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_workspace_made_in_hub_is_used_in_a_product(database: PgPool) {
+    let (github, app) = GitHub::start().await;
+    let suite = start(schemas(&database, &[]).await, app);
+    let router = &suite.router;
+    health_becomes(router, StatusCode::OK).await;
+
+    let mut noor = Browser::default();
+    noor.sign_up(router, &github, "noor").await;
+    noor.sign_in(router, "work").await;
+    let general = noor
+        .ok(
+            router,
+            "PUT",
+            "/work/v1/projects/PAY",
+            json!({ "name": "Payments" }),
+        )
+        .await;
+    assert_eq!(general["workspace"], "general");
+
+    let web = json!({ "name": "Website" });
+    noor.ok(router, "PUT", "/v1/workspaces/web", web).await;
+    let refreshed = noor
+        .ok(router, "POST", "/work/v1/hub/refresh", json!({}))
+        .await;
+    assert_eq!(refreshed, json!({ "refreshed": true }));
+    let listed = noor
+        .ok(router, "GET", "/work/v1/workspaces", Value::Null)
+        .await;
+    assert_eq!(listed["items"][1]["key"], "web", "{listed}");
+
+    // Now there are two, so something new has to say which.
+    let new = json!({ "name": "Shop" });
+    let refused = noor.send(router, "PUT", "/work/v1/projects/WEB", new).await;
+    assert_eq!(
+        refused.body["code"], "workspace_required",
+        "{}",
+        refused.body
+    );
+    let new = json!({ "name": "Shop", "workspace": "web" });
+    noor.ok(router, "PUT", "/work/v1/projects/WEB", new).await;
+    let item = json!({ "project": "WEB", "title": "Page" });
+    let made = noor
+        .ok(router, "POST", "/work/v1/items", item.clone())
+        .await;
+    assert_eq!(made["workspace"], "web");
+
+    noor.ok(router, "POST", "/v1/workspaces/web/archive", json!({}))
+        .await;
+    noor.ok(router, "POST", "/work/v1/hub/refresh", json!({}))
+        .await;
+    let refused = noor.send(router, "POST", "/work/v1/items", item).await;
+    assert_eq!(
+        refused.body["code"], "workspace_archived",
+        "{}",
+        refused.body
+    );
+    let kept = noor
+        .ok(router, "GET", "/work/v1/items/WEB-1", Value::Null)
+        .await;
+    assert_eq!(kept["workspace"], "web");
+}

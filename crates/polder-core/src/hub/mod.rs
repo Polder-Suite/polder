@@ -15,26 +15,31 @@ pub use outgoing::call;
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use axum::Router;
+use axum::{Extension, Json, Router, extract::State, routing::post};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgExecutor, PgPool};
+use tracing::Instrument;
 
 use self::outgoing::{Caller, Failure};
 use crate::{
     audit,
+    auth::Actor,
     config::{SuiteSecret, is_protected},
     error::ApiError,
     sign_in::SignIn,
+    workspaces::{self, FromHub},
 };
 
 const NAME: &str = "Polder Hub";
 const BLOCKED_CHECK_START_SECONDS: u64 = 10;
 const BLOCKED_CHECK_EVERY_SECONDS: u64 = 120;
+/// How long a browser waits for the copy of the workspaces. It goes on after that.
+const REFRESH_WAIT: Duration = Duration::from_secs(3);
 
 /// Need a session or a token.
 pub(crate) fn routes() -> Router<PgPool> {
-    access::routes()
+    access::routes().route("/hub/refresh", post(post_refresh))
 }
 
 /// For someone who is not signed in yet.
@@ -242,8 +247,96 @@ async fn apply_blocked(
     Ok(newly_blocked)
 }
 
-/// Polls Hub in the background so blocked people lose access here without blocking product work.
-pub(crate) async fn watch_blocked(pool: PgPool, sign_in: Arc<SignIn>) {
+#[derive(Deserialize)]
+struct HubWorkspaces {
+    workspaces: Vec<FromHub>,
+}
+
+/// Copies the workspaces of Hub. Does nothing if Hub is unreachable, refuses the secret,
+/// or returns an empty list. Returns how many changed.
+pub async fn copy_workspaces(
+    pool: &PgPool,
+    address: &str,
+    secret: &SuiteSecret,
+) -> Result<usize, String> {
+    let caller = Caller::new(address).map_err(|e| e.to_string())?;
+    apply_workspaces(pool, workspaces_in_hub(caller, secret).await).await
+}
+
+async fn workspaces_in_hub(caller: Caller, secret: &SuiteSecret) -> Result<Vec<FromHub>, Failure> {
+    let found: HubWorkspaces = caller.get("/v1/suite/workspaces", secret.reveal()).await?;
+    Ok(found.workspaces)
+}
+
+async fn apply_workspaces(
+    pool: &PgPool,
+    found: Result<Vec<FromHub>, Failure>,
+) -> Result<usize, String> {
+    let found = found.map_err(|e| e.to_string())?;
+    if found.is_empty() {
+        tracing::warn!("Polder Hub returned no workspaces; keeping what is here");
+        return Ok(0);
+    }
+    workspaces::copy(pool, &found)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Asks Hub for the workspaces once. A failure only goes to the log.
+async fn copy_now(pool: &PgPool, sign_in: &SignIn) -> bool {
+    let Ok(hub) = Hub::of(sign_in) else {
+        return false;
+    };
+    let found = match hub.caller() {
+        Ok(caller) => workspaces_in_hub(caller, hub.secret).await,
+        Err(failure) => Err(failure),
+    };
+    match apply_workspaces(pool, found).await {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(%error, "Could not copy the workspaces of Polder Hub");
+            false
+        }
+    }
+}
+
+/// Copies the workspaces now, one copy at a time, and waits only briefly for it. Says
+/// whether the copy was done in that time.
+async fn refresh(pool: PgPool, sign_in: Arc<SignIn>) -> bool {
+    let running = sign_in.refreshing.clone();
+    let copy = async move {
+        match running.clone().try_lock_owned() {
+            Ok(mut done) => {
+                // On its own, so that it goes on when nobody waits anymore.
+                let task = async move {
+                    *done = copy_now(&pool, &sign_in).await;
+                    *done
+                };
+                tokio::spawn(task.in_current_span()).await.unwrap_or(false)
+            }
+            // Someone else asks Hub already, and their answer is ours.
+            Err(_) => *running.lock().await,
+        }
+    };
+    tokio::time::timeout(REFRESH_WAIT, copy)
+        .await
+        .unwrap_or(false)
+}
+
+/// For the screens when they open, so that a new workspace shows up straight away.
+async fn post_refresh(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    actor: Actor,
+) -> Result<Json<Value>, ApiError> {
+    actor.require_session("Only a person who is signed in can ask Hub for news")?;
+    let refreshed = refresh(pool, sign_in).await;
+    Ok(Json(json!({ "refreshed": refreshed })))
+}
+
+/// Polls Hub in the background, so that blocked people lose access here and workspaces
+/// stay the same, without blocking product work.
+pub(crate) async fn watch(pool: PgPool, sign_in: Arc<SignIn>) {
     let Ok(hub) = Hub::of(&sign_in) else {
         return;
     };
@@ -258,5 +351,7 @@ pub(crate) async fn watch_blocked(pool: PgPool, sign_in: Arc<SignIn>) {
         if let Err(error) = apply_blocked(&pool, found).await {
             tracing::warn!(%error, "Could not check blocked people in Polder Hub");
         }
+        let mut done = sign_in.refreshing.lock().await;
+        *done = copy_now(&pool, &sign_in).await;
     }
 }
