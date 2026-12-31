@@ -523,7 +523,7 @@ Added while building:
 - **Sizes:** title 200 characters, description 50,000, comment 20,000, 20 services. A request is at most 2 MB.
 - **`what_is_next`** gives at most 5 items for a person: their own in `doing`, then their `todo`, then unassigned `todo` in an active cycle. Within each, by priority, then the active cycle, then age.
 - **`create_work` returns `looks_like`:** up to 5 open items of the same project that share at least half of the words of the title. Words are compared by their English stem, with the full text search in Postgres.
-- **Not built yet:** parents, links, and the screens.
+- **Not built yet:** parents and links.
 
 ## Docs
 

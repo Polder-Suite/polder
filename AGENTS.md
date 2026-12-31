@@ -1,6 +1,6 @@
 # Polder Suite: rules for coding agents
 
-Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Each product works alone or with the others: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services, teams, dependencies and changes. Work has projects, items, boards and cycles, with an API and MCP tools but no screens yet. Docs does not exist yet.
+Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Each product works alone or with the others: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services, teams, dependencies and changes. Work has projects, items, boards and cycles. Docs does not exist yet.
 
 ## Layout
 
