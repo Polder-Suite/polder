@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/header-dark.png">
-  <img src="assets/header-light.png" alt="Polder Suite, with the screens of On-call and Catalog">
+  <img src="assets/header-light.png" alt="Polder Suite: On-call, Catalog, Work, Docs and Chat. With the screens of On-call and Catalog.">
 </picture>
 
 # Polder Suite
@@ -18,6 +18,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 | **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
 | **Work** | Tasks, bugs and sprints | API and MCP tools run, screens are being built |
 | **Docs** | Pages and runbooks | Planned |
+| **Chat** | Team rooms, and a room for every incident | Planned |
 
 ## How it works
 
