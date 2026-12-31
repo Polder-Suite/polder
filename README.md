@@ -1,21 +1,59 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/header-dark.png">
+  <img src="assets/header-light.png" alt="Polder Suite, with the screens of On-call and Catalog">
+</picture>
 
 # Polder Suite
 
-A self-hostable suite for teams that build and run software. It is in an early stage. On-call and Catalog run and have screens, but On-call does not deliver pages yet: it sends no messages and makes no calls.
+Polder Suite is a set of tools for teams that build and run software. You host it yourself. Each product works alone or together with the others.
 
-## Development
+> [!WARNING]
+> This is an early version. On-call decides who must be paged and shows it on screen, but it does not send messages or make calls yet. Do not rely on it for real alerts.
 
-You need [Rust](https://rustup.rs), [just](https://just.systems), [Node](https://nodejs.org) 20.10 or newer and Docker. On Windows you also need the Visual Studio C++ build tools with a Windows SDK.
+## Products
+
+| Product | What it does | Status |
+| --- | --- | --- |
+| **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
+| **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
+| **Work** | Tasks, bugs and sprints | Being built |
+| **Docs** | Pages and runbooks | Planned |
+
+## How it works
+
+- **One program and one Postgres database per product.** There is no central service.
+- **Everything goes through a public API.** The screens use the same calls as your own scripts.
+- **AI agents can help through MCP.** An agent acts for a person, and cannot do things such as declare a serious incident or change a schedule.
+- **Every change is logged,** with who made it.
+
+The [API design](docs/api-design.md) describes the calls and the choices behind them.
+
+## Get started
+
+There is no installer yet, so you run it from the source. You need:
+
+- [Rust](https://rustup.rs) and [just](https://just.systems)
+- [Node](https://nodejs.org) 20.10 or newer
+- Docker, or [your own Postgres](#without-docker)
+- On Windows also the Visual Studio C++ build tools with a Windows SDK
 
 ```
 just setup
-just check
-just test
 just run on-call
 ```
 
-`just setup` writes a database URL and a port for every product to `.env`. While a product runs, `/health` on its port answers with `{"status":"ok"}`.
+Open the address that the program prints. It asks for the setup code from the same output, and then you make your account. `just run catalog` starts Catalog in the same way.
+
+## Development
+
+| Command | What it does |
+| --- | --- |
+| `just setup` | Makes a database and picks a port for every product, and writes them to `.env` |
+| `just check` | Checks formatting, lints and types |
+| `just test` | Builds the screens and runs all tests |
+| `just run on-call` | Builds the screens of a product and starts it |
+
+While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGENTS.md](AGENTS.md) explains the layout of the code and the rules for changes.
 
 ### Open the screens
 
@@ -44,13 +82,13 @@ It is a scheme and a host, with a port if there is one, and no path. Every produ
 
 ### Try the API
 
-There are two products so far: `on-call` and `catalog`. Make a token for one of them. This also creates the workspace and the person:
+Make a token for `on-call` or `catalog`. This also creates the workspace and the person:
 
 ```
 just run on-call token acme person noor all
 ```
 
-Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. `docs/api-design.md` describes the calls. The same token works for MCP on `/mcp`.
+Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp`.
 
 A token like this is also the way back in when the only person with an account forgot the password. Make one for that person and ask for a link:
 
@@ -59,8 +97,6 @@ curl -X PUT http://{address}/v1/people/noor/sign-in-link -H "Authorization: Bear
 ```
 
 Then open `http://{address}/set-password#{secret}` with the secret from the answer.
-
-On-call decides who must be paged and stores that, but does not send messages or make calls yet.
 
 ### Without Docker
 
