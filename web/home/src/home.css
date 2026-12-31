@@ -6,14 +6,16 @@
 }
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#fff, #101022);
-  --soft: light-dark(#f4f5fa, #18182f);
+  --bg: light-dark(#e2ebff, #101022);
+  /* What the pale tints of the sections are mixed with. */
+  --paper: light-dark(#fff, #101022);
+  --soft: light-dark(#f8e3ee, #18182f);
   --card: light-dark(#fff, #20203b);
-  --line: light-dark(#dddfea, #35355a);
+  --line: light-dark(#c3c7df, #35355a);
   --edge: light-dark(#75789a, #8387ae);
   --ink: light-dark(#0b0b45, #eeeefa);
-  --mute: light-dark(#555879, #adb0ce);
-  --act: light-dark(#0863eb, #78adff);
+  --mute: light-dark(#4b4e70, #adb0ce);
+  --act: light-dark(#0756cf, #78adff);
   --onact: light-dark(#fff, #0b0b2a);
   --deep: light-dark(#0b0b45, #18182f);
   --blue: #0a6eff;
@@ -30,11 +32,16 @@
   box-sizing: border-box;
   min-width: 0;
 }
+/*
+ * Nothing may make the page wider than the screen. With a value on `html`, the one on `body` stays on `body`,
+ * which WebKit needs. `clip` leaves sticky scenes and scroll timelines working, `hidden` would not.
+ */
 html {
+  background: var(--bg);
+  overflow-x: clip;
 }
 body {
   margin: 0;
-  background: var(--bg);
   color: var(--ink);
   font:
     17px/1.55 Figtree,
@@ -88,6 +95,7 @@ a {
   padding: 0 20px;
   border-radius: 8px;
   border: 1px solid var(--edge);
+  background: light-dark(var(--card), transparent);
   font-weight: 600;
   text-decoration: none;
 }
@@ -371,7 +379,7 @@ a {
   align-items: center;
   border-radius: 44px 44px 0 0;
   box-shadow: 0 -16px 60px rgba(11, 11, 69, 0.16);
-  background: color-mix(in oklab, var(--c) 13%, var(--bg));
+  background: color-mix(in oklab, var(--c) 13%, var(--paper));
 }
 .pr article:nth-child(even) .scene {
   grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
@@ -396,7 +404,7 @@ a {
   width: 26%;
   aspect-ratio: 1;
   border-radius: 100% 0 100% 0;
-  background: color-mix(in oklab, var(--c) 45%, var(--bg));
+  background: color-mix(in oklab, var(--c) 45%, var(--paper));
 }
 .pr article:nth-child(even) .scene::before {
   inset: 14% 54% -30% -8%;
@@ -521,7 +529,7 @@ a {
 .vs td:last-child,
 .vs th:last-child {
   padding-left: 24px;
-  background: var(--b1);
+  background: light-dark(var(--card), var(--b1));
   color: var(--b3);
   font-weight: 600;
 }
@@ -910,6 +918,10 @@ a {
   margin-top: 16px;
   color: var(--mute);
 }
+/* The fields come in wider than the screen. */
+.fields {
+  overflow: clip;
+}
 .land {
   display: block;
   width: 100%;
@@ -1003,6 +1015,10 @@ symbol {
 .why {
   --s1: #0e9a59;
   --s2: #e8620a;
+}
+/* In the light theme each has its own pale ground, as strong as the product scenes. */
+:is(.sw, .ev, .fq, .why) {
+  background: light-dark(color-mix(in oklab, var(--s1) 13%, var(--paper)), transparent);
 }
 
 /*

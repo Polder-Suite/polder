@@ -132,3 +132,7 @@ test('a link jumps to its part, and does nothing when you are already there', ()
   chat.click();
   expect(scrollTo).toHaveBeenCalledOnce();
 });
+
+test('the fields at the bottom, which come in wider than the screen, are clipped', () => {
+  expect(document.querySelector('.fields > .land')).not.toBeNull();
+});
