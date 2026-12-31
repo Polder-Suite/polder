@@ -321,7 +321,8 @@ async fn a_database_that_does_not_work_stops_only_its_product(database: PgPool) 
     let mut noor = Browser::default();
     for _ in 0..600 {
         let health = get(router, "/health").await.body;
-        if health["products"]["on-call"] == "ok" && health["products"]["hub"] == "ok" {
+        let is_ok = |id: &str| health["products"][id] == "ok";
+        if ["hub", "on-call", "work"].into_iter().all(is_ok) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
