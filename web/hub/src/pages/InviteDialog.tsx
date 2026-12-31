@@ -67,8 +67,8 @@ export function InviteDialog({
 
   function makeLink(event: FormEvent) {
     event.preventDefault();
-    // An account that exists keeps what it may do, so the choice does not matter then.
-    const permissions = choices[choice]!.permissions(own);
+    // An account that exists keeps what it may do, so there is nothing to send then.
+    const permissions = hasAccount ? undefined : choices[choice]!.permissions(own);
     void run(async () => setLink(await api.put<NewLink>(path, { permissions })));
   }
 

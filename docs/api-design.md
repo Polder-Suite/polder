@@ -94,7 +94,7 @@ Calls on Polder Hub:
 | `POST /v1/github/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. |
 | `GET /v1/session/workspaces` | The workspaces of your GitHub account, with `name` and `current`. Needs a browser session. |
 | `PUT /v1/session/workspace` | Ends this session and starts one in the workspace with the name in `workspace`. Needs a browser session. |
-| `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked GitHub account, with `permissions`, and returns the secret of the link once. `has_account` otherwise. A person who has an account keeps its permissions, and the maker needs those too. |
+| `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked GitHub account, with `permissions`, and returns the secret of the link once. `has_account` otherwise. A person who has an account keeps its permissions: `permissions` can be left out, and the maker needs those of the account. |
 | `GET /v1/people/without-github` | Lists who has an account and no linked GitHub account, and so cannot log in |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open invitation |
 | `POST /v1/sign-in-links/look-up` | Shows which person and workspace an invitation is for. Needs no token. |
@@ -118,7 +118,7 @@ Calls on Polder Hub:
 - **An account without a linked GitHub account,** from before GitHub was the only way in, cannot log in. An invitation links one. Whoever runs Hub can print such a link for someone with all permissions with `polder-hub sign-in <key> [workspace]`. It is valid for a few minutes.
 - **Blocking someone** also deletes the open links that they made.
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
-- **If nobody can log in to Hub,** an operator can run `polder-hub token` for a person with all permissions, and invite a new person with that token. Hub itself has no `sign-in` command.
+- **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [workspace]` for someone with all permissions and no linked GitHub account. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
 - **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
 - **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the workspace. A personal or agent token never does more than the account of its person. Taking away someone's access revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.

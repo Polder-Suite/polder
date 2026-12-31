@@ -122,7 +122,7 @@ describe('Sign-in of people in Hub', () => {
     expect(screen.queryByLabelText('What can Eva Smit do?')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     await screen.findByLabelText('Link');
-    expect(calls.some((call) => call.method === 'PUT')).toBe(true);
+    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({});
   });
 
   it('blocks and unblocks someone after confirmation', async () => {

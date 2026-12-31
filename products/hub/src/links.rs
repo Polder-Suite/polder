@@ -102,7 +102,9 @@ async fn find_target(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewLink {
-    /// What a new account may do. An account that exists keeps what it may do.
+    /// What a new account may do. An account that exists keeps what it may do, so for one
+    /// this is ignored and can be left out.
+    #[serde(default)]
     permissions: Vec<String>,
 }
 
@@ -129,8 +131,14 @@ async fn make_link(
             "An invitation is only for someone who does not. Add a new person to invite.",
         ));
     }
-    let permissions = from_names(new.permissions, sign_in.product)?;
-    manager.require_covers(&permissions)?;
+    let permissions = if target.has_account {
+        // Nothing of the link counts. `find_target` checked what the account may do.
+        Some(Vec::new())
+    } else {
+        let permissions = from_names(new.permissions, sign_in.product)?;
+        manager.require_covers(&permissions)?;
+        permissions
+    };
     let secret = auth::new_secret()?;
     let expires_at: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO sign_in_links (person_id, hash, permissions, made_by, expires_at)

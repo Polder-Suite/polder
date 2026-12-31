@@ -127,6 +127,10 @@ async fn an_account_that_exists_gets_no_link(pool: PgPool) {
         };
         assert_eq!(answer.body["code"], code, "{}", answer.body);
     }
+    // Without its GitHub account it gets one, which needs no permissions: it keeps its own.
+    unlink(&site, "eva").await;
+    let answer = site.make_link(&noor, "eva", json!({})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
 }
 
 /// As after the update that removed passwords: an account with no GitHub account on it.
@@ -312,7 +316,7 @@ async fn nobody_reaches_more_permissions_than_they_have(pool: PgPool) {
 async fn a_link_says_what_is_wrong_with_it(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
     let answer = site.make_link(&noor, "eva", json!({})).await;
-    assert_code(&answer, StatusCode::UNPROCESSABLE_ENTITY, "invalid_body");
+    assert_code(&answer, StatusCode::BAD_REQUEST, "invalid_request");
     for body in [
         json!({ "permissions": [] }),
         json!({ "permissions": ["people:fly"] }),
@@ -427,4 +431,21 @@ async fn no_secret_is_stored_and_the_audit_log_says_who_did_what(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(details["permissions"], json!(["people:read"]));
+}
+
+/// Hub makes no such link, so this is one that was there when the account got GitHub.
+#[sqlx::test(migrations = false)]
+async fn a_link_for_someone_with_github_links_nothing(pool: PgPool) {
+    let (site, noor) = Site::with_people(pool).await;
+    site.join(&noor, "eva", &["people:read"]).await;
+    sqlx::query(
+        "INSERT INTO sign_in_links (person_id, hash, permissions, made_by, expires_at)
+         SELECT p.id, $1, '{}', p.id, now() + interval '1 day' FROM people p WHERE p.key = 'eva'",
+    )
+    .bind(polder_core::auth::hash("a-secret"))
+    .execute(&site.pool)
+    .await
+    .unwrap();
+    let answer = site.accept("a-secret", "kim").await;
+    assert_code(&answer, StatusCode::NOT_FOUND, "not_found");
 }
