@@ -16,7 +16,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 | --- | --- | --- |
 | **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
 | **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
-| **Work** | Tasks, bugs and sprints | Being built |
+| **Work** | Tasks, bugs and sprints | API and MCP tools run, screens are being built |
 | **Docs** | Pages and runbooks | Planned |
 
 ## How it works
@@ -82,7 +82,7 @@ It is a scheme and a host, with a port if there is one, and no path. Every produ
 
 ### Try the API
 
-Make a token for `on-call` or `catalog`. This also creates the workspace and the person:
+Make a token for `on-call`, `catalog` or `work`. This also creates the workspace and the person:
 
 ```
 just run on-call token acme person noor all

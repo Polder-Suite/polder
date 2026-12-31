@@ -20,7 +20,7 @@ struct Product {
     database_suffix: &'static str,
 }
 
-const PRODUCTS: [Product; 2] = [
+const PRODUCTS: [Product; 3] = [
     Product {
         name: "on-call",
         prefix: "",
@@ -30,6 +30,11 @@ const PRODUCTS: [Product; 2] = [
         name: "catalog",
         prefix: "CATALOG_",
         database_suffix: "_catalog",
+    },
+    Product {
+        name: "work",
+        prefix: "WORK_",
+        database_suffix: "_work",
     },
 ];
 

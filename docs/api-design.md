@@ -478,6 +478,40 @@ POST /v1/items
 
 Needs approval: deleting an item, and changing more than 20 at once.
 
+Added while building:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/items/{key}` | Shows one item. The `ETag` goes into `If-Match`. |
+| `DELETE /v1/items/{key}` | Deletes an item and its comments. Its history stays. |
+| `GET /v1/items/{key}/comments` | Lists the comments, oldest first |
+| `GET /v1/items/{key}/history` | Shows who changed what, from what to what |
+| `GET /v1/projects` and `GET /v1/projects/{key}` | Reads the projects and their statuses |
+| `GET /v1/projects/{key}/board?cycle=` | Shows the statuses with their items in order |
+| `GET /v1/projects/{key}/cycles` and `GET /v1/projects/{key}/cycles/{id}` | Reads the cycles, latest start first |
+| `PATCH /v1/projects/{key}/cycles/{id}` | Changes a cycle |
+| `POST /v1/projects/{key}/cycles/{id}/start` | Makes it the active cycle |
+| `POST /v1/projects/{key}/cycles/{id}/complete` | Ends it and moves what is not done |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+
+- **A project key** is 2 to 10 capitals and digits, starts with a letter and never changes. Items count from 1 in each project, and a number is never used again.
+- **A new project has To do, In progress, In review and Done.** Every group keeps at least one status. Names are unique in a project, ignoring capitals.
+- **`PUT /v1/projects/{key}` takes `name` and `statuses`,** a list in board order of `{ "id", "name", "group" }`. With an `id` it is that status, so another name renames it and its items stay. Without an `id` it is the status that has that name now, if no other entry claims it by id, and otherwise a new one. A status that is left out is removed, and `status_in_use` refuses that while it has items. Without `statuses` only the name changes.
+- **A new item** needs `project` and `title`. It is a `task` with priority `medium` in the first `todo` status. `warnings` says what was filled in or missing.
+- **Work has no list of services.** `services` takes any key. A key that no other item has gets a warning, and one that cannot be a key is left out with a warning.
+- **`PATCH` changes `type`, `title`, `description`, `priority`, `assignee`, `services` and `cycle`.** The status changes with a move, or in a batch.
+- **A move** takes `status` (a name or id), and at most one of `after`, `before` and `position` (`first` or `last`). A new status without a place puts the card last. An `after` or `before` that is no longer in that column answers `not_in_that_status`: read the board again. A new place in the same column changes the history but not the `version`.
+- **Lists of items are newest first,** in the order they were made, and the cursor stays valid when items change or go. The board is in card order, with at most 100 cards per column (`limit`, up to 500), `total` and `more`. Its cards have no `description`.
+- **A batch** is `{ "operations": [ { "create": {...} }, { "update": { "key", "version", "status", ... } } ] }`. The error of the first operation that fails has its `index`, counted from 0, and nothing is saved.
+- **A cycle** is `planned`, `active` or `completed`, with at most one active per project. Only the active one can be completed, with `unfinished_to`: the id of a cycle that is not completed, or `backlog`. Unfinished means not in a `done` status. A completed cycle gets no items and cannot be changed.
+- **Until approvals exist,** agents cannot delete items, change more than 20 different items in one batch, or change projects and cycles. Creating does not count towards the 20.
+- **A service token** can create and comment, and nothing else that changes.
+- **Permissions:** `items:read`, `items:write` (also for comments), `projects:read` (also for cycles), `projects:write`, `people:read`, `people:write`, `accounts:write`. The board needs `items:read` and `projects:read`.
+- **Sizes:** title 200 characters, description 50,000, comment 20,000, 20 services. A request is at most 2 MB.
+- **`what_is_next`** gives at most 5 items for a person: their own in `doing`, then their `todo`, then unassigned `todo` in an active cycle. Within each, by priority, then the active cycle, then age.
+- **`create_work` returns `looks_like`:** up to 5 open items of the same project that share at least half of the words of the title. Words are compared by their English stem, with the full text search in Postgres.
+- **Not built yet:** parents, links, and the screens.
+
 ## Docs
 
 Docs stores pages that people edit in a rich editor and that machines read and write as Markdown.

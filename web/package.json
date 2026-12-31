@@ -8,7 +8,8 @@
   "workspaces": [
     "ui",
     "on-call",
-    "catalog"
+    "catalog",
+    "work"
   ],
   "scripts": {
     "typecheck": "node node_modules/typescript/bin/tsc",

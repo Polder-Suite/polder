@@ -1,6 +1,6 @@
 # Polder Suite: rules for coding agents
 
-Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Each product works alone or with the others: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services, teams, dependencies and changes. Work and Docs do not exist yet.
+Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Each product works alone or with the others: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services, teams, dependencies and changes. Work has projects, items, boards and cycles, with an API and MCP tools but no screens yet. Docs does not exist yet.
 
 ## Layout
 
@@ -9,6 +9,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `products/<name>`: one binary and one database per product.
 - `products/on-call/src/rotation.rs` and `escalation.rs`: the pure logic. `worker.rs` runs it, `api/` and `tools.rs` expose it.
 - `products/catalog/src/impact.rs`: the pure logic for what breaks if a service breaks.
+- `products/work/src/rank.rs`, `status.rs` and `next.rs`: the pure logic for the order on a board, the status rules and what to pick up next. `api/` and `tools.rs` expose it.
 - `web/<name>`: the screens of a product. What is built in `web/<name>/dist` is read from disk in a debug build and is part of the binary in a release build.
 - `xtask`: the logic behind the `just` commands.
 - `docs/api-design.md`: the API design for all products.
@@ -19,7 +20,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `just setup`: run once per clone or worktree. Needs Docker, or an existing Postgres in `POLDER_DEV_POSTGRES` (see `README.md`). Creates a database and picks a port for every product, written to `.env`. Run it again after a new product was added. Safe to run again.
 - `just check`: formatting and lints.
 - `just test`: all tests. Needs `just setup` first.
-- `just run on-call` or `just run catalog`: start a product on its address in `.env`. `just run catalog token ...` makes a token.
+- `just run on-call`, `just run catalog` or `just run work`: start a product on its address in `.env`. `just run catalog token ...` makes a token.
 
 `setup`, `check` and `test` print nothing on success. Use `cargo fmt --all` to fix formatting.
 If you run `cargo` directly, load `.env` yourself. Only `just` does it for you.
