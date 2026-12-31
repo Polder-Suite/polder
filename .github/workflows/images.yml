@@ -44,7 +44,7 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for product in on-call catalog work docs hub; do
+          for product in on-call catalog work docs hub suite; do
             image="ghcr.io/polder-suite/polder-$product"
             # GitHub can refuse the first push of a new image, and accept the next one.
             for wait in 10 20 40 0; do

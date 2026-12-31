@@ -1,4 +1,4 @@
-# Builds the images of all products at once: docker buildx bake
+# Builds all images at once: docker buildx bake
 variable "REGISTRY" {
   default = "ghcr.io/polder-suite"
 }
@@ -16,7 +16,7 @@ group "default" {
 target "product" {
   name = product
   matrix = {
-    product = ["on-call", "catalog", "work", "docs", "hub"]
+    product = ["on-call", "catalog", "work", "docs", "hub", "suite"]
   }
   args = {
     PRODUCT = product

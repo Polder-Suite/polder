@@ -1,5 +1,6 @@
-# One image per product. Choose it with PRODUCT: on-call, catalog, work, docs or hub.
-#   docker build --build-arg PRODUCT=on-call --tag polder-on-call .
+# One image per product, and one that runs them all. Choose it with PRODUCT: on-call,
+# catalog, work, docs, hub or suite.
+#   docker build --build-arg PRODUCT=suite --tag polder-suite .
 
 FROM oven/bun:1.5.0-slim AS web
 WORKDIR /src/web
@@ -17,10 +18,10 @@ COPY products/ products/
 COPY xtask/ xtask/
 # A release build puts the screens inside the program.
 COPY --from=web /src/web/ web/
-# All products in one step, so that the images share this work.
+# All programs in one step, so that the images share this work.
 RUN cargo build --release --locked \
     --package polder-on-call --package polder-catalog --package polder-work --package polder-docs \
-    --package polder-hub
+    --package polder-hub --package polder-suite
 
 FROM debian:trixie-slim
 # A product calls Polder Hub over https, and checks it with these certificates.
