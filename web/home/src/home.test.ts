@@ -94,8 +94,7 @@ test('the bar shows where you are, and hides at the top', async () => {
   scrollToPart('chat');
   await vi.waitFor(() => expect(current()).toBe('Chat'));
   expect(bar?.hasAttribute('inert')).toBe(false);
-  // The second scene of On-call.
-  scrollToPart('incidents');
+  scrollToPart('oncall');
   await vi.waitFor(() => expect(current()).toBe('On-call'));
   scrollToPart('hosting');
   await vi.waitFor(() => expect(current()).toBe('Pricing'));

@@ -1,8 +1,5 @@
 import { element } from './page';
 
-/** Parts that belong to another link in the bar. */
-const PART_OF: Record<string, string> = { incidents: 'oncall' };
-
 /** The bar with the products: shown below the top, with the part you are at marked. */
 export function startBar() {
   const bar = element('bar');
@@ -15,9 +12,8 @@ export function startBar() {
     const middle = window.innerHeight / 2;
     const current = parts.filter((part) => part.getBoundingClientRect().top <= middle).pop() ?? parts[0];
     bar.toggleAttribute('inert', current === parts[0]);
-    const id = current ? (PART_OF[current.id] ?? current.id) : '';
     for (const link of links) {
-      if (link.hash === `#${id}`) link.setAttribute('aria-current', 'location');
+      if (link.hash === `#${current?.id}`) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
   };
