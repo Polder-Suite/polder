@@ -130,14 +130,11 @@ where
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     if !matches!(
         arguments.as_slice(),
-        [] | ["token", _, _, _, _] | ["sign-in", _]
+        [] | ["token", _, _, _, _] | ["sign-in", _] | ["sign-in", _, _]
     ) {
         bail!("{}", usage(product));
     }
     let config = Config::from_env()?;
-    if product.is_hub() && matches!(arguments.as_slice(), ["sign-in", _]) {
-        bail!("{NO_HUB_LINK}");
-    }
     let pool = database::pool(config.database.clone());
     let address = match &config.public_url {
         Some(url) => url.clone(),
@@ -150,7 +147,10 @@ where
             ["token", workspace, kind, name, permissions] => {
                 make_token(product, &pool, workspace, kind, name, permissions).await?
             }
-            [_, key] => make_sign_in_link(product, &pool, &address, key).await?,
+            ["sign-in", key] => make_sign_in_link(product, &pool, &address, key, None).await?,
+            ["sign-in", key, workspace] => {
+                make_sign_in_link(product, &pool, &address, key, Some(workspace)).await?
+            }
             _ => bail!("{}", usage(product)),
         };
         println!("{made}");
@@ -217,10 +217,6 @@ fn github_missing(address: &str) -> String {
     )
 }
 
-const NO_HUB_LINK: &str = "Polder Hub has no sign-in links. Make a token with the command \
-    token for someone who has all permissions, and invite yourself as a new person with it. \
-    See README.md.";
-
 /// Long enough to open it, and it opens everything.
 const LINK_MINUTES: i32 = 10;
 
@@ -237,16 +233,21 @@ fn usage(product: &Product) -> String {
         command = product.command,
         permissions = product.permissions.join(",")
     );
-    if !product.is_hub() {
-        usage.push_str(&format!(
-            "
-  {command} sign-in <person>
-      Prints a link that signs in someone with all permissions, once and within
-      {LINK_MINUTES} minutes. For when Polder Hub is lost.
-      person       the key of the person",
-            command = product.command
-        ));
-    }
+    let what = if product.is_hub() {
+        "Prints a link for someone with all permissions and no linked GitHub account,
+      to link one. It works once and within"
+    } else {
+        "Prints a link that signs in someone with all permissions, when Polder Hub is
+      lost. It works once and within"
+    };
+    usage.push_str(&format!(
+        "
+  {command} sign-in <person> [workspace]
+      {what} {LINK_MINUTES} minutes.
+      person       the key of the person
+      workspace    its name, when the key is in several",
+        command = product.command
+    ));
     usage
 }
 
@@ -299,34 +300,61 @@ async fn make_token(
     Ok(token)
 }
 
-/// The way into a product for whoever runs the server, for when Hub is lost.
+/// The way in for whoever runs the server. In a product it signs someone in, for when Hub
+/// is lost. In Hub it is an invitation, for an account that has no GitHub account linked.
 pub async fn make_sign_in_link(
     product: &Product,
     pool: &PgPool,
     address: &str,
     key: &str,
+    workspace: Option<&str>,
 ) -> anyhow::Result<String> {
-    if product.is_hub() {
-        bail!("{NO_HUB_LINK}");
-    }
     let mut transaction = pool.begin().await?;
-    let administrators: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT p.key, p.id, p.workspace_id FROM people p
+    // Only Hub has the tables of the second query.
+    let query = if product.is_hub() {
+        "SELECT p.key, p.id, p.workspace_id, w.name FROM people p
          JOIN local_accounts a ON a.person_id = p.id
-         WHERE a.permissions IS NULL ORDER BY p.key",
-    )
-    .fetch_all(&mut *transaction)
-    .await?;
-    let mut found = administrators.iter().filter(|(other, ..)| other == key);
-    let (Some((_, person_id, workspace_id)), None) = (found.next(), found.next()) else {
-        let keys: Vec<&str> = administrators
-            .iter()
-            .map(|(key, ..)| key.as_str())
-            .collect();
-        bail!(
-            "there is no person {key:?} with all permissions. Use one of these: {}",
-            keys.join(", ")
-        );
+         JOIN workspaces w ON w.id = p.workspace_id
+         WHERE a.permissions IS NULL
+           AND NOT EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)
+         ORDER BY p.key, w.name"
+    } else {
+        "SELECT p.key, p.id, p.workspace_id, w.name FROM people p
+         JOIN local_accounts a ON a.person_id = p.id
+         JOIN workspaces w ON w.id = p.workspace_id
+         WHERE a.permissions IS NULL ORDER BY p.key, w.name"
+    };
+    let administrators: Vec<(String, String, String, String)> =
+        sqlx::query_as(query).fetch_all(&mut *transaction).await?;
+    let found: Vec<_> = administrators
+        .iter()
+        .filter(|(other, _, _, name)| other == key && workspace.is_none_or(|w| w == name))
+        .collect();
+    let (person_id, workspace_id) = match found.as_slice() {
+        [(_, person_id, workspace_id, _)] => (person_id, workspace_id),
+        [] => {
+            let keys: Vec<&str> = administrators
+                .iter()
+                .map(|(key, ..)| key.as_str())
+                .collect();
+            let which = if product.is_hub() {
+                " and without a GitHub account"
+            } else {
+                ""
+            };
+            bail!(
+                "there is no person {key:?} with all permissions{which}. Use one of these: {}",
+                keys.join(", ")
+            );
+        }
+        several => {
+            let names: Vec<&str> = several.iter().map(|(.., name)| name.as_str()).collect();
+            bail!(
+                "{key:?} is in several workspaces. Add the name of one: {}",
+                names.join(", ")
+            );
+        }
     };
     let secret = auth::new_secret()?;
     sqlx::query(
@@ -351,7 +379,12 @@ pub async fn make_sign_in_link(
     .await?;
     transaction.commit().await?;
     // After the # it never reaches the log of a server or a proxy.
-    Ok(format!("{address}/sign-in-link#{secret}"))
+    let page = if product.is_hub() {
+        "invitation"
+    } else {
+        "sign-in-link"
+    };
+    Ok(format!("{address}/{page}#{secret}"))
 }
 
 #[cfg(test)]

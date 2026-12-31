@@ -121,7 +121,8 @@ async fn block(
     .bind(&manager.person_id)
     .execute(&mut *transaction)
     .await?;
-    sqlx::query("DELETE FROM sign_in_links WHERE person_id = $1")
+    // Also the links that they made, because whoever made one can use it.
+    sqlx::query("DELETE FROM sign_in_links WHERE person_id = $1 OR made_by = $1")
         .bind(&target.person_id)
         .execute(&mut *transaction)
         .await?;

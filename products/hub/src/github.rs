@@ -289,7 +289,7 @@ async fn who_is(
     Ok(who)
 }
 
-/// An open invitation to make a new account.
+/// An open invitation.
 #[derive(sqlx::FromRow)]
 struct Invitation {
     workspace_id: String,
@@ -367,7 +367,8 @@ async fn sign_in_as(
                     (actor, secret, false)
                 }
                 None => {
-                    let (actor, secret) = join(&mut transaction, sign_in, who, invited).await?;
+                    let (actor, secret) =
+                        join(&mut transaction, sign_in, who, invited, hash).await?;
                     (actor, secret, true)
                 }
             }
@@ -402,26 +403,39 @@ async fn link(connection: &mut PgConnection, who: &Who, actor: &Actor) -> Result
     Ok(())
 }
 
-/// Uses up the invitation and makes the invited account.
+/// Uses up the invitation and links GitHub to the invited person. Makes their account
+/// when they have none.
 async fn join(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     who: &Who,
     invited: Invitation,
+    hash: &str,
 ) -> Result<(Actor, String), ApiError> {
     accounts::lock(connection, &invited.workspace_id).await?;
-    // Of two uses at once, only one finds the link to delete.
+    // Of two uses at once, only one finds the link to delete. By its hash, because it can
+    // be replaced or withdrawn while this waits for the lock.
     let permissions: Option<Permissions> = sqlx::query_scalar(
-        "DELETE FROM sign_in_links WHERE person_id = $1 AND expires_at > now()
+        "DELETE FROM sign_in_links
+         WHERE person_id = $1 AND encode(hash, 'hex') = $2 AND expires_at > now()
          RETURNING permissions",
     )
     .bind(&invited.person_id)
+    .bind(hash)
     .fetch_optional(&mut *connection)
     .await?;
     let Some(permissions) = permissions else {
         return Err(not_valid());
     };
     if blocking::is_blocked(connection, &invited.person_id).await? {
+        return Err(not_valid());
+    }
+    let linked: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM github_accounts WHERE person_id = $1)")
+            .bind(&invited.person_id)
+            .fetch_one(&mut *connection)
+            .await?;
+    if linked {
         return Err(not_valid());
     }
     let added = sqlx::query(
@@ -432,9 +446,13 @@ async fn join(
     .bind(&permissions)
     .execute(&mut *connection)
     .await?;
-    if added.rows_affected() == 0 {
-        return Err(not_valid());
-    }
+    let is_new = added.rows_affected() == 1;
+    // An account that exists keeps its own permissions, not those of the link.
+    let permissions: Permissions =
+        sqlx::query_scalar("SELECT permissions FROM local_accounts WHERE person_id = $1")
+            .bind(&invited.person_id)
+            .fetch_one(&mut *connection)
+            .await?;
     end_sessions(connection, &invited.workspace_id, &invited.key, None).await?;
     let account = Account {
         person_id: invited.person_id,
@@ -445,7 +463,12 @@ async fn join(
         sign_in::start_session(connection, sign_in, account, &invited.key).await?;
     link(connection, who, &actor).await?;
     let details = json!({ "github": who.login });
-    audit::record(connection, &actor, "account.made", &invited.key, details).await?;
+    let action = if is_new {
+        "account.made"
+    } else {
+        "account.linked"
+    };
+    audit::record(connection, &actor, action, &invited.key, details).await?;
     Ok((actor, secret))
 }
 

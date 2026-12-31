@@ -127,11 +127,104 @@ async fn an_account_that_exists_gets_no_link(pool: PgPool) {
         };
         assert_eq!(answer.body["code"], code, "{}", answer.body);
     }
-    site.sql("DELETE FROM github_accounts").await;
-    let answer = site
-        .make_link(&noor, "eva", json!({ "permissions": ["all"] }))
+}
+
+/// As after the update that removed passwords: an account with no GitHub account on it.
+async fn unlink(site: &Site, key: &str) {
+    sqlx::query(
+        "DELETE FROM github_accounts g USING people p WHERE p.id = g.person_id AND p.key = $1",
+    )
+    .bind(key)
+    .execute(&site.pool)
+    .await
+    .unwrap();
+}
+
+async fn count(site: &Site, table: &str) -> i64 {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+        .fetch_one(&site.pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_without_github_is_invited_and_keeps_its_permissions(pool: PgPool) {
+    let (site, noor) = Site::with_people(pool).await;
+    site.join(&noor, "eva", &["people:read"]).await;
+    let tom = site
+        .join(&noor, "tom", &["accounts:write", "products:use"])
         .await;
-    assert_code(&answer, StatusCode::CONFLICT, "has_account");
+    unlink(&site, "eva").await;
+    let without = site
+        .send("GET", "/v1/people/without-github", &noor, Value::Null)
+        .await;
+    assert_eq!(
+        without.body["items"],
+        json!([{ "key": "eva" }]),
+        "{}",
+        without.body
+    );
+
+    // Whoever uses the link becomes Eva, so the maker needs what Eva has, not only what
+    // the link says.
+    let body = json!({ "permissions": ["products:use"] });
+    let refused = site.make_link(&tom, "eva", body.clone()).await;
+    assert_code(&refused, StatusCode::FORBIDDEN, "more_than_you_have");
+
+    let secret = site.secret(&noor, "eva", body).await;
+    let refused = site
+        .send("DELETE", "/v1/people/eva/sign-in-link", &tom, Value::Null)
+        .await;
+    assert_code(&refused, StatusCode::FORBIDDEN, "more_than_you_have");
+    let accounts = count(&site, "local_accounts").await;
+    let answer = site.accept(&secret, "eva").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["person"]["key"], "eva");
+    assert_eq!(answer.body["permissions"], json!(["people:read"]));
+    assert_eq!(count(&site, "local_accounts").await, accounts);
+    assert_eq!(count(&site, "workspaces").await, 1);
+    // Signing in without the link finds the same account from now on.
+    let again = site.github("eva", json!({})).await;
+    assert_eq!(again.body["person"]["key"], "eva", "{}", again.body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_link_replaced_or_withdrawn_while_it_is_accepted_does_not_work(pool: PgPool) {
+    let (site, noor) = Site::with_people(pool).await;
+    for (key, change) in [
+        (
+            "eva",
+            "UPDATE sign_in_links SET hash = '\\x00', permissions = NULL",
+        ),
+        ("tom", "DELETE FROM sign_in_links"),
+    ] {
+        let body = json!({ "permissions": ["people:read"] });
+        let secret = site.secret(&noor, key, body).await;
+        // Someone else is changing the workspace, so accepting waits after it has
+        // found the link.
+        let mut other = site.pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM workspaces FOR NO KEY UPDATE")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let replace = async {
+            let waiting = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                  AND query LIKE '%FOR NO KEY UPDATE')";
+            while !sqlx::query_scalar::<_, bool>(waiting)
+                .fetch_one(&site.pool)
+                .await
+                .unwrap()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            sqlx::raw_sql(change).execute(&mut *other).await.unwrap();
+            other.commit().await.unwrap();
+        };
+        let (answer, ()) = tokio::join!(site.accept(&secret, key), replace);
+        assert_code(&answer, StatusCode::NOT_FOUND, "not_found");
+    }
+    assert_eq!(count(&site, "local_accounts").await, 1);
 }
 
 #[sqlx::test(migrations = false)]

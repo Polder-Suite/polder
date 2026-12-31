@@ -1,4 +1,4 @@
-import { api, browser, Button, ErrorState, Loaded, PageHeader, useData, useSubmit } from '@polder/ui';
+import { api, browser, Button, ErrorState, Loaded, PageHeader, StatusTag, useData, useSubmit } from '@polder/ui';
 
 export const WORKSPACES_PATH = '/workspaces';
 
@@ -15,7 +15,10 @@ export function WorkspacesPage() {
   );
   return (
     <>
-      <PageHeader title="Workspaces">Those that you are in with your GitHub account.</PageHeader>
+      <PageHeader title="Workspaces">
+        The workspaces you are in with your GitHub account. A product stays in the old workspace until you log out
+        there.
+      </PageHeader>
       <Loaded data={workspaces}>
         {(items) => (
           <table className="pl-table">
@@ -31,7 +34,7 @@ export function WorkspacesPage() {
               {items.map((workspace) => (
                 <tr key={workspace.name}>
                   <th scope="row">{workspace.name}</th>
-                  <td>{workspace.current ? 'You are here' : <Switch to={workspace.name} />}</td>
+                  <td>{workspace.current ? <StatusTag tone="success">You are here</StatusTag> : <Switch to={workspace.name} />}</td>
                 </tr>
               ))}
             </tbody>

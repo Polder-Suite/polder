@@ -1,5 +1,6 @@
 //! Invitations: a link that lets whoever opens it continue with GitHub as a person who has
-//! no account yet. It never changes an account that exists.
+//! no GitHub account linked. That is someone new, or someone with an account from before
+//! GitHub was the only way in. An account that exists keeps its permissions.
 //!
 //! Whoever makes a link for someone can also use it, and so become that person.
 //! That is why it has its own permission, never goes to someone with more
@@ -12,7 +13,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{post, put},
+    routing::{get, post, put},
 };
 use chrono::{DateTime, Utc};
 use polder_core::{
@@ -25,7 +26,7 @@ use polder_core::{
     http::Body,
     sign_in::SignIn,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
@@ -36,10 +37,12 @@ const LINK_DAYS: i32 = 7;
 /// These are `PUT` and not `POST` on purpose. With an `Idempotency-Key` the
 /// answer to a `POST` is stored, which would keep the secret of a link.
 pub(crate) fn routes() -> Router<PgPool> {
-    Router::new().route(
-        "/people/{key}/sign-in-link",
-        put(make_link).delete(withdraw_link),
-    )
+    Router::new()
+        .route("/people/without-github", get(without_github))
+        .route(
+            "/people/{key}/sign-in-link",
+            put(make_link).delete(withdraw_link),
+        )
 }
 
 /// For someone who cannot sign in yet. Here an `Idempotency-Key` does nothing.
@@ -52,11 +55,13 @@ pub(crate) fn public_routes() -> Router<PgPool> {
 struct Target {
     person_id: String,
     has_account: bool,
+    account_permissions: Permissions,
+    has_github: bool,
     has_link: bool,
     link_permissions: Permissions,
 }
 
-/// Refuses a person who is invited with more permissions than the manager.
+/// Refuses a person who has, or is invited with, more permissions than the manager.
 async fn find_target(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -65,6 +70,8 @@ async fn find_target(
 ) -> Result<Target, ApiError> {
     let target: Option<Target> = sqlx::query_as(
         "SELECT p.id AS person_id, a.person_id IS NOT NULL AS has_account,
+            a.permissions AS account_permissions,
+            EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id) AS has_github,
             l.person_id IS NOT NULL AS has_link, l.permissions AS link_permissions
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
@@ -81,7 +88,11 @@ async fn find_target(
             "Look up the key with GET /v1/people",
         )
     })?;
-    if !target.has_link || covers(&manager.permissions, &target.link_permissions) {
+    let account_is_covered =
+        !target.has_account || covers(&manager.permissions, &target.account_permissions);
+    let link_is_covered =
+        !target.has_link || covers(&manager.permissions, &target.link_permissions);
+    if account_is_covered && link_is_covered {
         Ok(target)
     } else {
         Err(more_than_you_have())
@@ -91,7 +102,7 @@ async fn find_target(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewLink {
-    /// What the new account may do.
+    /// What a new account may do. An account that exists keeps what it may do.
     permissions: Vec<String>,
 }
 
@@ -111,11 +122,11 @@ async fn make_link(
             "Unblock them first before making a link",
         ));
     }
-    if target.has_account {
+    if target.has_github {
         return Err(ApiError::conflict(
             "has_account",
-            "This person has an account already",
-            "An invitation is only for someone without one. Add a new person to invite.",
+            "This person logs in with GitHub already",
+            "An invitation is only for someone who does not. Add a new person to invite.",
         ));
     }
     let permissions = from_names(new.permissions, sign_in.product)?;
@@ -141,6 +152,27 @@ async fn make_link(
     audit::record(&mut transaction, &actor, "invitation.made", &key, details).await?;
     transaction.commit().await?;
     Ok(Json(json!({ "secret": secret, "expires_at": expires_at })))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct WithoutGitHub {
+    key: String,
+}
+
+/// Who has an account but cannot sign in until they accept an invitation.
+async fn without_github(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+    actor.require("people:read")?;
+    let items: Vec<WithoutGitHub> = sqlx::query_as(
+        "SELECT p.key FROM people p
+         JOIN local_accounts a ON a.person_id = p.id
+         WHERE p.workspace_id = $1
+           AND NOT EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id)
+         ORDER BY p.key",
+    )
+    .bind(&actor.workspace_id)
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
 async fn withdraw_link(

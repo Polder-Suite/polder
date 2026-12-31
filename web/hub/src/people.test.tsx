@@ -22,10 +22,14 @@ function show(
   routes: Record<string, Reply>,
   session = MANAGER,
   blocked: () => { key: string; blocked_at: string }[] = () => [],
+  withoutGitHub: string[] = [],
 ) {
   const calls = mockApi({
     'GET /v1/people': () => ({ body: { items: people(), next_cursor: null } }),
     'GET /v1/people/blocked': () => ({ body: { items: blocked(), next_cursor: null } }),
+    'GET /v1/people/without-github': () => ({
+      body: { items: withoutGitHub.map((key) => ({ key })), next_cursor: null },
+    }),
     ...routes,
   });
   render(
@@ -93,13 +97,32 @@ describe('Sign-in of people in Hub', () => {
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
   });
 
-  it('makes no link for someone who has an account', async () => {
+  it('makes no link for someone who logs in with GitHub', async () => {
     const user = userEvent.setup();
     show(() => [person('eva', 'Eva Smit', 'active')], {});
     await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
     expect(screen.queryByLabelText('What can Eva Smit do?')).toBeNull();
     expect(screen.queryByRole('button', { name: /link/i })).toBeNull();
     screen.getByRole('button', { name: 'Block' });
+  });
+
+  it('invites someone whose account has no GitHub account', async () => {
+    const user = userEvent.setup();
+    const calls = show(
+      () => [person('eva', 'Eva Smit', 'active')],
+      { 'PUT /v1/people/eva/sign-in-link': LINK },
+      MANAGER,
+      () => [],
+      ['eva'],
+    );
+    await screen.findByRole('row', { name: /Eva Smit.*No GitHub account/ });
+    await user.click(screen.getByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    screen.getByText(/no GitHub account is linked to it/);
+    // What they may do stays, so there is nothing to choose.
+    expect(screen.queryByLabelText('What can Eva Smit do?')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
+    await screen.findByLabelText('Link');
+    expect(calls.some((call) => call.method === 'PUT')).toBe(true);
   });
 
   it('blocks and unblocks someone after confirmation', async () => {

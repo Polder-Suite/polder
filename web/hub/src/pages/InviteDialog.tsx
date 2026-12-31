@@ -28,12 +28,15 @@ function invitationLink(secret: string): string {
 export function InviteDialog({
   person,
   blocked,
+  withoutGitHub,
   choices,
   onClose,
   onChanged,
 }: {
   person: Person;
   blocked: boolean;
+  /** Has an account from before, and no GitHub account to log in to it with. */
+  withoutGitHub: boolean;
   choices: Choice[];
   onClose: () => void;
   /** Runs after every try, because someone else may have changed it too. */
@@ -63,6 +66,7 @@ export function InviteDialog({
 
   function makeLink(event: FormEvent) {
     event.preventDefault();
+    // An account that exists keeps what it may do, so the choice does not matter then.
     const permissions = choices[choice]!.permissions(own);
     void run(async () => setLink(await api.put<NewLink>(path, { permissions })));
   }
@@ -103,7 +107,8 @@ export function InviteDialog({
           {error !== undefined && <ErrorState error={error} />}
           <p>
             {person.name} is signed out of Polder Hub and cannot sign in to any product anymore. Their open
-            sessions and personal or agent API tokens stop working in products on the next check.
+            sessions and personal or agent API tokens stop working in products on the next check. Open invitation
+            links that they made stop working.
           </p>
           <p>Service tokens keep working. You can unblock {person.name} later.</p>
           <div className="pl-actions">
@@ -135,13 +140,19 @@ export function InviteDialog({
           </p>
         ) : (
           <>
-            {hasAccount && <p>{person.name} has an account and logs in with GitHub.</p>}
+            {hasAccount && !withoutGitHub && <p>{person.name} has an account and logs in with GitHub.</p>}
+            {withoutGitHub && (
+              <p>
+                {person.name} has an account but no GitHub account is linked to it, so they cannot log in. A link lets
+                them link one. What they may do stays the same.
+              </p>
+            )}
             {until && (
               <p>
                 There is an open link until {until}. A new link replaces it.
               </p>
             )}
-            {!hasAccount && <p>Nothing is sent. You get the link here, to pass on yourself.</p>}
+            {(!hasAccount || withoutGitHub) && <p>Nothing is sent. You get the link here, to pass on yourself.</p>}
             {!hasAccount && (
               <Select
                 label={`What can ${person.name} do?`}
@@ -168,7 +179,7 @@ export function InviteDialog({
                   Withdraw link
                 </Button>
               )}
-              {!hasAccount && (
+              {(!hasAccount || withoutGitHub) && (
                 <Button type="submit" busy={busy}>
                   Make invitation link
                 </Button>

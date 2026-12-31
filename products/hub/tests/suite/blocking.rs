@@ -212,3 +212,22 @@ async fn an_unreachable_or_empty_hub_locks_nobody_out(pool: PgPool) {
         StatusCode::OK
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn blocking_someone_ends_the_links_that_they_made(pool: PgPool) {
+    let hub = Server::hub(&pool).await;
+    let noor = Browser::default();
+    noor.set_up(&hub, "noor").await;
+    let eva = noor
+        .invite(&hub, "eva", &["accounts:write", "people:write"])
+        .await;
+    // Eva keeps this one, to come back with a second account at GitHub.
+    let secret = eva.invitation(&hub, "eve", &["accounts:write"]).await;
+    let other = noor.invitation(&hub, "tom", &["people:write"]).await;
+    noor.ok(&hub, "PUT", "/v1/people/eva/block", Value::Null)
+        .await;
+    let answer = Browser::default().join(&hub, &secret, "second").await;
+    assert_code(&answer, "not_found");
+    let answer = Browser::default().join(&hub, &other, "tom").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+}

@@ -23,7 +23,7 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
 }
 
 async fn link(server: &Server, product: &polder_core::server::Product, key: &str) -> String {
-    make_sign_in_link(product, &server.pool, &server.address(), key)
+    make_sign_in_link(product, &server.pool, &server.address(), key, None)
         .await
         .unwrap()
 }
@@ -61,7 +61,7 @@ async fn whoever_runs_the_server_gets_in_without_hub(pool: PgPool) {
     let (mut hub, work, _, _) = world(&pool).await;
     hub.stop().await;
     for key in ["eva", "ghost"] {
-        let error = make_sign_in_link(&WORK, &work.pool, "", key)
+        let error = make_sign_in_link(&WORK, &work.pool, "", key, None)
             .await
             .unwrap_err();
         let error = error.to_string();
@@ -119,15 +119,39 @@ async fn whoever_runs_the_server_gets_in_without_hub(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn hub_has_no_such_command_and_a_token_is_the_way_back(pool: PgPool) {
+async fn whoever_runs_hub_lets_an_administrator_without_github_back_in(pool: PgPool) {
     let hub = Server::hub(&pool).await;
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
-    let error = make_sign_in_link(&polder_hub::PRODUCT, &hub.pool, &hub.address(), "noor")
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("token"), "{error}");
+    let product = &polder_hub::PRODUCT;
+    let make = async |workspace| {
+        make_sign_in_link(product, &hub.pool, &hub.address(), "noor", workspace).await
+    };
+    // Not for an account that can log in: that would hand it to someone else.
+    let error = make(None).await.unwrap_err().to_string();
+    assert!(error.contains("without a GitHub account"), "{error}");
 
+    // As after the update that removed passwords.
+    hub.sql("DELETE FROM github_accounts").await;
+    assert!(make(Some("other")).await.is_err());
+    let url = make(None).await.unwrap();
+    let (page, secret) = url.split_once('#').unwrap();
+    assert_eq!(page, format!("{}/invitation", hub.address()));
+    let answer = Browser::default().join(&hub, secret, "noor").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["person"]["key"], "noor");
+    assert_eq!(answer.body["workspace"]["name"], "acme");
+    assert_eq!(
+        answer.body["permissions"],
+        json!(polder_hub::PRODUCT.permissions)
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_administrator_who_lost_their_github_account_uses_a_token(pool: PgPool) {
+    let hub = Server::hub(&pool).await;
+    let noor = Browser::default();
+    noor.set_up(&hub, "noor").await;
     // Noor lost the GitHub account. Whoever runs the server makes a token for Noor, and
     // invites Noor as a new person with it.
     let workspace = hub.text("SELECT id FROM workspaces").await;

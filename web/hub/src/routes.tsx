@@ -40,12 +40,22 @@ export function HubPeoplePage() {
     api.all<BlockedPerson>('/v1/people/blocked', { signal }),
   );
   const blockedKeys = new Set((blocked.data ?? []).map((entry) => entry.key));
+  const unlinked = useData('/v1/people/without-github', (signal) =>
+    api.all<{ key: string }>('/v1/people/without-github', { signal }),
+  );
+  const unlinkedKeys = new Set((unlinked.data ?? []).map((entry) => entry.key));
   return (
     <PeopleList
       columns={[
         {
           title: 'Sign-in',
-          render: (person) => <SignInTag person={person} blocked={blockedKeys.has(person.key)} />,
+          render: (person) => (
+            <SignInTag
+              person={person}
+              blocked={blockedKeys.has(person.key)}
+              withoutGitHub={unlinkedKeys.has(person.key)}
+            />
+          ),
         },
       ]}
       manage={(person) => {
@@ -57,11 +67,13 @@ export function HubPeoplePage() {
         <InviteDialog
           person={person}
           blocked={blockedKeys.has(person.key)}
+          withoutGitHub={unlinkedKeys.has(person.key)}
           choices={CHOICES}
           onClose={dialog.onClose}
           onChanged={() => {
             dialog.onChanged();
             void blocked.refetch();
+            void unlinked.refetch();
           }}
         />
       )}
@@ -71,8 +83,11 @@ export function HubPeoplePage() {
   );
 }
 
-function SignInTag({ person, blocked }: { person: Person; blocked: boolean }) {
+function SignInTag({ person, blocked, withoutGitHub }: { person: Person; blocked: boolean; withoutGitHub: boolean }) {
   if (blocked) return <StatusTag tone="danger">Blocked</StatusTag>;
+  if (withoutGitHub) {
+    return <StatusTag tone="warning">{person.link_expires_at ? 'Invited' : 'No GitHub account'}</StatusTag>;
+  }
   if (person.sign_in === 'active') return <StatusTag tone="success">Has an account</StatusTag>;
   if (person.sign_in === 'invited') return <StatusTag tone="warning">Invited</StatusTag>;
   return <StatusTag>No sign-in</StatusTag>;

@@ -94,6 +94,14 @@ To link to Hub from your own pages, use `/sign-in` and `/sign-up`. These always 
 
 In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). Running Hub directly or as an image, use `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`.
 
+Updating from a version with passwords: accounts stay, but passwords are gone, and an account without a linked GitHub account cannot log in until it accepts an invitation. An administrator who is still logged in can make one for the others on the People page. For the first one, run this on the server of Hub, open the link that it prints within 10 minutes and log in with GitHub:
+
+```
+polder-hub sign-in noor
+```
+
+In development that is `just run hub sign-in noor`. Add the name of the workspace after the key when several have someone with it. What the person may do stays the same.
+
 If Hub is lost, whoever runs a server can print a link that signs in to a product someone with all permissions once:
 
 ```
