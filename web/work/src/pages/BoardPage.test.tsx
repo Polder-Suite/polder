@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { WithSession, type Reply } from '@polder/ui/testing';
+import { WithSession, type Reply, choose } from '@polder/ui/testing';
 import { board, BOARD, item, list, mockWork, PAY, SESSION, writes } from '../testing';
 import { BoardPage, POLL_MS } from './BoardPage';
 
@@ -117,8 +117,8 @@ describe('Board', () => {
     handle.focus();
     await user.keyboard('{Enter}');
     const dialog = screen.getByRole('dialog', { name: 'Move PAY-1' });
-    await user.selectOptions(within(dialog).getByLabelText('Status'), 'In progress');
-    await user.selectOptions(within(dialog).getByLabelText('Place'), 'PAY-4');
+    await choose(user, within(dialog).getByLabelText('Status'), 'In progress');
+    await choose(user, within(dialog).getByLabelText('Place'), 'PAY-4');
     within(dialog).getByRole('button', { name: 'Move' }).focus();
     await user.keyboard('{Enter}');
 
@@ -193,10 +193,10 @@ describe('Board', () => {
     show();
     await screen.findByRole('link', { name: 'Item 1' });
     await user.click(screen.getByRole('button', { name: 'Filter' }));
-    await user.selectOptions(screen.getByLabelText('Assignee'), 'eva');
+    await choose(user, screen.getByLabelText('Assignee'), 'eva');
     expect(cards('To do')).toEqual(['Item 3']);
     screen.getByRole('region', { name: /^To do 1 of 3/ });
-    await user.selectOptions(screen.getByLabelText('Assignee'), '');
+    await choose(user, screen.getByLabelText('Assignee'), '');
     await user.type(screen.getByLabelText('Search title or key'), 'pay-2');
     expect(cards('To do')).toEqual(['Item 2']);
   });

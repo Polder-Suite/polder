@@ -53,6 +53,17 @@ export function serveUnder(base: string, page = '/') {
   window.history.replaceState(null, '', base + page);
 }
 
+/** Opens a `Select` and picks an option, by its value or by its text. */
+export async function choose(user: { click: (element: Element) => Promise<void> }, field: HTMLElement, wanted: string) {
+  await user.click(field);
+  const list = document.getElementById(field.getAttribute('aria-controls')!)!;
+  const options = [...list.querySelectorAll<HTMLElement>('[role="option"]')];
+  const option =
+    options.find((each) => each.dataset.value === wanted) ?? options.find((each) => each.textContent === wanted);
+  if (!option) throw new Error(`No option "${wanted}" in ${options.map((each) => each.textContent).join(', ')}`);
+  await user.click(option);
+}
+
 export const TEST_SESSION: Session = {
   product: 'Polder On-call',
   workspace: { name: 'Acme' },

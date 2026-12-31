@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { WithSession, mockApi } from '@polder/ui/testing';
+import { WithSession, mockApi, choose } from '@polder/ui/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { list, people, readOnly, session } from '../testing';
 import { SchedulePage } from './SchedulePage';
@@ -57,7 +57,7 @@ describe('Schedule page', () => {
     const calls = api({ 'POST /v1/schedules/payments/overrides': { status: 201, body: {} } });
     show();
     await user.click(await screen.findByRole('button', { name: 'Add override' }));
-    await user.selectOptions(screen.getByLabelText('Person'), 'eva');
+    await choose(user, screen.getByLabelText('Person'), 'eva');
     const from = screen.getByLabelText('From (Europe/Amsterdam time)');
     const until = screen.getByLabelText('Until (Europe/Amsterdam time)');
     fireEvent.change(from, { target: { value: '2027-03-28T02:30' } });

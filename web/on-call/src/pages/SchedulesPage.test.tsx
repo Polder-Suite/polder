@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { WithSession, mockApi } from '@polder/ui/testing';
+import { WithSession, mockApi, choose } from '@polder/ui/testing';
 import { describe, expect, it } from 'vitest';
 import { list, people, readOnly, session } from '../testing';
 import { SchedulesPage } from './SchedulesPage';
@@ -29,7 +29,7 @@ describe('Schedules page', () => {
     await user.click(screen.getByRole('button', { name: 'New schedule' }));
     await user.type(screen.getByLabelText('Name'), 'Payments');
     screen.getByText('A schedule already has this key. Choose another one.');
-    await user.selectOptions(screen.getByLabelText('Add a person'), 'eva');
+    await choose(user, screen.getByLabelText('Add a person'), 'eva');
     await user.click(screen.getByRole('button', { name: 'Save schedule' }));
     expect(calls.some((call) => call.method === 'PUT')).toBe(false);
   });

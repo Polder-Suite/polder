@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { WithSession } from '@polder/ui/testing';
+import { WithSession, choose } from '@polder/ui/testing';
 import { CYCLE, item, list, mockWork, PAY, SESSION, writes } from '../testing';
 import { CyclesPage } from './CyclesPage';
 
@@ -29,7 +29,7 @@ describe('Cycles', () => {
     await user.click(await screen.findByRole('button', { name: 'Complete Sprint 24' }));
     const dialog = screen.getByRole('dialog', { name: 'Complete Sprint 24' });
     await within(dialog).findByText('1 of 3 items is done. 2 items are not done.');
-    await user.selectOptions(within(dialog).getByLabelText('Move unfinished items to'), 'Sprint 25');
+    await choose(user, within(dialog).getByLabelText('Move unfinished items to'), 'Sprint 25');
     await user.click(within(dialog).getByRole('button', { name: 'Complete cycle' }));
     await within(dialog).findByText('2 items moved on.');
     expect(writes(calls)[0]!.body).toEqual({ unfinished_to: 'cyc_25' });

@@ -11,7 +11,7 @@ export interface DialogProps {
 }
 
 const FOCUSABLE =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not(:disabled), input:not(:disabled):not([tabindex="-1"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 export function Dialog(props: DialogProps) {
   return props.open ? createPortal(<OpenDialog {...props} />, document.body) : null;
@@ -25,7 +25,7 @@ function OpenDialog({ title, onClose, children }: DialogProps) {
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     const first =
-      body.current?.querySelector<HTMLElement>('[autofocus], input:not([hidden]), select, textarea') ??
+      body.current?.querySelector<HTMLElement>('[autofocus], input:not([hidden]):not([tabindex="-1"]), [role="combobox"], textarea') ??
       body.current?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panel.current)?.focus();
     const root = document.getElementById('root');

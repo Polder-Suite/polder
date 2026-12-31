@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from './api';
 import { Button } from './components/Button';
 import { Dialog } from './components/Dialog';
-import { Select } from './components/fields';
+import { Select } from './components/Select';
 import { ErrorState, Loaded } from './components/states';
 import { HUB } from './hub';
 import type { Person } from './people';

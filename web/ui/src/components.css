@@ -56,46 +56,42 @@ a.pl-key { color: var(--action-ink); }
 .pl-btn:disabled { background: var(--neutral-subtle); color: var(--ink-muted); border-color: transparent; cursor: not-allowed; }
 
 .pl-field { display: flex; flex-direction: column; gap: var(--space-1); font-weight: 600; }
-.pl-field input, .pl-field select, .pl-field textarea { min-height: 36px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface-raised); color: var(--ink); font: 400 14px/20px var(--font-sans); width: 100%; }
+.pl-field { min-width: 0; }
+.pl-field input, .pl-field .pl-select, .pl-field textarea { min-height: 36px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface-raised); color: var(--ink); font: 400 14px/20px var(--font-sans); width: 100%; }
 .pl-field textarea { padding: 8px 10px; min-height: 88px; resize: vertical; }
 .pl-field input::placeholder, .pl-field textarea::placeholder { color: var(--ink-muted); opacity: 1; }
 .pl-field input:read-only { background: var(--surface); }
 .pl-field small { font: 400 12px/16px var(--font-sans); color: var(--ink-muted); }
-.pl-field--error :is(input, select, textarea) { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.pl-field--error :is(input, .pl-select, textarea) { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 .pl-field--error small { color: var(--danger-ink); }
-/* Drop-downs: a select, and a text field with suggestions. */
-.pl-control { position: relative; display: block; }
+/* Drop-downs: a button or a text field, with our own list. */
+.pl-control { position: relative; display: block; min-width: 0; }
 /* The chevron has the colour of the field, so that a long value ends before it. */
-.pl-control > .pl-icon { position: absolute; top: 1px; right: 1px; width: 28px; height: calc(100% - 2px); padding: 0 6px; border-radius: var(--radius-control); background: var(--surface-raised); color: var(--ink-muted); pointer-events: none; }
-.pl-control > select:disabled + .pl-icon { background: var(--neutral-subtle); }
-.pl-field .pl-control > :is(select, input) { padding-right: 32px; }
-.pl-field .pl-control > select { appearance: none; min-width: 0; height: 36px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.pl-field:not(.pl-field--error) .pl-control > :is(select, input):enabled:hover { border-color: var(--ink-muted); }
-.pl-field .pl-control > select:disabled { background: var(--neutral-subtle); border-color: var(--border); color: var(--ink-muted); opacity: 1; cursor: not-allowed; }
-.pl-listbox { position: absolute; z-index: 10; top: calc(100% + var(--space-1)); left: 0; right: 0; max-height: 264px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: var(--space-1); list-style: none; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-raised); box-shadow: var(--shadow-overlay); font-weight: 400; }
-.pl-listbox[hidden] { display: none; }
-.pl-listbox--up { top: auto; bottom: calc(100% + var(--space-1)); }
-.pl-listbox li { display: flex; align-items: center; min-height: 36px; padding: 6px 10px; border-radius: var(--radius-control); cursor: pointer; overflow-wrap: anywhere; }
-.pl-listbox li:hover { background: var(--neutral-subtle); }
-.pl-listbox li[aria-selected="true"] { background: var(--action-subtle); color: var(--action-ink); }
-
-@supports (appearance: base-select) {
-  .pl-field .pl-control > select, .pl-control > select::picker(select) { appearance: base-select; }
-  .pl-field .pl-control > select { display: block; line-height: 34px; }
-  .pl-control > select::picker-icon { display: none; }
-  .pl-control:has(> select:open) > .pl-icon { rotate: 180deg; }
-  .pl-control > select::picker(select) { box-sizing: border-box; max-width: calc(100vw - 2 * var(--space-2)); max-height: 320px; overflow-y: auto; overscroll-behavior: contain; margin-block: var(--space-1); padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-overlay); font-weight: 400; line-height: 20px; }
-  .pl-control option { display: flex; flex-shrink: 0; align-items: center; gap: var(--space-3); min-height: 36px; padding: 6px 10px; border-radius: var(--radius-control); background: none; color: var(--ink); cursor: pointer; white-space: normal; overflow-wrap: anywhere; outline-offset: -2px; }
-  .pl-control option:hover, .pl-control option:focus { background: var(--neutral-subtle); }
-  .pl-control option:checked { background: var(--action-subtle); color: var(--action-ink); font-weight: 600; }
-  .pl-control option::checkmark { order: 1; margin-left: auto; color: var(--action-ink); }
-  .pl-control option:disabled { color: var(--ink-muted); cursor: not-allowed; }
-  .pl-control optgroup { color: var(--ink-muted); font: 600 12px/28px var(--font-sans); }
-  .pl-control optgroup option { font: 400 14px/20px var(--font-sans); }
-  .pl-control optgroup option:checked { font-weight: 600; }
-}
+.pl-control > input + .pl-icon { position: absolute; top: 1px; right: 1px; width: 28px; height: calc(100% - 2px); padding: 0 6px; border-radius: var(--radius-control); background: var(--surface-raised); color: var(--ink-muted); pointer-events: none; }
+.pl-field .pl-control > input[role="combobox"] { padding-right: 32px; }
+.pl-field .pl-select { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: 36px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.pl-select__value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-select > .pl-icon { color: var(--ink-muted); }
+.pl-select[aria-expanded="true"] > .pl-icon { transform: rotate(180deg); }
+.pl-field:not(.pl-field--error) .pl-control > :is(.pl-select, input):enabled:hover { border-color: var(--ink-muted); }
+.pl-field .pl-select:disabled { background: var(--neutral-subtle); border-color: var(--border); color: var(--ink-muted); cursor: not-allowed; }
+.pl-control__form { position: absolute; bottom: 0; left: 50%; width: 1px !important; min-height: 0 !important; height: 1px; padding: 0 !important; border: 0 !important; opacity: 0; pointer-events: none; }
+/* Covers the screen while a list is open, see Listbox.tsx. */
+.pl-layer { position: fixed; inset: 0; z-index: 40; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; cursor: default; -webkit-tap-highlight-color: transparent; }
+.pl-layer[hidden] { display: none; }
+.pl-listbox { position: absolute; width: max-content; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: var(--space-1); list-style: none; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-overlay); font: 400 14px/20px var(--font-sans); text-align: left; }
+.pl-listbox ul { margin: 0; padding: 0; list-style: none; }
+.pl-listbox__group { padding: var(--space-2) 10px var(--space-1); color: var(--ink-muted); font: 600 12px/16px var(--font-sans); }
+.pl-option { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 36px; padding: 6px 10px; border-radius: var(--radius-control); cursor: pointer; }
+.pl-option > span { min-width: 0; overflow-wrap: anywhere; }
+.pl-option:hover, .pl-option--active { background: var(--neutral-subtle); }
+.pl-option:has(> .pl-icon) { background: var(--action-subtle); color: var(--action-ink); font-weight: 600; }
+.pl-option--active { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pl-option[aria-disabled="true"] { background: none; color: var(--ink-muted); cursor: not-allowed; }
 @media (pointer: coarse) {
-  .pl-listbox li, .pl-control option { min-height: 44px; }
+  .pl-listbox { font-size: 16px; }
+  .pl-option { min-height: 44px; }
+  .pl-option--active { box-shadow: none; }
 }
 
 .pl-check { display: flex; align-items: flex-start; gap: var(--space-2); }
@@ -223,7 +219,5 @@ a.pl-key { color: var(--action-ink); }
   .pl-side { display: none; width: 100%; border-bottom: 1px solid var(--border); }
   .pl-side--open { display: flex; }
   .pl-main { padding: var(--space-4); }
-  .pl-field input, .pl-field select, .pl-field textarea { font-size: 16px; }
-  /* As wide as the field, so it stays clear of the edge of the screen. */
-  .pl-control > select::picker(select) { width: anchor-size(width); }
+  .pl-field input, .pl-field .pl-select, .pl-field textarea { font-size: 16px; }
 }

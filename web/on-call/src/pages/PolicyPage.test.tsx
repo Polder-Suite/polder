@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { WithSession, mockApi } from '@polder/ui/testing';
+import { WithSession, mockApi, choose } from '@polder/ui/testing';
 import { describe, expect, it } from 'vitest';
 import { list, people, readOnly, session } from '../testing';
 import { PoliciesPage } from './PoliciesPage';
@@ -58,7 +58,7 @@ describe('Policy page', () => {
 
     await user.clear(minutes);
     await user.type(minutes, '5');
-    await user.selectOptions(screen.getAllByLabelText('Who is paged')[1]!, 'person:eva');
+    await choose(user, screen.getAllByLabelText('Who is paged')[1]!, 'person:eva');
     await user.click(screen.getAllByRole('checkbox', { name: 'Call' })[1]!);
     await user.click(screen.getByRole('button', { name: 'Save policy' }));
     expect((await screen.findByRole('alert')).textContent).toContain('already uses another policy');

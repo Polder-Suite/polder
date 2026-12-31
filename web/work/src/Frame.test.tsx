@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { WithSession } from '@polder/ui/testing';
+import { WithSession, choose } from '@polder/ui/testing';
 import { ProjectFrame } from './Frame';
 import { item, list, mockWork, PAY, SESSION, writes } from './testing';
 
@@ -41,7 +41,7 @@ describe('Projects', () => {
     mockWork({ 'GET /v1/projects?limit=200': list(PAY, { ...PAY, key: 'WEB', name: 'Web' }) });
     const view = show();
     await screen.findByRole('heading', { name: 'Payments' });
-    await user.selectOptions(screen.getByLabelText('Project'), 'WEB');
+    await choose(user, screen.getByLabelText('Project'), 'WEB');
     await screen.findByRole('heading', { name: 'Web' });
     view.unmount();
     window.history.replaceState(null, '', '/');

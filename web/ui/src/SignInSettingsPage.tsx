@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api } from './api';
 import { Button } from './components/Button';
-import { Checkbox, Select } from './components/fields';
+import { Checkbox } from './components/fields';
+import { Select } from './components/Select';
 import { ErrorState, Loaded, PageHeader } from './components/states';
 import { MOST, READ } from './permissions';
 import { useSession } from './session';

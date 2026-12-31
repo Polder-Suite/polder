@@ -22,13 +22,13 @@ export { Button, LinkButton, type ButtonProps, type ButtonVariant, type ButtonSi
 export {
   TextField,
   TextArea,
-  Select,
   Checkbox,
   type TextFieldProps,
   type TextAreaProps,
-  type SelectProps,
   type CheckboxProps,
 } from './components/fields';
+export { Select, type SelectProps } from './components/Select';
+export type { Option } from './components/Listbox';
 export { ComboField, type ComboFieldProps } from './components/ComboField';
 export {
   StatusTag,

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, choose } from '@polder/ui/testing';
 import { list } from '../testing';
 import { ChangesPage } from './ChangesPage';
 
@@ -43,9 +43,9 @@ describe('Changes page', () => {
     await user.click(screen.getByRole('button', { name: 'Load more' }));
     await screen.findByRole('heading', { name: 'Yesterday' });
 
-    await user.selectOptions(screen.getByLabelText('Service'), 'web');
+    await choose(user, screen.getByLabelText('Service'), 'web');
     await screen.findByRole('heading', { name: 'No changes match' });
-    await user.selectOptions(screen.getByLabelText('Period'), 'hour');
+    await choose(user, screen.getByLabelText('Period'), 'hour');
     await screen.findByText('Just now');
     expect(window.location.search).toBe('?service=web&period=hour');
   });

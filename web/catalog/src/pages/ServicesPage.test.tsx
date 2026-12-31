@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, choose } from '@polder/ui/testing';
 import { ALL, list, writes } from '../testing';
 import { ServicesPage } from './ServicesPage';
 
@@ -85,7 +85,7 @@ describe('Services page', () => {
 
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Web shop');
-    await user.selectOptions(screen.getAllByLabelText('Owner team').at(-1)!, 'orders');
+    await choose(user, screen.getAllByLabelText('Owner team').at(-1)!, 'orders');
     await user.click(screen.getAllByRole('button', { name: 'Add service' }).at(-1)!);
     await waitFor(() => expect(window.location.pathname).toBe('/services/web-shop'));
     expect(writes(calls)[0]!.body).toEqual({ name: 'Web shop', owner: 'orders' });

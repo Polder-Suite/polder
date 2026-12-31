@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { PolderApp } from './shell/PolderApp';
-import { mockApi, TEST_SESSION, WithSession, type Reply } from './testing';
+import { choose, mockApi, TEST_SESSION, WithSession, type Reply } from './testing';
 import { TokensPage, type Token } from './TokensPage';
 
 const MANAGER = { ...TEST_SESSION, permissions: ['people:read', 'people:write', 'accounts:write'] };
@@ -89,15 +89,15 @@ describe('API tokens page', () => {
     const calls = show(() => [], { 'PUT /v1/tokens': made('ci') }, MANAGER);
     await user.click(await screen.findByRole('button', { name: 'Make token' }));
     await user.type(screen.getByLabelText('Name'), 'ci');
-    await user.selectOptions(screen.getByLabelText('What may it do?'), 'Choose from a list');
+    await choose(user, screen.getByLabelText('What may it do?'), 'Choose from a list');
     await user.click(screen.getByLabelText('accounts:write'));
-    await user.selectOptions(screen.getByLabelText('Who uses it?'), 'A service, such as a CI pipeline');
+    await choose(user, screen.getByLabelText('Who uses it?'), 'A service, such as a CI pipeline');
     expect(screen.queryByLabelText('accounts:write')).toBeNull();
     await user.click(screen.getByLabelText('people:read'));
     screen.getByText('Choose at least one permission.');
     expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'Make token' }).at(-1)!.disabled).toBe(true);
     await user.click(screen.getByLabelText('people:write'));
-    await user.selectOptions(screen.getByLabelText('Stops working after'), 'Never');
+    await choose(user, screen.getByLabelText('Stops working after'), 'Never');
     await user.click(screen.getAllByRole('button', { name: 'Make token' }).at(-1)!);
     await screen.findByLabelText('Token');
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({

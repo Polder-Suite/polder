@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { WithSession, type Reply } from '@polder/ui/testing';
+import { WithSession, type Reply, choose } from '@polder/ui/testing';
 import { CYCLE, item, list, mockWork, SESSION, writes } from '../testing';
 import { ItemPage } from './ItemPage';
 
@@ -89,10 +89,10 @@ describe('Item page', () => {
       'POST /v1/items/PAY-1/move': found(first),
     });
     show();
-    await screen.findByRole('option', { name: 'In progress' });
-    await user.selectOptions(screen.getByLabelText('Status'), 'In progress');
-    await user.selectOptions(screen.getByLabelText('Priority'), 'high');
-    await user.selectOptions(screen.getByLabelText('Cycle'), '');
+    await waitFor(() => expect(screen.getByLabelText('Status').textContent).toBe('To do'));
+    await choose(user, screen.getByLabelText('Status'), 'In progress');
+    await choose(user, screen.getByLabelText('Priority'), 'high');
+    await choose(user, screen.getByLabelText('Cycle'), '');
     await waitFor(() => expect(writes(calls)).toHaveLength(3));
     expect(writes(calls).map((call) => [call.method, call.body])).toEqual([
       ['POST', { status: 'sts_doing' }],
@@ -100,7 +100,7 @@ describe('Item page', () => {
       ['PATCH', { cycle: null }],
     ]);
     expect(writes(calls)[0]!.headers['If-Match']).toBe('"1"');
-    screen.getByRole('option', { name: CYCLE.name });
+    expect(screen.getByLabelText('Cycle').textContent).toBe(CYCLE.name);
   });
 
   it('keeps a comment that could not be added', async () => {
@@ -131,6 +131,6 @@ describe('Item page', () => {
     show(['items:read', 'projects:read', 'people:read']);
     await screen.findByRole('heading', { level: 1, name: 'Retry payments' });
     expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.getByLabelText<HTMLSelectElement>('Priority').disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLButtonElement>('Priority').disabled).toBe(true);
   });
 });

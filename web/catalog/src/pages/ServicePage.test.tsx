@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession, type Reply } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, type Reply, choose } from '@polder/ui/testing';
 import { ALL, list, writes } from '../testing';
 import { ServicePage } from './ServicePage';
 
@@ -82,7 +82,7 @@ describe('Service page', () => {
     const name = screen.getByLabelText<HTMLInputElement>('Name');
     expect(name.value).toBe('');
     screen.getByText('Leave empty to follow the sources. They say: web-prod-1');
-    screen.getByRole('option', { name: 'Follow the sources: Storefront' });
+    expect(screen.getByLabelText('Owner team').textContent).toBe('Follow the sources: Storefront');
 
     await user.type(name, 'Web shop');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -142,7 +142,7 @@ describe('Service page', () => {
     });
     show();
     await open(user, 'Edit');
-    await user.selectOptions(screen.getByLabelText('Owner team'), 'orders');
+    await choose(user, screen.getByLabelText('Owner team'), 'orders');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toContain('There is no team orders');
     screen.getByRole('dialog');

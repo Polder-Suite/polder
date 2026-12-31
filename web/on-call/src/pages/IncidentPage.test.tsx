@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { WithSession, mockApi } from '@polder/ui/testing';
+import { WithSession, mockApi, choose } from '@polder/ui/testing';
 import { describe, expect, it } from 'vitest';
 import { alert, list, people, readOnly, session } from '../testing';
 import { AlertPage } from './AlertPage';
@@ -52,7 +52,7 @@ describe('Incident page', () => {
     api();
     show();
     await screen.findByText('An agent for Eva Smit wrote a public update (published nowhere).');
-    await userEvent.selectOptions(screen.getByLabelText('Audience'), 'public');
+    await choose(userEvent, screen.getByLabelText('Audience'), 'public');
     screen.getByText('Nothing is published.');
   });
 
@@ -65,7 +65,7 @@ describe('Incident page', () => {
     show();
     const field = await screen.findByLabelText<HTMLTextAreaElement>('Update');
     await userEvent.type(field, 'Rolled back');
-    await userEvent.selectOptions(screen.getByLabelText('Status'), 'monitoring');
+    await choose(userEvent, screen.getByLabelText('Status'), 'monitoring');
     await userEvent.click(screen.getByRole('button', { name: 'Post update' }));
     await screen.findByText('Broken.');
     expect(field.value).toBe('Rolled back');

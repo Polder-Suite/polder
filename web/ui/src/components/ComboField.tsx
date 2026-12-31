@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type InputHTMLAttributes, type KeyboardEvent } from 'react';
 import { Field, type FieldText } from './fields';
 import { Icon } from './Icon';
+import { Listbox, optionId } from './Listbox';
 
 export type ComboFieldProps = FieldText &
   Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'onClick' | 'onBlur' | 'onKeyDown' | 'list'> & {
@@ -17,9 +18,7 @@ export function ComboField({ value, onChange, suggestions, label, hint, error, .
   /** Only what was typed narrows the list. Opening it again shows everything. */
   const [typed, setTyped] = useState(false);
   const [active, setActive] = useState(-1);
-  const [up, setUp] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLUListElement>(null);
 
   const wanted = typed ? value.trim().toLowerCase() : '';
   const matches = suggestions.filter((each) => each.toLowerCase().includes(wanted));
@@ -58,18 +57,6 @@ export function ComboField({ value, onChange, suggestions, label, hint, error, .
     }
   }
 
-  // Above the field when there is no room for it below.
-  useLayoutEffect(() => {
-    if (!shown) return setUp(false);
-    const field = input.current!.getBoundingClientRect();
-    const below = window.innerHeight - field.bottom;
-    setUp(below < list.current!.offsetHeight + 8 && field.top > below);
-  }, [shown, matches.length]);
-
-  useLayoutEffect(() => {
-    if (shown && active >= 0) list.current?.children[active]?.scrollIntoView?.({ block: 'nearest' });
-  }, [shown, active]);
-
   return (
     <Field label={label} hint={hint} error={error}>
       {(control) => (
@@ -85,7 +72,7 @@ export function ComboField({ value, onChange, suggestions, label, hint, error, .
             aria-autocomplete="list"
             aria-expanded={shown}
             aria-controls={id}
-            aria-activedescendant={shown && matches[active] !== undefined ? `${id}-${active}` : undefined}
+            aria-activedescendant={shown && matches[active] !== undefined ? optionId(id, active) : undefined}
             onChange={(event) => {
               onChange(event.target.value);
               show(true);
@@ -95,28 +82,18 @@ export function ComboField({ value, onChange, suggestions, label, hint, error, .
             onKeyDown={onKeyDown}
           />
           {suggestions.length > 0 && <Icon name="chevron" size={16} />}
-          <ul
-            ref={list}
+          <Listbox
             id={id}
-            role="listbox"
-            aria-label={`${label} suggestions`}
-            className={up ? 'pl-listbox pl-listbox--up' : 'pl-listbox'}
-            hidden={!shown}
-            // Keeps the focus in the field.
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            {matches.map((each, index) => (
-              <li
-                key={each}
-                id={`${id}-${index}`}
-                role="option"
-                aria-selected={index === active}
-                onClick={() => choose(each)}
-              >
-                {each}
-              </li>
-            ))}
-          </ul>
+            label={`${label} suggestions`}
+            open={shown}
+            anchor={input}
+            options={matches.map((each) => ({ value: each, label: each }))}
+            active={active}
+            chosen={matches.indexOf(value)}
+            selected="active"
+            onPick={(index) => choose(matches[index]!)}
+            onClose={() => setOpen(false)}
+          />
         </span>
       )}
     </Field>

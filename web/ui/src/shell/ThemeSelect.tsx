@@ -1,4 +1,4 @@
-import { Select } from '../components/fields';
+import { Select } from '../components/Select';
 import { useTheme, type Theme } from '../theme';
 
 export function ThemeSelect() {

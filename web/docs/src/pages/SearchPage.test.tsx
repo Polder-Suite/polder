@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { WithSession } from '@polder/ui/testing';
+import { WithSession, choose } from '@polder/ui/testing';
 import { list, mockDocs, PAYMENTS, SESSION } from '../testing';
 import { SearchPage } from './SearchPage';
 
@@ -43,7 +43,7 @@ describe('Search', () => {
     window.history.replaceState(null, '', '/search?q=nothing');
     show();
     await screen.findByRole('heading', { name: 'Nothing found for “nothing”' });
-    await user.selectOptions(screen.getByLabelText('In space'), 'payments');
+    await choose(user, screen.getByLabelText('In space'), 'payments');
     expect(window.location.search).toBe('?q=nothing&space=payments');
     await screen.findByText(/or all spaces/);
   });

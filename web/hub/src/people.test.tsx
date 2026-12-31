@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession, type Reply } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, type Reply, choose } from '@polder/ui/testing';
 import { HubPeoplePage } from './routes';
 
 const MANAGER = { ...TEST_SESSION, permissions: ['products:use', 'people:read', 'people:write', 'accounts:write'] };
@@ -62,7 +62,7 @@ describe('Sign-in of people in Hub', () => {
     await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
     // Not for yourself.
     expect(screen.queryByRole('button', { name: 'Manage sign-in Noor Bakker' })).toBeNull();
-    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Sign in to products');
+    await choose(user, screen.getByLabelText('What can Eva Smit do?'), 'Sign in to products');
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     const link = await screen.findByLabelText<HTMLInputElement>('Link');
     expect(link.value).toBe(`${window.location.origin}/invitation#polder_abc`);
@@ -80,7 +80,7 @@ describe('Sign-in of people in Hub', () => {
     const user = userEvent.setup();
     const calls = show(() => [person('eva', 'Eva Smit', 'none')], { 'PUT /v1/people/eva/sign-in-link': LINK });
     await user.click(await screen.findByRole('button', { name: 'Invite Eva Smit' }));
-    await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Also manage Hub: people and accounts');
+    await choose(user, screen.getByLabelText('What can Eva Smit do?'), 'Also manage Hub: people and accounts');
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     await screen.findByLabelText('Link');
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['all'] });
