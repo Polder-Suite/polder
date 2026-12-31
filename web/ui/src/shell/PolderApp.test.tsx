@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { browser } from '../hub';
-import { mockApi, TEST_SESSION } from '../testing';
+import { mockApi, TEST_SESSION, type Call } from '../testing';
+import { mayStart } from './autoSignIn';
 import { PolderApp } from './PolderApp';
 
 const NEXT = { body: { redirect: 'https://hub.acme.example/authorize?client_id=prd_1' } };
@@ -21,9 +22,8 @@ beforeEach(() => {
 });
 
 describe('sign-in state', () => {
-  it('shows the product and returns to Hub sign-in when the session ends', async () => {
-    const user = userEvent.setup();
-    mockApi({
+  it('goes to Hub by itself when the session ends, and keeps the page', async () => {
+    const calls = mockApi({
       'GET /v1/session': { body: TEST_SESSION },
       'GET /v1/alerts': { status: 401 },
       'POST /v1/hub/sign-in': NEXT,
@@ -34,24 +34,77 @@ describe('sign-in state', () => {
     expect(screen.getByRole('link', { name: 'Schedules' }).getAttribute('aria-current')).toBe('page');
 
     await api.get('/v1/alerts').catch(() => {});
-    await screen.findByText('You are signed out. Sign in again to continue.');
-    expect(window.location.pathname).toBe('/schedules');
-
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith(NEXT.body.redirect));
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    expect(window.location.pathname).toBe('/schedules');
+    expect(calls.at(-1)!.body).toEqual({ return_to: '/schedules' });
   });
 
-  it('signs out', async () => {
+  const signOut = async () => {
     const user = userEvent.setup();
-    mockApi({
-      'GET /v1/session': { body: TEST_SESSION },
-      'DELETE /v1/session': { status: 204 },
-    });
-    window.history.replaceState(null, '', '/');
     show();
     await user.click(await screen.findByRole('button', { name: 'Your account, Noor Bakker' }));
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
-    await screen.findByRole('heading', { name: 'Sign in to Polder On-call' });
+  };
+  const withHub = (url: string) => ({
+    body: { ...TEST_SESSION, products: [{ key: 'hub', name: 'Polder Hub', description: 'Sign in', url }] },
+  });
+  const deleted = (calls: Call[]) => calls.filter((call) => call.method === 'DELETE').map((call) => call.path);
+
+  it('signs out of Hub too when it is at the same address, and goes to its button', async () => {
+    const hub = window.location.origin;
+    const calls = mockApi({
+      'GET /v1/session': withHub(hub),
+      [`DELETE ${hub}/v1/session`]: { status: 204 },
+      'DELETE /v1/session': { status: 204 },
+    });
+    await signOut();
+    await waitFor(() => expect(go).toHaveBeenCalledWith(`${hub}/sign-in`));
+    expect(deleted(calls)).toEqual([`${hub}/v1/session`, '/v1/session']);
+    expect(mayStart()).toBe(true);
+  });
+
+  it('stays signed in and says so when Hub does not sign out', async () => {
+    const hub = window.location.origin;
+    const calls = mockApi({
+      'GET /v1/session': withHub(hub),
+      [`DELETE ${hub}/v1/session`]: { status: 500 },
+    });
+    await signOut();
+    await screen.findByText(/You are still signed in/);
+    expect(deleted(calls)).toEqual([`${hub}/v1/session`]);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('ends only its own session when Hub is elsewhere, and does not sign in again by itself', async () => {
+    let signedIn = true;
+    const calls = mockApi({
+      'GET /v1/session': () => (signedIn ? withHub('https://hub.acme.example') : { status: 401 }),
+      'DELETE /v1/session': () => {
+        signedIn = false;
+        return { status: 204 };
+      },
+    });
+    await signOut();
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://hub.acme.example/sign-in'));
+    expect(deleted(calls)).toEqual(['/v1/session']);
+
+    // Such as with the back button.
+    cleanup();
+    show();
+    await screen.findByRole('button', { name: 'Sign in' });
+    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+
+  it('does not start again when signing in did not stick', async () => {
+    const calls = mockApi({ 'GET /v1/session': { status: 401 }, 'POST /v1/hub/sign-in': NEXT });
+    show();
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    // Back again without a session.
+    cleanup();
+    show();
+    await screen.findByRole('button', { name: 'Sign in' });
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
   });
 
   it('offers to try again when the server does not answer', async () => {

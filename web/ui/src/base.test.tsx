@@ -92,14 +92,12 @@ describe.each(['', '/on-call'])('an app served under "%s"', (base) => {
   });
 
   it('asks to come back to the app path, without the path of the product', async () => {
-    const user = userEvent.setup();
     serveUnder(base, '/schedules/sch_1?from=mail');
     const calls = mockApi({
       [`GET ${base}/v1/session`]: { status: 401 },
       [`POST ${base}/v1/hub/sign-in`]: NEXT,
     });
     show();
-    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith(NEXT.body.redirect));
     expect(calls.at(-1)!.body).toEqual({ return_to: '/schedules/sch_1?from=mail' });
   });

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browser } from '../hub';
 import { mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
+import { mayStart } from './autoSignIn';
 import { PolderApp } from './PolderApp';
 
 const HUB = { address: 'https://hub.acme.example' };
@@ -32,14 +33,25 @@ function show(address: string, routes: Record<string, Reply | ((call: Call) => R
 const last = (calls: Call[], method: string) => calls.filter((call) => call.method === method).at(-1);
 
 describe('signing in with Hub', () => {
-  it('goes to Hub and remembers the page', async () => {
-    const user = userEvent.setup();
+  it('goes to Hub by itself and remembers the page, without showing the button', async () => {
     const calls = show('/schedules?day=1', { 'POST /v1/hub/sign-in': NEXT });
-    const button = await screen.findByRole('button', { name: 'Sign in' });
-    expect(document.activeElement).toBe(button);
-    await user.click(button);
     await waitFor(() => expect(go).toHaveBeenCalledWith(NEXT.body.redirect));
     expect(last(calls, 'POST')!.body).toEqual({ return_to: '/schedules?day=1' });
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+  });
+
+  it('shows the button with what went wrong when it cannot start, and works with a click', async () => {
+    const user = userEvent.setup();
+    let isDown = true;
+    const calls = show('/', {
+      'POST /v1/hub/sign-in': () =>
+        isDown ? { status: 500, body: { code: 'broken', title: 'Hub did not answer', fix: 'Try again' } } : NEXT,
+    });
+    await screen.findByText(/Hub did not answer/);
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+    isDown = false;
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith(NEXT.body.redirect));
   });
 
   it('starts by itself once when Hub opened the product', async () => {
@@ -79,6 +91,8 @@ describe('signing in with Hub', () => {
     show('/signed-in?code=a&state=b', { 'POST /v1/hub/finish': reply });
     expect((await screen.findByRole('alert')).textContent).toContain('Hub did not answer');
     screen.getByRole('link', { name: 'Go to Polder On-call' });
+    // The link leads to the button, not round again.
+    expect(mayStart()).toBe(false);
   });
 
   it('tells someone without access who can help, with a way back to Hub', async () => {

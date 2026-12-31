@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { api, ApiError, onUnauthorized } from '../api';
 import { ErrorState, LoadingState } from '../components/states';
-import { removeSignInHash, SIGN_IN_HASH, SIGN_IN_LINK_PATH, SIGNED_IN_PATH } from '../hub';
+import { browser, removeSignInHash, SIGN_IN_HASH, SIGN_IN_LINK_PATH, SIGNED_IN_PATH } from '../hub';
 import { matchPath, navigate, usePath, type Route } from '../router';
 import { SessionContext, type Session } from '../session';
+import { forget, signedOut } from './autoSignIn';
 import { Gate, type DoorProps } from './Gate';
 import { Layout, type LayoutProps } from './Layout';
 import { ProductDoor } from './ProductDoor';
@@ -17,6 +18,15 @@ export interface AppProps extends LayoutProps {
   entrances?: Record<string, ComponentType<DoorProps>>;
   /** Pages for someone who is signed in, without the menus around them. */
   gates?: Route[];
+}
+
+/** Hub is not under the path of this product, so this is not a call to `api`. */
+async function endSession(url: string) {
+  const answer = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
+  // Without a session there is nothing to end.
+  if (!answer.ok && answer.status !== 401) {
+    throw new ApiError(answer.status, 'sign_out_failed', 'You are still signed in', 'Try again');
+  }
 }
 
 type Status =
@@ -64,6 +74,27 @@ export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRAN
     [],
   );
 
+  /**
+   * A product also ends the session at Hub, or it would sign straight back in, and ends
+   * on the page of Hub with the button. A page can only do that when Hub is at the same
+   * address. Otherwise this tab does not start signing in by itself anymore.
+   */
+  async function signOut(session: Session) {
+    const hub = session.products.find((found) => found.key === 'hub')?.url;
+    const isNear = hub != null && new URL(hub).origin === window.location.origin;
+    if (isNear) await endSession(`${hub}/v1/session`);
+    await api.delete('/v1/session');
+    if (isNear) forget();
+    else signedOut();
+    if (hub) {
+      browser.go(`${hub}/sign-in`);
+    } else {
+      // This is Hub.
+      navigate('/');
+      setStatus({ at: 'out' });
+    }
+  }
+
   const Entrance = entrances[path];
   if (Entrance) {
     const current = status.at === 'in' ? status.session : undefined;
@@ -92,11 +123,7 @@ export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRAN
       const value = {
         ...session,
         can: (permission: string) => session.permissions.includes(permission),
-        async signOut() {
-          await api.delete('/v1/session');
-          navigate('/');
-          setStatus({ at: 'out' });
-        },
+        signOut: () => signOut(session),
       };
       let page = <Layout {...layout} />;
       for (const route of gates) {

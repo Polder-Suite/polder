@@ -110,7 +110,7 @@ Calls on Polder Hub:
 
 - **GitHub says who someone is by its numeric id only,** never by login, name or email. Hub asks for no scopes and does not keep the token.
 - **One GitHub account can be a person in several workspaces,** one in each. Logging in goes to the one used last. A new id gets a new workspace named after the login when sign-up is open (`sign_up_closed` otherwise). With an invitation it joins that workspace, also when it has an account elsewhere; someone who is in that workspace already keeps the account they have. `no_access` when blocked.
-- **The screens of Hub never go to GitHub by themselves.** `/sign-in` and `/sign-up` show the button to everybody, also with a live session, so link to those from outside. A product that sends a signed-in person to Hub gets them straight back.
+- **The screens of Hub never go to GitHub by themselves.** `/sign-in` and `/sign-up` show the button to everybody, also with a live session, so link to those from outside. A product that sends a signed-in person to Hub gets them straight back. The screens of a product go to Hub by themselves, at most once in 30 seconds. Signing out of a product also ends the session at Hub when both are at the same address, and ends on `/sign-in`; otherwise only the product's session ends.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
 - **Only Hub has invitations.** Whoever makes one passes on `/invitation#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.

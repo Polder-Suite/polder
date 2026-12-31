@@ -5,17 +5,18 @@ import { Button, LinkButton } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
 import { browser, HUB, SIGNED_IN_PATH, type Redirect, type SignedIn } from '../hub';
 import { navigate } from '../router';
+import { started as tried } from './autoSignIn';
 import { Gate, useSubmit, type DoorProps } from './Gate';
 
 /** Where Hub sends people back to, with a code in the address. */
 export function SignedInScreen({ product, name, onDone }: DoorProps) {
   const [error, setError] = useState<unknown>();
-  const started = useRef(false);
+  const once = useRef(false);
 
   useEffect(() => {
     // The code works once, so this must not run twice.
-    if (started.current) return;
-    started.current = true;
+    if (once.current) return;
+    once.current = true;
     const asked = new URLSearchParams(window.location.search);
     // Out of the address bar and the history.
     window.history.replaceState(null, '', withBase(SIGNED_IN_PATH));
@@ -23,7 +24,11 @@ export function SignedInScreen({ product, name, onDone }: DoorProps) {
     api.post<SignedIn>('/v1/hub/finish', body).then(({ session, return_to: page }) => {
       onDone(session);
       navigate(page, { replace: true });
-    }, setError);
+    }, (failure) => {
+      // It does not start again by itself from here.
+      tried();
+      setError(failure);
+    });
   }, []);
 
   return (
