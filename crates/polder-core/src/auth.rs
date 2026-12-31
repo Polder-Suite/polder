@@ -71,7 +71,7 @@ impl Actor {
     }
 
     /// For what a token must never do, however much it may otherwise.
-    pub(crate) fn require_session(&self, title: &str) -> Result<(), ApiError> {
+    pub fn require_session(&self, title: &str) -> Result<(), ApiError> {
         if self.is_session {
             Ok(())
         } else {
@@ -142,7 +142,7 @@ pub async fn authenticate_token(
     Ok(next.run(request).await)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     let (scheme, token) = headers
         .get(header::AUTHORIZATION)?
         .to_str()
@@ -200,7 +200,11 @@ async fn note_use(pool: PgPool, token_id: String) {
 
 /// A session has the permissions that the account has now, and not a copy from
 /// when it started. Without an account it does not work.
-async fn find_session(pool: &PgPool, product: &Product, secret: &str) -> Result<Actor, ApiError> {
+pub(crate) async fn find_session(
+    pool: &PgPool,
+    product: &Product,
+    secret: &str,
+) -> Result<Actor, ApiError> {
     sqlx::query_as(
         "SELECT t.workspace_id, t.id AS token_id, t.kind, t.person_key,
             coalesce(a.permissions, $2) AS permissions, t.is_session
@@ -225,7 +229,7 @@ fn unauthorized() -> ApiError {
     )
 }
 
-pub(crate) fn hash(token: &str) -> Vec<u8> {
+pub fn hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
@@ -296,13 +300,19 @@ async fn insert(
 }
 
 /// Far too long to guess, so a fast hash is enough to store it.
-pub(crate) fn new_secret() -> Result<String, sqlx::Error> {
+pub fn new_secret() -> Result<String, sqlx::Error> {
     let secret: [u8; 32] = random()?;
     let secret: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("polder_{secret}"))
 }
 
-pub(crate) fn random<const N: usize>() -> Result<[u8; N], sqlx::Error> {
+/// Whether this has the form of [`new_secret`].
+pub(crate) fn is_secret(text: &str) -> bool {
+    text.strip_prefix("polder_")
+        .is_some_and(|rest| rest.len() == 64 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub fn random<const N: usize>() -> Result<[u8; N], sqlx::Error> {
     let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
     Ok(bytes)

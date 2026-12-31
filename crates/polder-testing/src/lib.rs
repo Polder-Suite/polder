@@ -151,7 +151,20 @@ pub async fn send(
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let request = request.body(Body::from(body.to_string())).unwrap();
+    answer(router, request.body(Body::from(body.to_string())).unwrap()).await
+}
+
+/// Sends the fields of a form, as OAuth wants it.
+pub async fn send_form(router: &Router, path: &str, host: &str, form: &str) -> Answer {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::HOST, host)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    answer(router, request.body(Body::from(form.to_owned())).unwrap()).await
+}
+
+async fn answer(router: &Router, request: Request<Body>) -> Answer {
     let response = router.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
     let body = to_bytes(body, usize::MAX).await.unwrap();

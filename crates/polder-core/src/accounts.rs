@@ -23,6 +23,7 @@ use crate::{
     auth::{self, Actor},
     error::ApiError,
     http::Body,
+    hub::Connection,
     password,
     server::Product,
     sign_in::{self, Account, SignIn},
@@ -102,7 +103,7 @@ pub(crate) fn check_names(names: &[String], product: &Product) -> Result<(), Api
 }
 
 /// The person who manages accounts or tokens in this request.
-pub(crate) struct Manager {
+pub struct Manager {
     pub person_id: String,
     permissions: Permissions,
 }
@@ -114,6 +115,11 @@ impl Manager {
         } else {
             Err(more_than_you_have())
         }
+    }
+
+    /// For what changes how everybody signs in.
+    pub fn require_all(&self) -> Result<(), ApiError> {
+        self.require_covers(&None)
     }
 
     /// Accounts, tokens of other people and tokens of services.
@@ -153,7 +159,7 @@ pub(crate) async fn begin_managing(
 /// Changes to accounts and tokens happen one at a time per workspace, so that what
 /// is checked here still holds when the change is saved. The caller checks what
 /// this person may do.
-pub(crate) async fn begin(
+pub async fn begin(
     pool: &PgPool,
     actor: &Actor,
     product: &Product,
@@ -209,7 +215,10 @@ fn within_token(account: Permissions, token: Vec<String>, product: &Product) -> 
     }
 }
 
-async fn lock(connection: &mut PgConnection, workspace_id: &str) -> Result<(), sqlx::Error> {
+pub(crate) async fn lock(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+) -> Result<(), sqlx::Error> {
     // This does not hold up other requests, which only refer to the workspace.
     sqlx::query("SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
         .bind(workspace_id)
@@ -390,6 +399,7 @@ async fn remove_account(
         "SELECT EXISTS (
             SELECT 1 FROM local_accounts a JOIN people p ON p.id = a.person_id
             WHERE p.workspace_id = $1 AND p.id <> $2
+              AND a.password_hash IS NOT NULL
               AND (a.permissions IS NULL OR ($3 AND $4 = ANY (a.permissions))))",
     )
     .bind(&actor.workspace_id)
@@ -410,6 +420,10 @@ async fn remove_account(
         .execute(&mut *transaction)
         .await?;
     sqlx::query("DELETE FROM local_accounts WHERE person_id = $1")
+        .bind(&target.person_id)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query("UPDATE linked_people SET removed_at = now() WHERE person_id = $1")
         .bind(&target.person_id)
         .execute(&mut *transaction)
         .await?;
@@ -439,7 +453,7 @@ async fn delete_link(connection: &mut PgConnection, person_id: &str) -> Result<(
     Ok(())
 }
 
-async fn end_sessions(
+pub(crate) async fn end_sessions(
     connection: &mut PgConnection,
     workspace_id: &str,
     key: &str,
@@ -465,19 +479,25 @@ struct Secret {
 }
 
 #[derive(sqlx::FromRow)]
-struct Link {
-    workspace_id: String,
+pub(crate) struct Link {
+    pub workspace_id: String,
     workspace: String,
-    key: String,
+    pub key: String,
     name: String,
-    is_reset: bool,
+    pub is_reset: bool,
     expires_at: DateTime<Utc>,
+    /// With Hub, only someone with all permissions still uses one.
+    can_choose_password: bool,
 }
 
-async fn find_link(pool: &PgPool, hash: &[u8]) -> Result<Option<Link>, sqlx::Error> {
+pub(crate) async fn find_link(pool: &PgPool, hash: &[u8]) -> Result<Option<Link>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT w.id AS workspace_id, w.name AS workspace, p.key, p.name, l.is_reset, l.expires_at
+        "SELECT w.id AS workspace_id, w.name AS workspace, p.key, p.name, l.is_reset, l.expires_at,
+            NOT EXISTS (SELECT 1 FROM hub_connection WHERE confirmed_at IS NOT NULL)
+            OR CASE WHEN l.is_reset
+                THEN a.permissions IS NULL ELSE l.permissions IS NULL END AS can_choose_password
          FROM sign_in_links l
+         LEFT JOIN local_accounts a ON a.person_id = l.person_id
          JOIN people p ON p.id = l.person_id
          JOIN workspaces w ON w.id = p.workspace_id
          WHERE l.hash = $1 AND l.expires_at > now()",
@@ -488,12 +508,10 @@ async fn find_link(pool: &PgPool, hash: &[u8]) -> Result<Option<Link>, sqlx::Err
 }
 
 /// One answer for every link that does not work, so that it tells nothing.
-fn not_valid(sign_in: &SignIn) -> Result<Response, ApiError> {
-    // Only links that do not work count, so a stranger cannot block one that does.
-    // That is safe because the secret is far too long to guess.
-    match sign_in.limiter.try_now(b"link", Instant::now()) {
-        Err(wait) => Ok(sign_in::too_many_tries(wait)),
-        Ok(()) => Err(ApiError::not_found(
+pub(crate) fn not_valid(sign_in: &SignIn) -> Result<Response, ApiError> {
+    match sign_in.count_wrong(b"link") {
+        Some(refusal) => Ok(refusal),
+        None => Err(ApiError::not_found(
             "This link does not work",
             "It may be used, withdrawn or too old. Ask for a new one.",
         )),
@@ -511,13 +529,69 @@ async fn look_up(
     let Some(link) = find_link(&pool, &auth::hash(&secret)).await? else {
         return not_valid(&sign_in);
     };
+    let hub = Connection::find(&pool).await?;
     Ok(Json(json!({
         "workspace": { "name": link.workspace },
         "person": { "key": link.key, "name": link.name },
         "is_reset": link.is_reset,
         "expires_at": link.expires_at,
+        "sign_in_with": hub.as_ref().map(Connection::shown),
+        "can_choose_password": link.can_choose_password,
     }))
     .into_response())
+}
+
+fn password_not_used() -> ApiError {
+    ApiError::conflict(
+        "password_not_used",
+        "Only people with all permissions have a password for this product",
+        "Sign in with Polder Hub",
+    )
+}
+
+/// Of two uses at once, only one finds the link. The caller holds the lock.
+pub(crate) async fn take_link(
+    connection: &mut PgConnection,
+    hash: &[u8],
+) -> Result<Option<(String, Permissions)>, sqlx::Error> {
+    sqlx::query_as(
+        "DELETE FROM sign_in_links WHERE hash = $1 AND expires_at > now()
+         RETURNING person_id, permissions",
+    )
+    .bind(hash)
+    .fetch_optional(connection)
+    .await
+}
+
+/// Each kind of link only does its own part. One for an account that exists can never
+/// make one, and an invitation never changes one that exists. Returns nothing when
+/// the link does not fit anymore. Without a new password, the old one stays.
+pub(crate) async fn save_account(
+    connection: &mut PgConnection,
+    person_id: &str,
+    is_reset: bool,
+    permissions: &Permissions,
+    password_hash: Option<&str>,
+) -> Result<Option<Permissions>, sqlx::Error> {
+    if is_reset {
+        return sqlx::query_scalar(
+            "UPDATE local_accounts SET password_hash = coalesce($2, password_hash)
+             WHERE person_id = $1 RETURNING permissions",
+        )
+        .bind(person_id)
+        .bind(password_hash)
+        .fetch_optional(connection)
+        .await;
+    }
+    sqlx::query_scalar(
+        "INSERT INTO local_accounts (person_id, password_hash, permissions)
+         VALUES ($1, $2, $3) ON CONFLICT (person_id) DO NOTHING RETURNING permissions",
+    )
+    .bind(person_id)
+    .bind(password_hash)
+    .bind(permissions)
+    .fetch_optional(connection)
+    .await
 }
 
 #[derive(Deserialize)]
@@ -539,44 +613,26 @@ async fn use_link(
     let Some(link) = find_link(&pool, &hash).await? else {
         return not_valid(&sign_in);
     };
+    if !link.can_choose_password {
+        return Err(password_not_used());
+    }
     password::check_length(&new.password)?;
     let password_hash = password::hash(new.password).await?;
 
     let mut transaction = pool.begin().await?;
     lock(&mut transaction, &link.workspace_id).await?;
-    // Of two uses at once, only one finds the link to delete.
-    let used: Option<(String, Permissions)> = sqlx::query_as(
-        "DELETE FROM sign_in_links WHERE hash = $1 AND expires_at > now()
-         RETURNING person_id, permissions",
-    )
-    .bind(&hash)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some((person_id, permissions)) = used else {
+    let Some((person_id, asked)) = take_link(&mut transaction, &hash).await? else {
         return not_valid(&sign_in);
     };
-    // Each only does its own part. A link for a new password can never make an
-    // account, and an invitation never changes one that exists.
-    let saved: Option<Permissions> = if link.is_reset {
-        sqlx::query_scalar(
-            "UPDATE local_accounts SET password_hash = $2 WHERE person_id = $1
-             RETURNING permissions",
-        )
-        .bind(&person_id)
-        .bind(&password_hash)
-        .fetch_optional(&mut *transaction)
-        .await?
-    } else {
-        sqlx::query_scalar(
-            "INSERT INTO local_accounts (person_id, password_hash, permissions)
-             VALUES ($1, $2, $3) ON CONFLICT (person_id) DO NOTHING RETURNING permissions",
-        )
-        .bind(&person_id)
-        .bind(&password_hash)
-        .bind(&permissions)
-        .fetch_optional(&mut *transaction)
-        .await?
-    };
+    let password_hash = Some(password_hash.as_str());
+    let saved = save_account(
+        &mut transaction,
+        &person_id,
+        link.is_reset,
+        &asked,
+        password_hash,
+    )
+    .await?;
     let Some(permissions) = saved else {
         return not_valid(&sign_in);
     };
@@ -584,7 +640,6 @@ async fn use_link(
     let account = Account {
         person_id,
         workspace_id: link.workspace_id,
-        password_hash,
         permissions,
     };
     let (actor, secret) =
@@ -602,8 +657,17 @@ async fn use_link(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewPassword {
-    current_password: String,
+    /// Left out only by someone who has no password here yet.
+    current_password: Option<String>,
     new_password: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct Own {
+    person_id: String,
+    password_hash: Option<String>,
+    can_have_password: bool,
+    signed_in_just_now: bool,
 }
 
 async fn change_password(
@@ -615,28 +679,49 @@ async fn change_password(
     actor.require_session("Only a person who is signed in can change their password")?;
     let key = actor.person()?;
     password::check_length(&new.new_password)?;
-    let (person_id, current_hash): (String, String) = sqlx::query_as(
-        "SELECT a.person_id, a.password_hash FROM local_accounts a
-         JOIN people p ON p.id = a.person_id WHERE p.workspace_id = $1 AND p.key = $2",
+    let own: Own = sqlx::query_as(
+        "SELECT a.person_id, a.password_hash,
+            a.permissions IS NULL OR NOT EXISTS
+                (SELECT 1 FROM hub_connection WHERE confirmed_at IS NOT NULL)
+                AS can_have_password,
+            t.created_at > now() - interval '10 minutes' AS signed_in_just_now
+         FROM local_accounts a
+         JOIN people p ON p.id = a.person_id
+         JOIN tokens t ON t.id = $3
+         WHERE p.workspace_id = $1 AND p.key = $2",
     )
     .bind(&actor.workspace_id)
     .bind(key)
+    .bind(&actor.token_id)
     .fetch_one(&pool)
     .await?;
-    // The same count as when this browser signs in again.
-    let guess_key = sign_in::browser_guess_key(&actor.token_id);
-    if let Err(wait) = sign_in.limiter.try_now(&guess_key, Instant::now()) {
-        return Ok(sign_in::too_many_tries(wait));
+    if !own.can_have_password {
+        return Err(password_not_used());
     }
-    if !password::matches(new.current_password, Some(current_hash.clone())).await? {
-        // Not a 401, because the session itself is fine.
+    if let Some(current_hash) = &own.password_hash {
+        // The same count as when this browser signs in again.
+        let guess_key = sign_in::browser_guess_key(&actor.token_id);
+        if let Err(wait) = sign_in.limiter.try_now(&guess_key, Instant::now()) {
+            return Ok(sign_in::too_many_tries(wait));
+        }
+        let current = new.current_password.unwrap_or_default();
+        if !password::matches(current, Some(current_hash.clone())).await? {
+            // Not a 401, because the session itself is fine.
+            return Err(ApiError::forbidden(
+                "wrong_password",
+                "The current password is not right",
+                "Try again, or ask someone who manages accounts for a link to choose a new one",
+            ));
+        }
+        sign_in.limiter.give_back(&guess_key);
+    } else if !own.signed_in_just_now {
+        // Otherwise a stolen session could be turned into a password that stays.
         return Err(ApiError::forbidden(
-            "wrong_password",
-            "The current password is not right",
-            "Try again, or ask someone who manages accounts for a link to choose a new one",
+            "sign_in_again",
+            "You signed in too long ago to choose a first password",
+            "Sign out, sign in again and choose it within 10 minutes",
         ));
     }
-    sign_in.limiter.give_back(&guess_key);
     let password_hash = password::hash(new.new_password).await?;
 
     let mut transaction = pool.begin().await?;
@@ -644,10 +729,10 @@ async fn change_password(
     // Someone may have changed the password or removed the account just now.
     let changed = sqlx::query(
         "UPDATE local_accounts SET password_hash = $3
-         WHERE person_id = $1 AND password_hash = $2",
+         WHERE person_id = $1 AND password_hash IS NOT DISTINCT FROM $2",
     )
-    .bind(&person_id)
-    .bind(&current_hash)
+    .bind(&own.person_id)
+    .bind(&own.password_hash)
     .bind(&password_hash)
     .execute(&mut *transaction)
     .await?
@@ -659,7 +744,7 @@ async fn change_password(
             "Sign in again",
         ));
     }
-    delete_link(&mut transaction, &person_id).await?;
+    delete_link(&mut transaction, &own.person_id).await?;
     end_sessions(
         &mut transaction,
         &actor.workspace_id,

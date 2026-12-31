@@ -25,8 +25,11 @@ argon2 = "0.6"
 axum = "0.8.9"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10", features = ["serde"] }
+ed25519-dalek = { version = "3", features = ["pem", "pkcs8"] }
 getrandom = "0.3"
+openidconnect = { version = "4", default-features = false }
 pulldown-cmark = { version = "0.13.6", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rust-embed = { version = "8.14", features = ["mime-guess"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.158"

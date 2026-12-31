@@ -59,7 +59,7 @@ pub fn check_key(what: &str, key: &str) -> Result<(), ApiError> {
 }
 
 /// Returns the name without spaces around it.
-pub(crate) fn check_name<'a>(what: &str, name: &'a str) -> Result<&'a str, ApiError> {
+pub fn check_name<'a>(what: &str, name: &'a str) -> Result<&'a str, ApiError> {
     let name = name.trim();
     if (1..=100).contains(&name.chars().count()) {
         Ok(name)

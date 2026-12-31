@@ -1,0 +1,14 @@
+{
+  "name": "@polder/hub",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "bun --bun vite build",
+    "dev": "bun --bun vite"
+  },
+  "dependencies": {
+    "@polder/ui": "0.0.0"
+  }
+}

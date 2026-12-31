@@ -77,11 +77,11 @@ async function send<T>(
   }
 
   if (!response.ok) {
+    const problem = (data ?? {}) as Partial<Record<'code' | 'title' | 'fix', unknown>>;
     // A wrong password is also a 401, but says nothing about the session.
-    if (response.status === 401 && path !== '/v1/session' && path !== '/v1/setup') {
+    if (response.status === 401 && path !== '/v1/session' && problem.code !== 'wrong_login') {
       listeners.forEach((listener) => listener());
     }
-    const problem = (data ?? {}) as Partial<Record<'code' | 'title' | 'fix', unknown>>;
     const read = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback);
     throw new ApiError(
       response.status,

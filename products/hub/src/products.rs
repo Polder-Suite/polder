@@ -1,0 +1,385 @@
+//! The products that use this Hub: approving, listing and removing them.
+
+use std::sync::Arc;
+
+use axum::{
+    Extension, Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use chrono::{DateTime, Utc};
+use openidconnect::{PkceCodeChallenge, PkceCodeVerifier, url::form_urlencoded};
+use polder_core::{
+    accounts, audit,
+    auth::{self, Actor},
+    config::{is_protected, origin},
+    error::ApiError,
+    http::{Body, check_name},
+    id,
+    sign_in::{RETURN_PATH, SignIn},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+/// Long enough for a browser to go back and a server to ask.
+pub(crate) const CODE_SECONDS: i32 = 60;
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Listed {
+    id: String,
+    name: String,
+    address: String,
+    /// When the person who asks last signed in there.
+    last_sign_in_at: Option<DateTime<Utc>>,
+    /// These three are only for administrators.
+    approved_by: Option<String>,
+    approved_at: Option<DateTime<Utc>>,
+    last_contact_at: Option<DateTime<Utc>>,
+}
+
+pub(crate) async fn list(
+    State(pool): State<PgPool>,
+    actor: Actor,
+) -> Result<Json<Value>, ApiError> {
+    actor.require(crate::USE)?;
+    let products: Vec<Listed> = sqlx::query_as(
+        "SELECT h.id, h.name, h.address, u.last_sign_in_at,
+            CASE WHEN $3 THEN a.name END AS approved_by,
+            CASE WHEN $3 THEN h.approved_at END AS approved_at,
+            CASE WHEN $3 THEN h.last_contact_at END AS last_contact_at
+         FROM products h
+         JOIN people a ON a.id = h.approved_by
+         LEFT JOIN people p ON p.workspace_id = h.workspace_id AND p.key = $2
+         LEFT JOIN product_people u ON u.product_id = h.id AND u.person_id = p.id
+         WHERE h.workspace_id = $1 AND h.removed_at IS NULL ORDER BY h.name, h.address",
+    )
+    .bind(&actor.workspace_id)
+    .bind(&actor.person_key)
+    .bind(actor.require("accounts:write").is_ok())
+    .fetch_all(&pool)
+    .await?;
+    Ok(Json(json!({ "items": products, "next_cursor": null })))
+}
+
+/// The form of a PKCE challenge: SHA-256 in base64url without padding.
+pub(crate) fn check_challenge(challenge: &str) -> Result<(), ApiError> {
+    let is_valid = challenge.len() == 43
+        && challenge
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    is_valid.then_some(()).ok_or_else(|| {
+        ApiError::invalid("The challenge is not valid", "Start again from the product")
+    })
+}
+
+/// Comes back unchanged, so any short text is fine.
+pub(crate) fn check_echo(text: &str) -> Result<(), ApiError> {
+    if (1..=500).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic()) {
+        Ok(())
+    } else {
+        Err(ApiError::invalid(
+            "The state or nonce is missing or not valid",
+            "Start again from the product",
+        ))
+    }
+}
+
+pub(crate) fn proves(verifier: String, challenge: &str) -> bool {
+    let verifier = PkceCodeVerifier::new(verifier);
+    // The library panics on a length outside the standard.
+    (43..=128).contains(&verifier.secret().len())
+        && PkceCodeChallenge::from_code_verifier_sha256(&verifier).as_str() == challenge
+}
+
+/// Where the browser goes with a code. Only ever the page of the product for this.
+pub(crate) fn return_url(redirect_uri: &str, code: &str, state: &str) -> String {
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("code", code)
+        .append_pair("state", state)
+        .finish();
+    format!("{redirect_uri}?{query}")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Approve {
+    name: String,
+    address: String,
+    state: String,
+    challenge: String,
+    /// For an address that is not encrypted.
+    #[serde(default)]
+    accept_http: bool,
+}
+
+/// An administrator lets a product use this Hub. A `PUT`, because the answer to a `POST`
+/// can be stored, and this one holds a code.
+pub(crate) async fn approve(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    actor: Actor,
+    headers: HeaderMap,
+    Body(new): Body<Approve>,
+) -> Result<Json<Value>, ApiError> {
+    actor.require_session("Only a person who is signed in can approve a product")?;
+    let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
+    manager.require_all()?;
+    let name = check_name("name", &new.name)?;
+    // What the page showed is an address like any other, so it must be exactly that.
+    let address = origin(&new.address).filter(|address| *address == new.address);
+    let address = address.ok_or_else(|| {
+        ApiError::invalid(
+            "The address of the product is not valid",
+            "Start again from the product",
+        )
+    })?;
+    if address == sign_in.address(&headers)? {
+        return Err(ApiError::invalid(
+            "That is the address of Polder Hub itself",
+            "Start from the product that you want to connect",
+        ));
+    }
+    if !new.accept_http && !is_protected(&address) {
+        return Err(ApiError::conflict(
+            "not_encrypted",
+            "The connection to that address is not encrypted",
+            "Use https. On a network that you trust you can send \"accept_http\": true.",
+        ));
+    }
+    check_challenge(&new.challenge)?;
+    check_echo(&new.state)?;
+    let code = auth::new_secret()?;
+    sqlx::query("DELETE FROM approvals WHERE expires_at < now()")
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query(
+        "INSERT INTO approvals (hash, person_id, name, address, challenge, expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))",
+    )
+    .bind(auth::hash(&code))
+    .bind(&manager.person_id)
+    .bind(name)
+    .bind(&address)
+    .bind(&new.challenge)
+    .bind(CODE_SECONDS)
+    .execute(&mut *transaction)
+    .await?;
+    let details = json!({ "name": name });
+    audit::record(
+        &mut transaction,
+        &actor,
+        "product.approved",
+        &address,
+        details,
+    )
+    .await?;
+    transaction.commit().await?;
+    let redirect_uri = format!("{address}{RETURN_PATH}");
+    let url = return_url(&redirect_uri, &code, &new.state);
+    Ok(Json(json!({ "redirect": url })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Connect {
+    code: String,
+    verifier: String,
+    /// Where the product says it is, which must be what was approved.
+    address: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct Approval {
+    person_id: String,
+    name: String,
+    address: String,
+    challenge: String,
+    is_fresh: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Approver {
+    workspace_id: String,
+    workspace: String,
+    key: String,
+    name: String,
+}
+
+/// The server of the product exchanges the code for its own secret.
+pub(crate) async fn connect(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    Body(asked): Body<Connect>,
+) -> Result<Response, ApiError> {
+    // On its own, so that a code works once, also when the rest is wrong.
+    let approval: Option<Approval> = sqlx::query_as(
+        "DELETE FROM approvals WHERE hash = $1
+         RETURNING person_id, name, address, challenge, expires_at > now() AS is_fresh",
+    )
+    .bind(auth::hash(&asked.code))
+    .fetch_optional(&pool)
+    .await?;
+    let approval = approval.filter(|approval| {
+        approval.is_fresh
+            && approval.address == asked.address
+            && proves(asked.verifier, &approval.challenge)
+    });
+    let Some(approval) = approval else {
+        return refused(&sign_in);
+    };
+    let mut transaction = pool.begin().await?;
+    // They may have lost their rights in the meantime.
+    let approver: Option<Approver> = sqlx::query_as(
+        "SELECT w.id AS workspace_id, w.name AS workspace, p.key, p.name
+         FROM people p
+         JOIN local_accounts a ON a.person_id = p.id
+         JOIN workspaces w ON w.id = p.workspace_id
+         WHERE p.id = $1 AND a.permissions IS NULL FOR SHARE OF a",
+    )
+    .bind(&approval.person_id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some(approver) = approver else {
+        return refused(&sign_in);
+    };
+    // A product that comes back keeps its id. Its old secret stops working.
+    let secret = auth::new_secret()?;
+    let product_id: String = sqlx::query_scalar(
+        "INSERT INTO products (id, workspace_id, name, address, secret_hash, approved_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (workspace_id, address) DO UPDATE
+         SET name = excluded.name, secret_hash = excluded.secret_hash,
+             approved_by = excluded.approved_by, approved_at = now(), last_contact_at = now(),
+             removed_at = NULL
+         RETURNING id",
+    )
+    .bind(id::new("prd"))
+    .bind(&approver.workspace_id)
+    .bind(&approval.name)
+    .bind(&approval.address)
+    .bind(auth::hash(&secret))
+    .bind(&approval.person_id)
+    .fetch_one(&mut *transaction)
+    .await?;
+    sqlx::query(
+        "INSERT INTO product_people (product_id, person_id) VALUES ($1, $2)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&product_id)
+    .bind(&approval.person_id)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Json(json!({
+        "client_id": product_id,
+        "client_secret": secret,
+        "workspace": approver.workspace,
+        "person": {
+            "subject": approval.person_id,
+            "key": approver.key,
+            "name": approver.name,
+        },
+    }))
+    .into_response())
+}
+
+/// One answer for everything that does not work, so that it tells nothing.
+fn refused(sign_in: &SignIn) -> Result<Response, ApiError> {
+    sign_in.count_wrong(b"product").map_or_else(
+        || {
+            Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "not_connected",
+                "This Hub does not know the product, or the code is used or too old",
+                "Connect the product again from its settings",
+            ))
+        },
+        Ok,
+    )
+}
+
+/// The product with this secret, and notes that it was here.
+async fn find(pool: &PgPool, headers: &HeaderMap) -> Result<Option<String>, sqlx::Error> {
+    let secret = auth::bearer(headers).unwrap_or_default();
+    sqlx::query_scalar(
+        "UPDATE products SET last_contact_at = now() WHERE secret_hash = $1 RETURNING id",
+    )
+    .bind(auth::hash(secret))
+    .fetch_optional(pool)
+    .await
+}
+
+/// The product itself stops using this Hub.
+pub(crate) async fn leave(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let Some(id) = find(&pool, &headers).await? else {
+        return refused(&sign_in);
+    };
+    sqlx::query("UPDATE products SET removed_at = now(), secret_hash = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await?;
+    Ok(Json(json!({})).into_response())
+}
+
+/// From now on this Hub answers nothing that the product asks.
+pub(crate) async fn remove(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    actor.require_session("Only a person who is signed in can remove a product")?;
+    let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
+    manager.require_all()?;
+    let removed: Option<(String, String)> = sqlx::query_as(
+        "UPDATE products SET removed_at = now(), secret_hash = NULL
+         WHERE id = $1 AND workspace_id = $2 AND removed_at IS NULL RETURNING name, address",
+    )
+    .bind(&id)
+    .bind(&actor.workspace_id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let (name, address) = removed.ok_or_else(|| {
+        ApiError::not_found(
+            format!("There is no product {id:?}"),
+            "Look up the id with GET /v1/products",
+        )
+    })?;
+    let details = json!({ "name": name });
+    audit::record(
+        &mut transaction,
+        &actor,
+        "product.removed",
+        &address,
+        details,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_challenge_belongs_to_one_verifier() {
+        // The example of RFC 7636.
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        assert!(check_challenge(challenge).is_ok());
+        assert!(proves(verifier.to_owned(), challenge));
+        assert!(!proves(verifier.replace('d', "e"), challenge));
+        assert!(!proves(String::new(), challenge));
+        assert!(!proves("a".repeat(1000), challenge));
+        // As with the method `plain`, where the challenge is the verifier itself.
+        assert!(!proves(challenge.to_owned(), challenge));
+        assert!(check_challenge("short").is_err());
+    }
+}

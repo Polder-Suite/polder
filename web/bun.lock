@@ -40,6 +40,13 @@
       "name": "@polder/home",
       "version": "0.0.0",
     },
+    "hub": {
+      "name": "@polder/hub",
+      "version": "0.0.0",
+      "dependencies": {
+        "@polder/ui": "0.0.0",
+      },
+    },
     "on-call": {
       "name": "@polder/on-call",
       "version": "0.0.0",
@@ -183,6 +190,8 @@
     "@polder/docs": ["@polder/docs@workspace:docs"],
 
     "@polder/home": ["@polder/home@workspace:home"],
+
+    "@polder/hub": ["@polder/hub@workspace:hub"],
 
     "@polder/on-call": ["@polder/on-call@workspace:on-call"],
 

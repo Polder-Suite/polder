@@ -1,12 +1,13 @@
 //! Shared by every Polder product. Changes here need their own approved task.
 
-mod accounts;
+pub mod accounts;
 pub mod audit;
 pub mod auth;
 pub mod config;
 pub mod database;
 pub mod error;
 pub mod http;
+mod hub;
 pub mod id;
 pub mod idempotency;
 mod limiter;

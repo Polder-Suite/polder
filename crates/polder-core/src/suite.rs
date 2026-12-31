@@ -1,5 +1,5 @@
-//! The products of this installation, only for links in the screens. Servers do
-//! not call each other, and a product works the same without any of these.
+//! The products of this installation, only for links in the screens. A product works the
+//! same without any of these, and does not call them.
 
 use serde::Serialize;
 

@@ -21,7 +21,10 @@ const NOT_BUILT: &str = "The screens are not built yet. Run `just setup` and sta
 pub(crate) async fn serve(files: Files, method: Method, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let mut segments = path.split('/');
-    let for_programs = matches!(segments.next(), Some("v1" | "mcp" | "health"));
+    let for_programs = matches!(
+        segments.next(),
+        Some("v1" | "mcp" | "health" | ".well-known")
+    );
     if for_programs || !matches!(method, Method::GET | Method::HEAD) {
         return unknown_path().await.into_response();
     }

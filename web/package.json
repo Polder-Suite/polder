@@ -9,6 +9,7 @@
     "catalog",
     "work",
     "docs",
+    "hub",
     "home"
   ],
   "scripts": {

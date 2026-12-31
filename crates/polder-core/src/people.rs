@@ -40,6 +40,8 @@ struct ListedPerson {
     sign_in: String,
     /// Of an open invitation, or an open link for a new password.
     link_expires_at: Option<DateTime<Utc>>,
+    /// Signs in with Polder Hub.
+    linked: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -55,7 +57,10 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
         "SELECT p.id, p.key, p.name, p.email, l.expires_at AS link_expires_at,
             CASE WHEN a.person_id IS NOT NULL THEN 'active'
                  WHEN l.person_id IS NOT NULL THEN 'invited'
-                 ELSE 'none' END AS sign_in
+                 ELSE 'none' END AS sign_in,
+            a.person_id IS NOT NULL AND EXISTS (SELECT 1 FROM linked_people i
+                JOIN hub_connection h ON h.address = i.issuer
+                WHERE i.person_id = p.id AND i.removed_at IS NULL) AS linked
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
@@ -130,6 +135,37 @@ pub(crate) async fn ensure_person(
     .execute(connection)
     .await?;
     Ok(())
+}
+
+/// For someone new. A person with this key is someone else, so this adds a number until
+/// the key is free. Returns the id and the key.
+pub(crate) async fn add_with_free_key(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    wanted: &str,
+    name: &str,
+) -> Result<(String, String), ApiError> {
+    let person_id = id::new("per");
+    for number in 1..10_000 {
+        let key = match number {
+            1 => wanted.to_owned(),
+            _ => format!("{wanted}-{number}"),
+        };
+        let added = sqlx::query(
+            "INSERT INTO people (id, workspace_id, key, name) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (workspace_id, key) DO NOTHING",
+        )
+        .bind(&person_id)
+        .bind(workspace_id)
+        .bind(&key)
+        .bind(name)
+        .execute(&mut *connection)
+        .await?;
+        if added.rows_affected() == 1 {
+            return Ok((person_id, key));
+        }
+    }
+    Err(ApiError::internal("no free key for a person"))
 }
 
 /// Every name must be a person in this workspace.

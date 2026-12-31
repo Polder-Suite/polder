@@ -1,6 +1,6 @@
 //! Configuration, read from environment variables.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::http::Uri;
 use sqlx::postgres::PgConnectOptions;
@@ -53,7 +53,7 @@ impl Config {
 }
 
 /// Only the scheme, host and port, because a product cannot run under a path.
-pub(crate) fn origin(url: &str) -> Option<String> {
+pub fn origin(url: &str) -> Option<String> {
     let url: Uri = url.parse().ok()?;
     let scheme = url.scheme_str()?;
     let default_port = match scheme {
@@ -69,6 +69,16 @@ pub(crate) fn origin(url: &str) -> Option<String> {
         Some(port) => format!("{scheme}://{host}:{port}"),
         None => format!("{scheme}://{host}"),
     })
+}
+
+/// Whether traffic to an [`origin`] is encrypted, or does not leave this computer.
+pub fn is_protected(origin: &str) -> bool {
+    let Ok(url) = origin.parse::<Uri>() else {
+        return false;
+    };
+    let host = url.host().unwrap_or_default();
+    let ip = host.trim_matches(['[', ']']).parse::<IpAddr>();
+    url.scheme_str() == Some("https") || host == "localhost" || ip.is_ok_and(|ip| ip.is_loopback())
 }
 
 #[cfg(test)]

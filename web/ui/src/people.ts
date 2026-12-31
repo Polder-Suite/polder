@@ -10,6 +10,8 @@ export interface Person {
   sign_in: 'active' | 'invited' | 'none';
   /** The end of an open invitation, or of an open link for a new password. */
   link_expires_at: string | null;
+  /** Signs in with Polder Hub. */
+  linked: boolean;
 }
 
 /** Everyone in the workspace. */

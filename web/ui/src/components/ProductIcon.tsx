@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-export type Product = 'polder' | 'catalog' | 'oncall' | 'work' | 'docs' | 'chat';
+export type Product = 'polder' | 'hub' | 'catalog' | 'oncall' | 'work' | 'docs' | 'chat';
 
 export interface ProductIconProps {
   product?: Product;
@@ -23,9 +23,9 @@ const NAMES = { catalog: 'Catalog', oncall: 'On-call', work: 'Work', docs: 'Docs
 export function ProductIcon({ product = 'polder', size = 32, label }: ProductIconProps) {
   const gradient = `pl-fold-${useId().replace(/:/g, '')}`;
   const shared = { width: (size * 264) / 224, height: size, viewBox: '0 0 264 224', role: 'img' };
-  if (product === 'polder') {
+  if (product === 'polder' || product === 'hub') {
     return (
-      <svg className="pl-icon" {...shared} aria-label={label ?? 'Polder'}>
+      <svg className="pl-icon" {...shared} aria-label={label ?? (product === 'hub' ? 'Polder Hub' : 'Polder')}>
         <path d={FOLD_BIG} className="pl-product__fold-blue" />
         <path d={FOLD_LEAF} className="pl-product__fold-violet" />
         <path d={FOLD_OVERLAP} className="pl-product__fold-overlap" />

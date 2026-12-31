@@ -4,9 +4,12 @@ import { Avatar } from '../components/display';
 import { Icon, type IconName } from '../components/Icon';
 import type { Product } from '../components/ProductIcon';
 import { EmptyState } from '../components/states';
+import { SIGN_IN_SETTINGS_PATH } from '../hub';
 import { Link, matchPath, usePath, type Route } from '../router';
 import { useSession } from '../session';
+import { SignInSettingsPage } from '../SignInSettingsPage';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
+import { LinkNotice } from './LinkNotice';
 import { PersonMenu } from './PersonMenu';
 import { ProductMenu } from './ProductMenu';
 
@@ -16,6 +19,8 @@ export interface NavItem {
   href: string;
   /** Other path starts that belong to this item. */
   also?: string[];
+  /** Hides the page for people without it. */
+  permission?: string;
 }
 
 export interface LayoutProps {
@@ -24,10 +29,15 @@ export interface LayoutProps {
   productName: string;
   nav: NavItem[];
   routes: Route[];
+  /** Pages for someone who is signed in, without the menus around them. */
+  gates?: Route[];
 }
 
 /** Pages that every product has, reached through the menu of the person. */
-const SHARED_ROUTES: Route[] = [{ path: TOKENS_PATH, render: () => <TokensPage /> }];
+const SHARED_ROUTES: Route[] = [
+  { path: TOKENS_PATH, render: () => <TokensPage /> },
+  { path: SIGN_IN_SETTINGS_PATH, render: () => <SignInSettingsPage /> },
+];
 
 function isCurrent(item: NavItem, path: string) {
   return [item.href, ...(item.also ?? [])].some(
@@ -37,7 +47,7 @@ function isCurrent(item: NavItem, path: string) {
 
 export function Layout({ product, productName, nav, routes }: LayoutProps) {
   const path = usePath();
-  const { workspace } = useSession();
+  const { workspace, can } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
   const shown = useRef(path);
@@ -50,7 +60,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
   }, [path]);
 
   let page = <EmptyState title="This page does not exist">Check the address, or choose a page in the menu.</EmptyState>;
-  for (const route of [...routes, ...SHARED_ROUTES]) {
+  for (const route of [...routes, ...(product === 'hub' ? [] : SHARED_ROUTES)]) {
     const params = matchPath(route.path, path);
     if (params) {
       // A new path starts a new page, so that no state from the old one stays behind.
@@ -75,7 +85,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
           onClick={() => setMenuOpen(!menuOpen)}
         />
         <ProductMenu product={product} productName={productName} />
-        <PersonMenu />
+        <PersonMenu product={product} />
       </header>
       <div className="pl-body">
         <nav
@@ -91,7 +101,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
               <small>{productName}</small>
             </div>
           </div>
-          {nav.map((item) => (
+          {nav.filter((item) => !item.permission || can(item.permission)).map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -104,6 +114,7 @@ export function Layout({ product, productName, nav, routes }: LayoutProps) {
           ))}
         </nav>
         <main className="pl-main" id="main" ref={main} tabIndex={-1}>
+          <LinkNotice />
           {page}
         </main>
       </div>

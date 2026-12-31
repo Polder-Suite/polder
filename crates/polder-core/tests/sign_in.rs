@@ -28,7 +28,7 @@ impl Site {
 async fn setup_works_once(pool: PgPool) {
     let site = Site::new(pool).await;
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
-    assert_eq!(needed.body, json!({ "needed": true }));
+    assert_eq!(needed.body, json!({ "needed": true, "sign_in_with": null }));
 
     let answer = site.set_up().await;
     let session = json!({
@@ -37,6 +37,7 @@ async fn setup_works_once(pool: PgPool) {
         "person": { "key": "noor", "name": "Noor de Vries" },
         "permissions": ["people:read", "people:write", "accounts:write"],
         "products": [],
+        "sign_in": { "with": null, "linked": false, "password": "set" },
     });
     assert_eq!(answer.body, session);
     for cookie in answer.headers.get_all("set-cookie") {
@@ -50,7 +51,10 @@ async fn setup_works_once(pool: PgPool) {
     assert_eq!(again.body, session);
 
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
-    assert_eq!(needed.body, json!({ "needed": false }));
+    assert_eq!(
+        needed.body,
+        json!({ "needed": false, "sign_in_with": null })
+    );
     let answer = site.send("POST", "/v1/setup", "", site.account()).await;
     assert_eq!(answer.status, StatusCode::CONFLICT);
     assert_eq!(answer.body["code"], "already_set_up");

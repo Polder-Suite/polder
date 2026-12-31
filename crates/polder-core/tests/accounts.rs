@@ -42,6 +42,8 @@ async fn an_invitation_makes_an_account_once(pool: PgPool) {
         "workspace": { "name": "acme" },
         "person": { "key": "eva", "name": "eva" },
         "is_reset": false,
+            "sign_in_with": null,
+            "can_choose_password": true,
         "expires_at": made.body["expires_at"],
     });
     assert_eq!(shown.body, expected);

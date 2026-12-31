@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 
+import type { HubLink } from './hub';
 import type { InstalledProduct } from './products';
 
 /** The body of `GET /v1/session`. */
@@ -10,6 +11,14 @@ export interface Session {
   permissions: string[];
   /** The products of this installation, with this one. */
   products: InstalledProduct[];
+  sign_in: {
+    /** The Hub that people sign in with. */
+    with: HubLink | null;
+    /** Whether your account here is linked to one there. */
+    linked: boolean;
+    /** `not_used` for someone who only signs in with Hub. */
+    password: 'set' | 'none' | 'not_used';
+  };
 }
 
 export interface SessionValue extends Session {

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, onUnauthorized } from '../api';
+import { SIGNED_IN_PATH, type HubLink } from '../hub';
 import { ErrorState, LoadingState } from '../components/states';
 import { SET_PASSWORD_PATH } from '../people';
-import { navigate, usePath } from '../router';
+import { matchPath, navigate, usePath } from '../router';
 import { SessionContext, type Session } from '../session';
 import { Gate, SetupScreen, SignInScreen } from './Gate';
 import { Layout, type LayoutProps } from './Layout';
 import { SetPasswordScreen } from './SetPasswordScreen';
+import { SignedInScreen } from './SignedInScreen';
 
 type Status =
   | { at: 'loading' }
@@ -19,13 +21,15 @@ export function PolderApp(props: LayoutProps) {
   const { product, productName } = props;
   const path = usePath();
   const name = `Polder ${productName}`;
+  const [hub, setHub] = useState<HubLink | null>(null);
   const [status, setStatus] = useState<Status>({ at: 'loading' });
   const signedIn = useCallback((session: Session) => setStatus({ at: 'in', session }), []);
 
   const load = useCallback(async () => {
     setStatus({ at: 'loading' });
     try {
-      const setup = await api.get<{ needed: boolean }>('/v1/setup');
+      const setup = await api.get<{ needed: boolean; sign_in_with: HubLink | null }>('/v1/setup');
+      setHub(setup.sign_in_with);
       if (setup.needed) return setStatus({ at: 'setup' });
       signedIn(await api.get<Session>('/v1/session'));
     } catch (error) {
@@ -34,7 +38,11 @@ export function PolderApp(props: LayoutProps) {
     }
   }, [signedIn]);
 
-  useEffect(() => void load(), [load]);
+  // First that page signs someone in. Then it goes to another one, and this loads.
+  const returning = product !== 'hub' && path === SIGNED_IN_PATH;
+  useEffect(() => {
+    if (!returning) void load();
+  }, [load, returning]);
 
   // The address stays, so that signing in again brings you back to the same page.
   useEffect(
@@ -46,6 +54,8 @@ export function PolderApp(props: LayoutProps) {
       ),
     [],
   );
+
+  if (returning) return <SignedInScreen product={product} name={name} />;
 
   // Works for everyone, signed in or not.
   if (path === SET_PASSWORD_PATH) {
@@ -80,7 +90,7 @@ export function PolderApp(props: LayoutProps) {
         />
       );
     case 'signin':
-      return <SignInScreen product={product} name={name} notice={status.notice} onDone={signedIn} />;
+      return <SignInScreen product={product} name={name} notice={status.notice} hub={hub} onDone={signedIn} />;
     case 'in': {
       const { session } = status;
       const value = {
@@ -92,9 +102,14 @@ export function PolderApp(props: LayoutProps) {
           setStatus({ at: 'signin' });
         },
       };
+      let page = <Layout {...props} />;
+      for (const route of props.gates ?? []) {
+        const params = matchPath(route.path, path);
+        if (params) page = <>{route.render(params)}</>;
+      }
       return (
         <SessionContext.Provider value={value}>
-          <Layout {...props} />
+          {page}
         </SessionContext.Provider>
       );
     }

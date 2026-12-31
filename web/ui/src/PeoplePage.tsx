@@ -6,10 +6,12 @@ import { Avatar, StatusTag } from './components/display';
 import { TextField } from './components/fields';
 import { Loaded, EmptyState, ErrorState, PageHeader } from './components/states';
 import { KEY_PATTERN, suggestKey, usePeople, type Person } from './people';
+import { ALL, MOST, READ, type Choice } from './permissions';
 import { useSession } from './session';
 import { SignInDialog } from './SignInDialog';
 
-export function PeoplePage() {
+/** `choices` are what an invitation can give, with the usual one first. */
+export function PeoplePage({ choices = [MOST, READ, ALL] }: { choices?: Choice[] }) {
   const people = usePeople();
   const { can, person: me } = useSession();
   const canWrite = can('people:write');
@@ -111,6 +113,7 @@ export function PeoplePage() {
         <SignInDialog
           key={managed.key}
           person={managed}
+          choices={choices}
           onClose={() => setManaging(null)}
           onChanged={() => void people.refetch()}
         />
@@ -120,6 +123,7 @@ export function PeoplePage() {
 }
 
 function SignInTag({ person }: { person: Person }) {
+  if (person.linked) return <StatusTag tone="success">Signs in with Polder Hub</StatusTag>;
   if (person.sign_in === 'active') return <StatusTag tone="success">Can sign in</StatusTag>;
   if (person.sign_in === 'invited') return <StatusTag tone="warning">Invited</StatusTag>;
   return <StatusTag>No sign-in</StatusTag>;

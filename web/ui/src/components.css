@@ -15,6 +15,13 @@ a.pl-key { color: var(--action-ink); }
 .pl-stack { display: flex; flex-direction: column; gap: var(--space-4); }
 .pl-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .pl-person { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
+.pl-narrow { max-width: 640px; }
+.pl-narrow h2 { font-size: 16px; line-height: 24px; }
+.pl-narrow ul { margin: 0; padding-left: var(--space-5); }
+.pl-notice { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-4); }
+.pl-facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-4); overflow-wrap: anywhere; }
+.pl-facts dt { color: var(--ink-muted); }
+.pl-facts dd { margin: 0; font-weight: 600; }
 .pl-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-6); }
 .pl-columns > :first-child { flex: 999 1 460px; min-width: 0; }
 .pl-columns > :last-child { flex: 1 1 280px; min-width: 0; }

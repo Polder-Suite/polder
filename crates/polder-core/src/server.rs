@@ -19,7 +19,7 @@ use crate::{
     accounts,
     auth::{self, Actor, ActorKind, NewToken, create_token},
     config::Config,
-    database, error, http, idempotency, logging,
+    database, error, http, hub, idempotency, logging,
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
@@ -39,10 +39,29 @@ pub struct Product {
 }
 
 /// Puts the product's own API under `/v1`, next to the shared parts.
+///
+/// [`base`] with what only a product has: MCP and signing in with Polder Hub.
 pub fn router<T>(pool: PgPool, sign_in: Arc<SignIn>, api: Router<PgPool>, tools: T) -> Router
 where
     T: ToolServer + Clone + 'static,
 {
+    let mcp = Router::new()
+        .route("/mcp", post(mcp_request::<T>).layer(Extension(tools)))
+        // A page must not reach MCP, so a session does not work there.
+        .route_layer(from_fn_with_state(pool.clone(), auth::authenticate_token));
+    let api = api.merge(hub::routes());
+    base(pool, sign_in, api, hub::public_routes(), mcp)
+}
+
+/// People, sign-in, accounts and tokens. `api` needs a session or a token, `public` checks
+/// for itself who asks, and `outside` is not under `/v1`.
+pub fn base(
+    pool: PgPool,
+    sign_in: Arc<SignIn>,
+    api: Router<PgPool>,
+    public: Router<PgPool>,
+    outside: Router<PgPool>,
+) -> Router {
     let api = api
         .merge(people::routes())
         .merge(sign_in::routes())
@@ -56,12 +75,11 @@ where
         // Everything above needs a session or a token.
         .merge(sign_in::public_routes())
         .merge(accounts::public_routes())
+        .merge(public)
         .layer(Extension(sign_in.clone()));
     let web = sign_in.product.web;
-    Router::new()
-        .route("/mcp", post(mcp_request::<T>).layer(Extension(tools)))
-        // A page must not reach MCP, so a session does not work there.
-        .route_layer(from_fn_with_state(pool.clone(), auth::authenticate_token))
+    outside
+        .layer(Extension(sign_in))
         .nest("/v1", api)
         .route("/health", get(health))
         .method_not_allowed_fallback(error::unknown_method)
