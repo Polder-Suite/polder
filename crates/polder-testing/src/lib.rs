@@ -110,6 +110,85 @@ impl Api {
         .unwrap();
     }
 
+    /// As after a copy from Hub with roles: everybody in `org_1` is a member of it and
+    /// Noor an admin. Eva and Mia are members of `general`. The workspace `secret` is
+    /// private and `open` is open: Mia is a member of both, Eva of neither. Returns a
+    /// token of Mia.
+    pub async fn roles(&self, product: &Product) -> String {
+        sqlx::raw_sql(
+            "INSERT INTO people (id, organisation_id, key, name)
+                 VALUES ('per_org_1_mia', 'org_1', 'mia', 'mia');
+             INSERT INTO hub_organisations (hub_organisation_id, organisation_id, has_roles)
+                 VALUES ('hub_1', 'org_1', true);
+             INSERT INTO linked_people (subject, person_id) VALUES
+                 ('sub_noor', 'per_org_1_noor'), ('sub_eva', 'per_org_1_eva'),
+                 ('sub_mia', 'per_org_1_mia');
+             INSERT INTO organisation_admins (organisation_id, subject)
+                 VALUES ('org_1', 'sub_noor');",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        self.workspace("org_1", "secret").await;
+        self.workspace("org_1", "open").await;
+        sqlx::raw_sql(
+            "UPDATE workspaces SET is_private = true WHERE id = 'wsk_org_1_secret';
+             INSERT INTO workspace_members (organisation_id, workspace_id, subject, role) VALUES
+                 ('org_1', 'wsk_org_1_secret', 'sub_mia', 'member'),
+                 ('org_1', 'wsk_org_1_open', 'sub_mia', 'member');
+             INSERT INTO workspace_members (organisation_id, workspace_id, subject, role)
+                 SELECT 'org_1', w.id, s.subject, 'member' FROM workspaces w,
+                     unnest(ARRAY['sub_eva', 'sub_mia']) AS s (subject)
+                 WHERE w.organisation_id = 'org_1' AND w.key = 'general';",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        let person = Some("mia");
+        token(
+            &self.pool,
+            "org_1",
+            ActorKind::Person,
+            person,
+            product.permissions,
+        )
+        .await
+    }
+
+    /// Something hidden answers exactly like something that does not exist. In `path` and
+    /// in `body` the text `{}` stands for what is asked for.
+    pub async fn same_as_unknown(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        hidden: &str,
+        unknown: &str,
+        body: Value,
+    ) {
+        let ask = async |name: &str| {
+            let path = path.replace("{}", name);
+            // An empty object stays one.
+            let body = match &body {
+                Value::Object(fields) if fields.is_empty() => body.clone(),
+                _ => serde_json::from_str(&body.to_string().replace("{}", name)).unwrap(),
+            };
+            let any = [("if-match", "*")];
+            self.send(token, method, &path, &any, body).await
+        };
+        let (of_hidden, of_unknown) = (ask(hidden).await, ask(unknown).await);
+        assert!(
+            of_unknown.status.is_client_error(),
+            "{method} {path}: {}",
+            of_unknown.text
+        );
+        assert_eq!(
+            (of_hidden.status, of_hidden.text.replace(hidden, unknown)),
+            (of_unknown.status, of_unknown.text),
+            "{method} {path}"
+        );
+    }
+
     /// Archives a workspace, as if Hub did.
     pub async fn archive_workspace(&self, organisation_id: &str, key: &str) {
         let changed = sqlx::query(

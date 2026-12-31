@@ -97,9 +97,26 @@ async fn existing(
     project: &str,
     id: &str,
 ) -> Result<Cycle, ApiError> {
+    let visible = projects::workspace_of(connection, actor, project).await?;
+    if visible.is_none() {
+        return Err(unknown(project, id));
+    }
     read(connection, &actor.organisation_id, project, id)
         .await?
         .ok_or_else(|| unknown(project, id))
+}
+
+/// For a change, which also needs the right to change the workspace of the project.
+async fn changeable(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    project: &str,
+    id: &str,
+) -> Result<Cycle, ApiError> {
+    let cycle = existing(connection, actor, project, id).await?;
+    let workspace = projects::workspace_of(connection, actor, project).await?;
+    actor.require_change(workspace.as_deref())?;
+    Ok(cycle)
 }
 
 /// Latest start first. The cursor is the id of the last one.
@@ -120,7 +137,7 @@ pub async fn list(
     }
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
-    projects::read(&mut connection, &actor.organisation_id, &project)
+    projects::read(&mut connection, &actor, &project)
         .await?
         .ok_or_else(|| projects::unknown(&project))?;
     let cycles: Vec<Cycle> = sqlx::query_as(
@@ -188,7 +205,7 @@ pub async fn post(
     let name = check_fields(&new.name, new.goal.as_deref(), new.starts_on, new.ends_on)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    projects::check_open(&mut transaction, &actor.organisation_id, &project).await?;
+    projects::check_open(&mut transaction, &actor, &project).await?;
     let id = id::new("cyc");
     sqlx::query(
         "INSERT INTO cycles (id, organisation_id, project, name, goal, starts_on, ends_on)
@@ -251,7 +268,7 @@ pub async fn patch(
     planner(&actor)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let cycle = existing(&mut transaction, &actor, &project, &id).await?;
+    let cycle = changeable(&mut transaction, &actor, &project, &id).await?;
     check_version(&headers, Some(cycle.version))?;
     if cycle.state == "completed" {
         return Err(completed(&cycle));
@@ -294,7 +311,7 @@ pub async fn start(
     planner(&actor)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let mut cycle = existing(&mut transaction, &actor, &project, &id).await?;
+    let mut cycle = changeable(&mut transaction, &actor, &project, &id).await?;
     check_version(&headers, Some(cycle.version))?;
     if cycle.state == "completed" {
         return Err(completed(&cycle));
@@ -343,7 +360,7 @@ pub async fn complete(
     planner(&actor)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let cycle = existing(&mut transaction, &actor, &project, &id).await?;
+    let cycle = changeable(&mut transaction, &actor, &project, &id).await?;
     check_version(&headers, Some(cycle.version))?;
     if cycle.state != "active" {
         return Err(ApiError::conflict(

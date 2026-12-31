@@ -17,20 +17,19 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use polder_core::{
-    accounts::{
-        Manager, Permissions, begin_managing, covers, from_names, more_than_you_have, to_names,
-    },
+    accounts::{Manager, Permissions, begin_managing, covers, more_than_you_have, to_names},
     audit,
     auth::{self, Actor},
     error::ApiError,
     http::Body,
     sign_in::SignIn,
+    workspaces::{self, Workspace},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use crate::blocking;
+use crate::{blocking, roles::Role};
 
 const LINK_DAYS: i32 = 7;
 
@@ -102,10 +101,13 @@ async fn find_target(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewLink {
-    /// What a new account may do. An account that exists keeps what it may do, so for one
-    /// this is ignored and can be left out.
+    /// The role of a new account. An account that exists keeps what it may do and where
+    /// it is a member, so for one both are ignored.
     #[serde(default)]
-    permissions: Vec<String>,
+    role: Role,
+    /// The keys of the workspaces that the person becomes a member of. Left out with one
+    /// workspace that is not archived, it is that one.
+    workspaces: Option<Vec<String>>,
 }
 
 async fn make_link(
@@ -131,13 +133,14 @@ async fn make_link(
             "An invitation is only for someone who does not. Add a new person to invite.",
         ));
     }
-    let permissions = if target.has_account {
+    let (permissions, invited_to) = if target.has_account {
         // Nothing of the link counts. `find_target` checked what the account may do.
-        Some(Vec::new())
+        (Some(Vec::new()), Vec::new())
     } else {
-        let permissions = from_names(new.permissions, sign_in.product)?;
+        let permissions = new.role.permissions();
         manager.require_covers(&permissions)?;
-        permissions
+        let invited_to = find_workspaces(&mut transaction, &actor, new.workspaces).await?;
+        (permissions, invited_to)
     };
     let secret = auth::new_secret()?;
     let expires_at: DateTime<Utc> = sqlx::query_scalar(
@@ -156,10 +159,52 @@ async fn make_link(
     .bind(LINK_DAYS)
     .fetch_one(&mut *transaction)
     .await?;
-    let details = json!({ "expires_at": expires_at, "permissions": to_names(&permissions) });
+    sqlx::query("DELETE FROM invitation_workspaces WHERE person_id = $1")
+        .bind(&target.person_id)
+        .execute(&mut *transaction)
+        .await?;
+    for workspace in &invited_to {
+        sqlx::query(
+            "INSERT INTO invitation_workspaces (person_id, organisation_id, workspace_id)
+             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        )
+        .bind(&target.person_id)
+        .bind(&actor.organisation_id)
+        .bind(&workspace.id)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    let keys: Vec<&str> = invited_to.iter().map(|found| found.key.as_str()).collect();
+    let details = json!({
+        "expires_at": expires_at,
+        "permissions": to_names(&permissions),
+        "workspaces": keys,
+    });
     audit::record(&mut transaction, &actor, "invitation.made", &key, details).await?;
     transaction.commit().await?;
     Ok(Json(json!({ "secret": secret, "expires_at": expires_at })))
+}
+
+async fn find_workspaces(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    keys: Option<Vec<String>>,
+) -> Result<Vec<Workspace>, ApiError> {
+    let Some(keys) = keys else {
+        let mut open = workspaces::list(connection, actor).await?;
+        open.retain(|workspace| !workspace.archived);
+        if open.len() > 1 {
+            open.clear();
+        }
+        return Ok(open);
+    };
+    let mut found = Vec::new();
+    for key in keys {
+        let workspace = workspaces::find(connection, actor, &key).await?;
+        workspaces::check_open(&workspace)?;
+        found.push(workspace);
+    }
+    Ok(found)
 }
 
 #[derive(Serialize, sqlx::FromRow)]

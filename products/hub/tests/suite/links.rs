@@ -23,7 +23,7 @@ async fn an_invitation_makes_an_account_once(pool: PgPool) {
     assert_eq!(eva["sign_in"], "none");
     assert_eq!(eva["link_expires_at"], Value::Null);
 
-    let body = json!({ "permissions": ["people:read"] });
+    let body = json!({ "role": "member" });
     let made = site.make_link(&noor, "eva", body).await;
     assert_eq!(made.headers["cache-control"], "no-store");
     let secret = made.body["secret"].as_str().unwrap();
@@ -42,9 +42,10 @@ async fn an_invitation_makes_an_account_once(pool: PgPool) {
     let answer = site.accept(secret, "eva").await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.body["person"]["key"], "eva");
-    assert_eq!(answer.body["permissions"], json!(["people:read"]));
+    assert_eq!(answer.body["permissions"], json!(["products:use"]));
     let eva = cookies(&answer);
-    assert_eq!(site.sign_in_of(&eva, "eva").await["sign_in"], "active");
+    assert_eq!(site.session(&eva).await, StatusCode::OK);
+    assert_eq!(site.sign_in_of(&noor, "eva").await["sign_in"], "active");
 
     assert_code(
         &site.accept(secret, "tom").await,
@@ -59,7 +60,7 @@ async fn an_invitation_makes_an_account_once(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn every_link_that_does_not_work_gets_the_same_answer(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let all = json!({ "permissions": ["all"] });
+    let all = json!({ "role": "admin" });
 
     let used = site.secret(&noor, "eva", all.clone()).await;
     site.accept(&used, "eva").await;
@@ -100,7 +101,7 @@ async fn every_link_that_does_not_work_gets_the_same_answer(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn only_one_of_two_uses_at_once_wins(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let body = json!({ "permissions": ["people:read"] });
+    let body = json!({ "role": "member" });
     let secret = site.secret(&noor, "eva", body).await;
     let (a, b) = tokio::join!(site.accept(&secret, "eva"), site.accept(&secret, "kim"));
     let mut statuses = [a.status, b.status];
@@ -116,10 +117,10 @@ async fn only_one_of_two_uses_at_once_wins(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn an_account_that_exists_gets_no_link(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let eva = site.join(&noor, "eva", &["people:read"]).await;
+    let eva = site.join(&noor, "eva", "member").await;
     // Also not for itself, and also not one that cannot sign in anymore.
     for (cookie, key) in [(&noor, "eva"), (&noor, "noor"), (&eva, "eva")] {
-        let body = json!({ "permissions": ["people:read"] });
+        let body = json!({ "role": "member" });
         let answer = site.make_link(cookie, key, body).await;
         let code = match cookie == &eva {
             true => "missing_permission",
@@ -154,10 +155,10 @@ async fn count(site: &Site, table: &str) -> i64 {
 #[sqlx::test(migrations = false)]
 async fn an_account_without_github_is_invited_and_keeps_its_permissions(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    site.join(&noor, "eva", &["people:read"]).await;
-    let tom = site
-        .join(&noor, "tom", &["accounts:write", "products:use"])
-        .await;
+    site.join(&noor, "eva", "admin").await;
+    let tom = site.join(&noor, "tom", "member").await;
+    // An account from before roles, which manages accounts and has not everything.
+    some_permissions(&site, "tom", "{accounts:write,products:use}").await;
     unlink(&site, "eva").await;
     let without = site
         .send("GET", "/v1/people/without-github", &noor, Value::Null)
@@ -171,7 +172,7 @@ async fn an_account_without_github_is_invited_and_keeps_its_permissions(pool: Pg
 
     // Whoever uses the link becomes Eva, so the maker needs what Eva has, not only what
     // the link says.
-    let body = json!({ "permissions": ["products:use"] });
+    let body = json!({ "role": "member" });
     let refused = site.make_link(&tom, "eva", body.clone()).await;
     assert_code(&refused, StatusCode::FORBIDDEN, "more_than_you_have");
 
@@ -184,7 +185,7 @@ async fn an_account_without_github_is_invited_and_keeps_its_permissions(pool: Pg
     let answer = site.accept(&secret, "eva").await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(answer.body["person"]["key"], "eva");
-    assert_eq!(answer.body["permissions"], json!(["people:read"]));
+    assert_eq!(answer.body["permissions"], json!(PRODUCT.permissions));
     assert_eq!(count(&site, "local_accounts").await, accounts);
     assert_eq!(count(&site, "organisations").await, 1);
     // Signing in without the link finds the same account from now on.
@@ -202,7 +203,7 @@ async fn a_link_replaced_or_withdrawn_while_it_is_accepted_does_not_work(pool: P
         ),
         ("tom", "DELETE FROM sign_in_links"),
     ] {
-        let body = json!({ "permissions": ["people:read"] });
+        let body = json!({ "role": "member" });
         let secret = site.secret(&noor, key, body).await;
         // Someone else is changing the organisation, so accepting waits after it has
         // found the link.
@@ -234,9 +235,7 @@ async fn a_link_replaced_or_withdrawn_while_it_is_accepted_does_not_work(pool: P
 #[sqlx::test(migrations = false)]
 async fn managing_accounts_needs_its_own_permission_and_a_person(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let tom = site
-        .join(&noor, "tom", &["people:read", "people:write"])
-        .await;
+    let tom = site.join(&noor, "tom", "member").await;
     let agent = site
         .token(ActorKind::Agent, Some("noor"), PRODUCT.permissions)
         .await;
@@ -255,7 +254,7 @@ async fn managing_accounts_needs_its_own_permission_and_a_person(pool: PgPool) {
         .token(ActorKind::Person, Some("eva"), PRODUCT.permissions)
         .await;
 
-    let body = json!({ "permissions": ["people:read"] });
+    let body = json!({ "role": "member" });
     for (method, path, body) in [
         ("PUT", "/v1/people/eva/sign-in-link", body),
         ("DELETE", "/v1/people/eva/sign-in-link", Value::Null),
@@ -284,48 +283,56 @@ async fn managing_accounts_needs_its_own_permission_and_a_person(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn nobody_reaches_more_permissions_than_they_have(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let eva = site
-        .join(&noor, "eva", &["people:read", "accounts:write"])
-        .await;
+    let eva = site.join(&noor, "eva", "member").await;
+    // An account from before roles, which manages accounts and has not everything.
+    some_permissions(&site, "eva", "{accounts:write,products:use}").await;
     let refused = |answer: &Answer| {
         assert_code(answer, StatusCode::FORBIDDEN, "more_than_you_have");
     };
-
-    for permissions in [json!(["all"]), json!(["people:read", "people:write"])] {
-        let body = json!({ "permissions": permissions });
-        refused(&site.make_link(&eva, "tom", body).await);
-    }
+    let admin = json!({ "role": "admin" });
+    let member = json!({ "role": "member" });
+    refused(&site.make_link(&eva, "tom", admin.clone()).await);
 
     // An open invitation with more permissions is not hers to change either.
-    let secret = site
-        .secret(&noor, "tom", json!({ "permissions": ["all"] }))
-        .await;
-    let body = json!({ "permissions": ["people:read"] });
-    refused(&site.make_link(&eva, "tom", body.clone()).await);
+    let secret = site.secret(&noor, "tom", admin).await;
+    refused(&site.make_link(&eva, "tom", member).await);
     let path = "/v1/people/tom/sign-in-link";
     refused(&site.send("DELETE", path, &eva, Value::Null).await);
     assert_eq!(site.look_up(&secret).await.status, StatusCode::OK);
     site.send("DELETE", path, &noor, Value::Null).await;
 
     // What she has herself, she can give.
-    let tom = site.join(&eva, "tom", &["people:read"]).await;
+    let tom = site.join(&eva, "tom", "member").await;
     assert_eq!(site.session(&tom).await, StatusCode::OK);
+}
+
+/// Sets what an account may do, as was possible before there were roles.
+async fn some_permissions(site: &Site, key: &str, permissions: &str) {
+    sqlx::query(
+        "UPDATE local_accounts a SET permissions = $2::text[] FROM people p
+         WHERE p.id = a.person_id AND p.key = $1",
+    )
+    .bind(key)
+    .bind(permissions)
+    .execute(&site.pool)
+    .await
+    .unwrap();
 }
 
 #[sqlx::test(migrations = false)]
 async fn a_link_says_what_is_wrong_with_it(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let answer = site.make_link(&noor, "eva", json!({})).await;
-    assert_code(&answer, StatusCode::BAD_REQUEST, "invalid_request");
     for body in [
-        json!({ "permissions": [] }),
-        json!({ "permissions": ["people:fly"] }),
-        json!({ "permissions": ["all", "people:read"] }),
+        json!({ "role": "owner" }),
+        json!({ "permissions": ["all"] }),
     ] {
         let answer = site.make_link(&noor, "eva", body).await;
-        assert_code(&answer, StatusCode::BAD_REQUEST, "invalid_request");
+        assert_code(&answer, StatusCode::UNPROCESSABLE_ENTITY, "invalid_body");
     }
-    let body = json!({ "permissions": ["all"] });
+    let body = json!({ "workspaces": ["nope"] });
+    let answer = site.make_link(&noor, "eva", body).await;
+    assert_code(&answer, StatusCode::BAD_REQUEST, "unknown_workspace");
+    let body = json!({ "role": "admin" });
     let answer = site.make_link(&noor, "ghost", body).await;
     assert_code(&answer, StatusCode::NOT_FOUND, "not_found");
 }
@@ -333,9 +340,7 @@ async fn a_link_says_what_is_wrong_with_it(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn a_stranger_cannot_block_a_link_or_look_at_one_from_another_site(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    let secret = site
-        .secret(&noor, "eva", json!({ "permissions": ["people:read"] }))
-        .await;
+    let secret = site.secret(&noor, "eva", json!({ "role": "member" })).await;
     for (path, body) in [
         ("/v1/sign-in-links/look-up", json!({ "secret": secret })),
         ("/v1/github/start", json!({ "invitation": secret })),
@@ -369,7 +374,7 @@ async fn no_secret_is_stored_and_the_audit_log_says_who_did_what(pool: PgPool) {
         answer
     };
     let path = "/v1/people/eva/sign-in-link";
-    let invite = json!({ "permissions": ["people:read"] });
+    let invite = json!({ "role": "member" });
     let first = send_with_key("PUT", path, &noor, invite.clone()).await;
     // The same key makes a new link, because the first is stored nowhere.
     let second = send_with_key("PUT", path, &noor, invite.clone()).await;
@@ -382,9 +387,7 @@ async fn no_secret_is_stored_and_the_audit_log_says_who_did_what(pool: PgPool) {
     send_with_key("POST", "/v1/sign-in-links/look-up", "", look_up).await;
     assert_eq!(site.accept(third, "eva").await.status, StatusCode::OK);
     // One more, so that there is a link in the table.
-    let open = site
-        .secret(&noor, "tom", json!({ "permissions": ["all"] }))
-        .await;
+    let open = site.secret(&noor, "tom", json!({ "role": "admin" })).await;
 
     let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM idempotency_keys")
         .fetch_one(&site.pool)
@@ -430,14 +433,15 @@ async fn no_secret_is_stored_and_the_audit_log_says_who_did_what(pool: PgPool) {
     .fetch_one(&site.pool)
     .await
     .unwrap();
-    assert_eq!(details["permissions"], json!(["people:read"]));
+    assert_eq!(details["permissions"], json!(["products:use"]));
+    assert_eq!(details["workspaces"], json!(["general"]));
 }
 
 /// Hub makes no such link, so this is one that was there when the account got GitHub.
 #[sqlx::test(migrations = false)]
 async fn a_link_for_someone_with_github_links_nothing(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
-    site.join(&noor, "eva", &["people:read"]).await;
+    site.join(&noor, "eva", "member").await;
     sqlx::query(
         "INSERT INTO sign_in_links (person_id, hash, permissions, made_by, expires_at)
          SELECT p.id, $1, '{}', p.id, now() + interval '1 day' FROM people p WHERE p.key = 'eva'",

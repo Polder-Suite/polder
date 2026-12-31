@@ -361,19 +361,19 @@ impl Browser {
 
     /// Makes an account for someone else and signs them in, in their own browser. Their
     /// login at GitHub is the key.
-    pub async fn invite(&self, server: &Server, key: &str, permissions: &[&str]) -> Browser {
-        let secret = self.invitation(server, key, permissions).await;
+    pub async fn invite(&self, server: &Server, key: &str, role: &str) -> Browser {
+        let secret = self.invitation(server, key, role).await;
         let theirs = Browser::default();
         let answer = theirs.join(server, &secret, key).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         theirs
     }
 
-    pub async fn invitation(&self, server: &Server, key: &str, permissions: &[&str]) -> String {
+    pub async fn invitation(&self, server: &Server, key: &str, role: &str) -> String {
         let path = format!("/v1/people/{key}");
         self.ok(server, "PUT", &path, json!({ "name": key })).await;
         let path = format!("{path}/sign-in-link");
-        let body = json!({ "permissions": permissions });
+        let body = json!({ "role": role });
         let link = self.ok(server, "PUT", &path, body).await;
         link["secret"].as_str().unwrap().to_owned()
     }
@@ -415,12 +415,6 @@ impl Browser {
         let people = people["items"].as_array().unwrap();
         let person = people.iter().find(|person| person["key"] == key);
         person.unwrap()["subject"].as_str().unwrap().to_owned()
-    }
-
-    /// Gives someone from Hub access to a product. Returns the answer.
-    pub async fn give(&self, product: &Server, key: &str, body: Value) -> Answer {
-        let path = format!("/v1/hub/people/{}", self.subject(product, key).await);
-        self.send(product, "PUT", &path, body).await
     }
 }
 

@@ -17,7 +17,7 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
     noor.sign_in(&work, &hub).await;
-    let eva = noor.invite(&hub, "eva", &["products:use"]).await;
+    let eva = noor.invite(&hub, "eva", "member").await;
     eva.sign_in(&work, &hub).await;
     (hub, work, noor, eva)
 }
@@ -60,7 +60,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
     let service_token = make_token(&noor, &work, "service", "CI", "people:read").await;
 
     // An open invitation, which blocking must delete.
-    let invitation = noor.invitation(&hub, "tom", &["products:use"]).await;
+    let invitation = noor.invitation(&hub, "tom", "member").await;
 
     // Only an administrator in a browser can block someone, and never themselves.
     assert_code(
@@ -92,7 +92,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
         .await;
     let answer = Browser::default().join(&hub, &invitation, "tom").await;
     assert_code(&answer, "not_found");
-    let body = json!({ "permissions": ["people:read"] });
+    let body = json!({ "role": "member" });
     assert_code(
         &noor
             .send(&hub, "PUT", "/v1/people/tom/sign-in-link", body)
@@ -218,12 +218,10 @@ async fn blocking_someone_ends_the_links_that_they_made(pool: PgPool) {
     let hub = Server::hub(&pool).await;
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
-    let eva = noor
-        .invite(&hub, "eva", &["accounts:write", "people:write"])
-        .await;
+    let eva = noor.invite(&hub, "eva", "admin").await;
     // Eva keeps this one, to come back with a second account at GitHub.
-    let secret = eva.invitation(&hub, "eve", &["accounts:write"]).await;
-    let other = noor.invitation(&hub, "tom", &["people:write"]).await;
+    let secret = eva.invitation(&hub, "eve", "admin").await;
+    let other = noor.invitation(&hub, "tom", "member").await;
     noor.ok(&hub, "PUT", "/v1/people/eva/block", Value::Null)
         .await;
     let answer = Browser::default().join(&hub, &secret, "second").await;

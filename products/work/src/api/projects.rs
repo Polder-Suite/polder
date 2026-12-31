@@ -61,21 +61,35 @@ pub struct ProjectQuery {
     cursor: Option<String>,
 }
 
-/// Refuses a project that does not exist, or whose workspace takes nothing new.
+/// The id of the workspace of a project that the actor can see.
+pub(crate) async fn workspace_of(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    key: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT workspace_id FROM projects WHERE organisation_id = $1 AND key = $2
+           AND ($3::text[] IS NULL OR workspace_id = ANY($3))",
+    )
+    .bind(&actor.organisation_id)
+    .bind(key)
+    .bind(actor.readable())
+    .fetch_optional(connection)
+    .await
+}
+
+/// Refuses a project that the actor cannot see or change, or whose workspace takes
+/// nothing new.
 pub(crate) async fn check_open(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     key: &str,
 ) -> Result<(), ApiError> {
-    let workspace: String = sqlx::query_scalar(
-        "SELECT workspace_id FROM projects WHERE organisation_id = $1 AND key = $2",
-    )
-    .bind(organisation_id)
-    .bind(key)
-    .fetch_optional(&mut *connection)
-    .await?
-    .ok_or_else(|| unknown(key))?;
-    workspaces::check_open_id(connection, organisation_id, &workspace).await
+    let workspace = workspace_of(connection, actor, key)
+        .await?
+        .ok_or_else(|| unknown(key))?;
+    actor.require_change(Some(&workspace))?;
+    workspaces::check_open_id(connection, &actor.organisation_id, &workspace).await
 }
 
 pub async fn list(
@@ -87,22 +101,24 @@ pub async fn list(
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let asked = query.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, &actor, asked).await?;
     let keys: Vec<String> = sqlx::query_scalar(
         "SELECT key FROM projects WHERE organisation_id = $1 AND ($2::text IS NULL OR key > $2)
            AND ($4::text IS NULL OR workspace_id = $4)
+           AND ($5::text[] IS NULL OR workspace_id = ANY($5))
          ORDER BY key LIMIT $3",
     )
     .bind(&actor.organisation_id)
     .bind(query.cursor)
     .bind(limit + 1)
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let keys = page(keys, limit, Clone::clone);
     let mut items = Vec::new();
     for key in keys.items {
-        items.push(read(&mut connection, &actor.organisation_id, &key).await?);
+        items.push(read(&mut connection, &actor, &key).await?);
     }
     Ok(Json(Page {
         items: items.into_iter().flatten().collect(),
@@ -117,24 +133,28 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("projects:read")?;
     let mut connection = pool.acquire().await?;
-    let project = read(&mut connection, &actor.organisation_id, &key)
+    let project = read(&mut connection, &actor, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     Ok((etag(project.version), Json(project)))
 }
 
+/// The project, when there is one that the actor can see.
 pub async fn read(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     key: &str,
 ) -> Result<Option<Project>, sqlx::Error> {
+    let organisation_id = &actor.organisation_id;
     let found: Option<(String, i32, String)> = sqlx::query_as(
         "SELECT p.name, p.version, w.key FROM projects p
          JOIN workspaces w ON w.id = p.workspace_id
-         WHERE p.organisation_id = $1 AND p.key = $2",
+         WHERE p.organisation_id = $1 AND p.key = $2
+           AND ($3::text[] IS NULL OR p.workspace_id = ANY($3))",
     )
     .bind(organisation_id)
     .bind(key)
+    .bind(actor.readable())
     .fetch_optional(&mut *connection)
     .await?;
     let Some((name, version, workspace)) = found else {
@@ -176,7 +196,25 @@ pub async fn put(
     let name = required("name", &new.name, 100)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let before = read(&mut transaction, &actor.organisation_id, &key).await?;
+    let current: Option<String> = sqlx::query_scalar(
+        "SELECT workspace_id FROM projects WHERE organisation_id = $1 AND key = $2",
+    )
+    .bind(&actor.organisation_id)
+    .bind(&key)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if let Some(at) = &current {
+        // A key that something hidden has can only be said to be taken.
+        if !actor.may_read(Some(at)) {
+            return Err(ApiError::conflict(
+                "key_taken",
+                format!("The key {key} is taken"),
+                "Choose another key",
+            ));
+        }
+        actor.require_change(Some(at))?;
+    }
+    let before = read(&mut transaction, &actor, &key).await?;
     check_version(&headers, before.as_ref().map(|project| project.version))?;
     let in_use: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT status FROM items WHERE organisation_id = $1 AND project = $2",
@@ -218,18 +256,10 @@ pub async fn put(
         },
     };
     let plan = status::plan(&existing, &wanted).map_err(|refusal| refused(&key, refusal))?;
-    let current: Option<String> = sqlx::query_scalar(
-        "SELECT workspace_id FROM projects WHERE organisation_id = $1 AND key = $2",
-    )
-    .bind(&actor.organisation_id)
-    .bind(&key)
-    .fetch_optional(&mut *transaction)
-    .await?;
     let asked = new.workspace.as_deref();
-    let organisation = &actor.organisation_id;
     let workspace = match current {
         None => {
-            workspaces::for_new(&mut transaction, organisation, asked)
+            workspaces::for_new(&mut transaction, &actor, asked)
                 .await?
                 .id
         }
@@ -277,7 +307,7 @@ pub async fn put(
         .execute(&mut *transaction)
         .await?;
     }
-    let project = read(&mut transaction, &actor.organisation_id, &key)
+    let project = read(&mut transaction, &actor, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     audit::record(
@@ -363,11 +393,11 @@ pub async fn board(
     let mut transaction = pool
         .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .await?;
-    let project = read(&mut transaction, &actor.organisation_id, &key)
+    let project = read(&mut transaction, &actor, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     let asked = query.workspace.as_deref();
-    let workspace = workspaces::filter(&mut transaction, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut transaction, &actor, asked).await?;
     // A project is in one workspace, so this shows all of its cards or none.
     let is_elsewhere = workspace.is_some() && asked != Some(project.workspace.as_str());
     let mut columns = Vec::new();

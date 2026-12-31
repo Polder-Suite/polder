@@ -448,68 +448,6 @@ async fn a_token_follows_the_account_of_its_person(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn removing_a_person_ends_their_tokens_and_no_others(pool: PgPool) {
-    let (site, noor) = Site::with_people(pool).await;
-    let eva = site.join("eva", &["all"]).await;
-    let (_, script) = site.made(&eva, "script", "person", &["people:read"]).await;
-    let (_, agent) = site.made(&eva, "agent", "agent", &["people:read"]).await;
-    let (_, service) = site.made(&eva, "ci", "service", &["people:read"]).await;
-    let by_command = site
-        .token(ActorKind::Person, Some("eva"), &["people:read"])
-        .await;
-    let (_, noors) = site.made(&noor, "script", "person", &["people:read"]).await;
-    // Tom never had an account.
-    let toms = site
-        .token(ActorKind::Agent, Some("tom"), &["people:read"])
-        .await;
-    for token in [&script, &agent, &service, &by_command, &noors, &toms] {
-        assert_eq!(site.works(token).await, WORKS);
-    }
-
-    assert_eq!(
-        site.remove(&noor, "eva").await.status,
-        StatusCode::NO_CONTENT
-    );
-    for token in [&script, &agent, &by_command] {
-        assert_eq!(site.works(token).await, STOPPED);
-    }
-    for token in [&service, &noors, &toms] {
-        assert_eq!(site.works(token).await, WORKS);
-    }
-    // The list still says who made the token of the service.
-    let list = site.list(&noor).await;
-    let ci = list.iter().find(|token| token["name"] == "ci").unwrap();
-    assert_eq!(ci["made_by"], "eva");
-    let details: Value =
-        sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'account.removed'")
-            .fetch_one(&site.pool)
-            .await
-            .unwrap();
-    assert_eq!(details, json!({ "tokens_revoked": 3 }));
-
-    // Coming back does not turn them on again.
-    site.join("eva", &["all"]).await;
-    assert_eq!(site.works(&script).await, STOPPED);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_token_made_during_a_removal_does_not_survive_it(pool: PgPool) {
-    let (site, noor) = Site::with_people(pool).await;
-    for round in 0..5 {
-        let eva = site.join("eva", &["people:read"]).await;
-        let body = json!({
-            "name": format!("late {round}"), "kind": "person", "permissions": ["people:read"]
-        });
-        let (made, removed) = tokio::join!(site.make(&eva, body), site.remove(&noor, "eva"));
-        assert_eq!(removed.status, StatusCode::NO_CONTENT);
-        if let Some(secret) = made.body["secret"].as_str() {
-            assert_eq!(site.works(secret).await, STOPPED);
-        }
-        assert!(site.list(&noor).await.is_empty());
-    }
-}
-
-#[sqlx::test(migrations = false)]
 async fn last_use_is_saved_once_an_hour_and_never_in_the_way(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
     let (_, secret) = site.made(&noor, "script", "person", &["people:read"]).await;

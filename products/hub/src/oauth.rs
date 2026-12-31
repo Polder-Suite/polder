@@ -241,7 +241,7 @@ pub(crate) async fn token(
         Some(code) => {
             sqlx::query_as::<_, Person>(
                 "SELECT p.key, p.name, o.id AS organisation_id, o.name AS organisation,
-                    a.permissions IS NULL AS is_admin
+                    a.permissions IS NULL OR 'accounts:write' = ANY (a.permissions) AS is_admin
                  FROM people p
                  JOIN local_accounts a ON a.person_id = p.id
                  JOIN organisations o ON o.id = p.organisation_id

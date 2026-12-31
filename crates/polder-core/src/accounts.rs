@@ -2,25 +2,12 @@
 //!
 //! Nobody can give or take permissions that they do not have themselves.
 
-use std::sync::Arc;
-
-use axum::{
-    Extension, Router,
-    extract::{Path, State},
-    http::StatusCode,
-    routing::delete,
-};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
-use crate::{audit, auth::Actor, error::ApiError, server::Product, sign_in::SignIn};
+use crate::{auth::Actor, error::ApiError, server::Product};
 
 pub(crate) const MANAGE: &str = "accounts:write";
-
-/// For a product. In Hub itself nobody loses their account.
-pub(crate) fn routes() -> Router<PgPool> {
-    Router::new().route("/people/{key}/sign-in", delete(remove_account))
-}
 
 /// Empty means all permissions of the product, also those of later versions.
 pub type Permissions = Option<Vec<String>>;
@@ -233,86 +220,6 @@ pub fn more_than_you_have() -> ApiError {
         "This needs permissions that you do not have yourself",
         "Ask someone who has all permissions",
     )
-}
-
-/// Someone who can give all permissions must stay, because nobody else could give those
-/// again. `permissions` are those that this person loses.
-pub(crate) async fn check_someone_stays(
-    connection: &mut PgConnection,
-    organisation_id: &str,
-    person_id: &str,
-    permissions: &Permissions,
-) -> Result<(), ApiError> {
-    let someone_stays: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM local_accounts a
-            JOIN people p ON p.id = a.person_id
-            -- Only who is known in Polder Hub can sign in.
-            JOIN linked_people l ON l.person_id = p.id
-            WHERE p.organisation_id = $1 AND p.id <> $2
-              AND (a.permissions IS NULL OR ($3 AND $4 = ANY (a.permissions))))",
-    )
-    .bind(organisation_id)
-    .bind(person_id)
-    .bind(permissions.is_some())
-    .bind(MANAGE)
-    .fetch_one(connection)
-    .await?;
-    if someone_stays {
-        return Ok(());
-    }
-    Err(ApiError::conflict(
-        "last_account",
-        "Nobody else can manage all accounts",
-        "Give someone else all permissions first",
-    ))
-}
-
-async fn remove_account(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    actor: Actor,
-    Path(key): Path<String>,
-) -> Result<StatusCode, ApiError> {
-    let (mut transaction, manager) = begin_managing(&pool, &actor, sign_in.product).await?;
-    let target = find_target(&mut transaction, &actor, &manager, &key).await?;
-    if !target.has_account {
-        return Err(ApiError::not_found(
-            "This person has no account",
-            "Look up who has one with GET /v1/people",
-        ));
-    }
-    check_someone_stays(
-        &mut transaction,
-        &actor.organisation_id,
-        &target.person_id,
-        &target.permissions,
-    )
-    .await?;
-    sqlx::query("DELETE FROM sign_in_links WHERE person_id = $1")
-        .bind(&target.person_id)
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::query("DELETE FROM local_accounts WHERE person_id = $1")
-        .bind(&target.person_id)
-        .execute(&mut *transaction)
-        .await?;
-    // Sessions, personal tokens and agents of this person. Tokens of a service belong
-    // to the organisation, also when this person made them.
-    let revoked: Vec<bool> = sqlx::query_scalar(
-        "UPDATE tokens SET revoked_at = now()
-         WHERE organisation_id = $1 AND person_key = $2 AND revoked_at IS NULL
-         RETURNING is_session",
-    )
-    .bind(&actor.organisation_id)
-    .bind(&key)
-    .fetch_all(&mut *transaction)
-    .await?;
-    let revoked = revoked.iter().filter(|is_session| !**is_session).count();
-    let details = json!({ "tokens_revoked": revoked });
-    audit::record(&mut transaction, &actor, "account.removed", &key, details).await?;
-    transaction.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The caller holds the [`lock`].

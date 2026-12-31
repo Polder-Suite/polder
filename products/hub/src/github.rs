@@ -413,6 +413,12 @@ async fn join(
     hash: &str,
 ) -> Result<(Actor, String), ApiError> {
     accounts::lock(connection, &invited.organisation_id).await?;
+    // Read before the link goes, which takes them with it.
+    let invited_to: Vec<String> =
+        sqlx::query_scalar("SELECT workspace_id FROM invitation_workspaces WHERE person_id = $1")
+            .bind(&invited.person_id)
+            .fetch_all(&mut *connection)
+            .await?;
     // Of two uses at once, only one finds the link to delete. By its hash, because it can
     // be replaced or withdrawn while this waits for the lock.
     let permissions: Option<Permissions> = sqlx::query_scalar(
@@ -447,6 +453,18 @@ async fn join(
     .execute(&mut *connection)
     .await?;
     let is_new = added.rows_affected() == 1;
+    if is_new {
+        sqlx::query(
+            "INSERT INTO workspace_members (organisation_id, workspace_id, subject, role)
+             SELECT $1, id, $2, 'member' FROM unnest($3::text[]) AS id
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&invited.organisation_id)
+        .bind(&invited.person_id)
+        .bind(&invited_to)
+        .execute(&mut *connection)
+        .await?;
+    }
     // An account that exists keeps its own permissions, not those of the link.
     let permissions: Permissions =
         sqlx::query_scalar("SELECT permissions FROM local_accounts WHERE person_id = $1")
@@ -564,6 +582,15 @@ async fn add_administrator(
         .bind(&person_id)
         .execute(&mut *connection)
         .await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (organisation_id, workspace_id, subject, role)
+         SELECT organisation_id, id, $2, 'admin' FROM workspaces WHERE organisation_id = $1
+         ON CONFLICT (workspace_id, subject) DO UPDATE SET role = 'admin'",
+    )
+    .bind(organisation_id)
+    .bind(&person_id)
+    .execute(&mut *connection)
+    .await?;
     let account = Account {
         person_id,
         organisation_id: organisation_id.to_owned(),

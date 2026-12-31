@@ -65,8 +65,8 @@ Polder Hub holds the logins for the whole installation. It is our own small Rust
 - **One program can run them all** (`polder-suite`), under one address: Hub at the root and each product under `/{id}`, with its own `/v1`, `/mcp` and `/health` there. The paths in this document then have that in front, such as `/on-call/v1/events`. It makes its own `SUITE_SECRET`, and the calls from a product to Hub stay in the program. The `/health` at the root answers 200 only when every product reaches its database, and lists them in `products`.
 - **Once signed in, products do not wait for Hub.** Alerts, escalations, workers, API tokens and open sessions keep working when Hub is down.
 - **A person is recognized by their subject in Hub,** never by key, name or email.
-- **Permissions stay in each product.** Hub knows only who people are.
-- **Each organisation stays by itself.** The ID token names the Hub organisation and whether the person has all permissions there. A product makes its own organisation at the first sign-in from it, and never takes over one with the same name. Administrators get all permissions, and others everything except `accounts:write` and `people:write` until someone changes that.
+- **Hub decides the roles.** Everybody has a role in their organisation, `admin` or `member`, and can use every product. See Roles and private workspaces.
+- **Each organisation stays by itself.** The ID token names the Hub organisation. A product makes its own organisation at the first sign-in from it, and never takes over one with the same name.
 
 Calls on every product:
 
@@ -74,13 +74,11 @@ Calls on every product:
 | --- | --- |
 | `POST /v1/hub/sign-in` | Starts signing in through Hub with PKCE and state |
 | `POST /v1/hub/finish` | Exchanges the authorization code with Hub and signs in |
-| `GET /v1/hub` | Shows Hub's address and what everybody of your organisation may do (`everyone_permissions`) |
-| `PUT /v1/hub/everyone` | Sets that, or `null` to let in only people who were given access |
-| `GET /v1/hub/people` | Lists the people of your organisation in Hub and whether they have access here |
-| `PUT /v1/hub/people/{subject}` | Gives a Hub person access here, or changes their permissions |
-| `DELETE /v1/people/{key}/sign-in` | Takes away a person's access here, ending their sessions and personal/agent tokens |
+| `GET /v1/hub` | Shows the name and address of Hub |
+| `GET /v1/hub/people` | For `accounts:write`: the people of your organisation in Hub, with `subject`, `key`, `name`, `blocked`, `person_key` (who they are here, or null) and `same_key` |
+| `PUT /v1/hub/people/{subject}` | Says with `same_as` which person here someone from Hub is, before they first sign in. A browser session with `accounts:write`. `already_linked` when one of them is someone already |
 | `POST /v1/sign-in-links/use` | Uses a single-use emergency link printed on the server when Hub is lost |
-| `GET /v1/session` | Shows who is signed in, in which organisation and with which permissions, and the products of this installation |
+| `GET /v1/session` | Shows who is signed in, in which organisation, with which `role` and permissions, and the products of this installation. `role` is null for a service, and before a product heard roles from Hub |
 | `DELETE /v1/session` | Signs out |
 | `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets |
 | `PUT /v1/tokens` | Makes a token and returns its secret once. Works only in a browser session. |
@@ -95,15 +93,18 @@ Calls on Polder Hub:
 | `POST /v1/github/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. |
 | `GET /v1/session/organisations` | The organisations of your GitHub account, with `name` and `current`. Needs a browser session. |
 | `PUT /v1/session/organisation` | Ends this session and starts one in the organisation with the name in `organisation`. Needs a browser session. |
-| `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked GitHub account, with `permissions`, and returns the secret of the link once. `has_account` otherwise. A person who has an account keeps its permissions: `permissions` can be left out, and the maker needs those of the account. |
+| `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked GitHub account, and returns the secret of the link once. `role` is `member` (when left out) or `admin`. `workspaces` are the keys of those they become a member of; left out with one workspace that is not archived, it is that one. `has_account` for someone who has GitHub. An account that exists keeps its role and workspaces, and both fields are ignored. |
 | `GET /v1/people/without-github` | Lists who has an account and no linked GitHub account, and so cannot log in |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open invitation |
 | `POST /v1/sign-in-links/look-up` | Shows which person and organisation an invitation is for. Needs no token. |
 | `GET /v1/people/blocked` | Lists blocked people in Hub |
-| `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens |
+| `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens. The last admin cannot be blocked: `last_account` |
+| `GET /v1/people/roles` | The role of everybody with an account: `{ "items": [{ "key", "role" }] }`. Needs `people:read` |
+| `PUT /v1/people/{key}/role` | `{ "role": "admin" }` or `"member"`, answers 204. A browser session with `accounts:write`. `last_account` for the last admin |
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
 | `GET /v1/products` | Lists the products of this installation (`id`, `name`, `address`) |
 | `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `organisation_id`, `blocked`) |
+| `GET /v1/suite/workspaces` | For products, with `SUITE_SECRET`: the workspaces with `private` and members, the admins of every organisation, and the `revision` of the answer |
 | `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
 | `PUT /v1/oauth/authorize` | Issues an authorization code for a product |
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
@@ -121,7 +122,7 @@ Calls on Polder Hub:
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
 - **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [organisation]` for someone with all permissions and no linked GitHub account. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
 - **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
-- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the organisation. A personal or agent token never does more than the account of its person. Taking away someone's access revokes their personal and agent tokens; service tokens keep working.
+- **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the organisation. A personal or agent token never does more than its person may do now. Blocking someone revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
 - **`GET /v1/people` shows `sign_in`:** `active` (has an account), `invited` or `none`, with `linked` on products and `link_expires_at` when an invitation is open.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
@@ -135,9 +136,9 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 | Data | Kept in |
 | --- | --- |
 | GitHub account, invitations | Polder Hub |
-| Name, key | Polder Hub, copied into each product at the first sign-in or when access is given |
+| Name, key | Polder Hub, copied into each product at the first sign-in |
 | Email | Each product (optional) |
-| Roles and permissions | Each product, for itself |
+| Roles, private workspaces and their members | Polder Hub, copied into each product |
 | Phone numbers and notification choices | On-call only |
 | Teams | Catalog when connected, otherwise each product |
 
@@ -188,7 +189,7 @@ Text from alerts, pages and comments reaches agents marked as outside content. T
 
 ## Workspaces
 
-A workspace is a part of an organisation, such as one for each team or product. It is for keeping things apart on the screen, not for privacy: whoever may read something may read it in every workspace.
+A workspace is a part of an organisation, such as one for each team or product. Everyone in the organisation reads an open workspace. A private one is only for its members and the admins of the organisation. Only members and admins change what is in a workspace, open or private.
 
 Every organisation has at least one that is not archived. A new one has `general`, named General, and so does every organisation from before workspaces, with all that it had in it.
 
@@ -199,21 +200,37 @@ Only Polder Hub makes and changes workspaces.
 | Call | What it does |
 | --- | --- |
 | `GET /v1/workspaces` | Lists them, in Hub and in every product. For everyone who is in the organisation, also with a token |
-| `PUT /v1/workspaces/{key}` | Hub only. Creates one, or changes its `name` |
+| `PUT /v1/workspaces/{key}` | Hub only. Creates one, or changes its `name` and, when sent, `private` |
 | `POST /v1/workspaces/{key}/archive` and `.../restore` | Hub only. Archives one, and brings it back |
+| `GET /v1/workspaces/{key}/members` | Hub only. The members (`key`, `name`, `role`), `can_manage`, and for whoever can manage also `others`, who could be added |
+| `PUT /v1/workspaces/{key}/members/{person}` | Hub only. Adds someone of the organisation or changes their `role`, `member` when left out. 204 |
+| `DELETE /v1/workspaces/{key}/members/{person}` | Hub only. Takes someone out. 204, or 404 for someone who is not a member |
 | `POST /v1/hub/refresh` | Products only. Copies the workspaces from Hub now |
 
 ```http
 GET /v1/workspaces
 
-{ "items": [{ "key": "general", "name": "General", "archived": false }], "next_cursor": null }
+{ "items": [{ "key": "general", "name": "General", "archived": false, "private": false, "can_change": true }], "next_cursor": null }
 ```
 
 - **A workspace has a `key`** like that of a service, which is unique in the organisation and never changes, and a `name`. The list is in order of name, with the archived ones in it.
-- **Changing them needs `accounts:write` and a person,** so no agent or service. The last one that is not archived cannot be archived: `last_workspace`.
+- **Organisation admins make, archive and restore workspaces,** and whoever makes one is its admin. They and the admins of a workspace rename it, manage its members and make it private or open; a workspace admin only in a browser session. Agents and services can do none of this. The last one that is not archived cannot be archived: `last_workspace`.
 - **A product keeps a copy** and never waits for Hub. It copies when someone signs in through Hub, every two minutes, and on `POST /v1/hub/refresh`, which only works with the session of a person (`session_required` otherwise). The answer is `{ "refreshed": true }`, or `false` when Hub did not answer within 3 seconds. A copy that is still running goes on. A failed or empty answer changes nothing.
 - **Workspaces are matched by their id in Hub,** never by key or name. Before a product heard from Hub, an organisation has a local `general`, which becomes the oldest workspace of Hub with all that is in it. A local workspace that is in the way of a key of Hub gets `-2` behind its key.
-- **Hub gives products the workspaces** of all organisations on `GET /v1/suite/workspaces`, with the `SUITE_SECRET`, like the people.
+
+### Roles and private workspaces
+
+- **An organisation has admins and members.** An admin has every permission in every product, a member all except `accounts:write`. An admin is who has `accounts:write` in Hub, and there is always one. Before the upgrade to roles everyone in an organisation becomes a member of every workspace.
+- **A product follows at the next copy,** also for sessions, tokens and agents: when someone is made a member instead of an admin, or taken out of a workspace. An answer of Hub that is older than what is there changes nothing. Until the first copy with roles, everything is as it was before.
+- **A person and their agent** read the open workspaces and those they are a member of, and change those they are a member of. An admin reads and changes all. **A token of a service** sees and changes the whole organisation, private workspaces too.
+- **Someone who is not known in Hub,** such as a person who only has a token made on the server, reads and changes the open workspaces.
+- **What is hidden answers like what does not exist:** the same status, code and words, also in filters and MCP tools, and it is left out of lists, counts, search and history. A key that is taken by something hidden only says that it is taken: `key_taken` or `id_taken`.
+- **What can be seen but not changed** answers 403 `not_a_member`. Moving needs both.
+- **Whoever was paged for an alert** can see and handle that alert, also when they are not a member of its workspace. The workspace is not named then, and nothing else of it is shown.
+- **Saving keeps what is hidden.** A relation, dependency or policy step that points to something the writer cannot see is left out of the answer and stays when they save.
+- **Without a workspace** (some alerts and incidents, teams, people) it is for every member of the organisation.
+- **Events, paging and escalation never depend on membership.**
+- **A repeated `Idempotency-Key`** answers 409 `answer_not_available` when the sender can no longer see all that they saw.
 
 ### In the products
 
@@ -225,8 +242,8 @@ GET /v1/workspaces
 | Catalog | Items, and so services. Changes follow their item |
 
 - **Keys stay unique in the whole organisation,** and so do links between things in different workspaces.
-- **Making something takes `workspace`,** a key. It can be left out when only one workspace is not archived, and otherwise the answer is `workspace_required`, which names them.
-- **Answers show `workspace`,** and lists take `?workspace={key}`. Without it they show all workspaces.
+- **Making something takes `workspace`,** a key. It can be left out when only one workspace is not archived, and otherwise the answer is `workspace_required`, which names those you can change.
+- **Answers show `workspace`,** and lists take `?workspace={key}`. Without it they show all workspaces that you can see.
 - **Moving** is changing `workspace`. An agent cannot move anything by itself: `agent_not_allowed`.
 - **Nothing new goes into an archived workspace:** `workspace_archived`. What is in it stays, can be read and can still be changed.
 - **A key that does not exist** is `unknown_workspace` with status 400, also in a filter.
@@ -734,7 +751,7 @@ Added while building:
 - **The settings of a workspace** are `{ "workspace": "general", "agents_edit_directly": false }`, which is `false` at first. Reading needs `spaces:read`, saving `spaces:write` and a person who is not an agent.
 - **A new page** needs `title`. It can have `workspace`, `body`, `parent`, `position`, `kind`, `services` and `note`. Under a parent it is in the workspace of the parent, and naming another one is refused.
 - **A page and its parent are always in the same workspace,** and the database enforces it. `PATCH` with `workspace` moves a page with everything under it, also the archived pages, to the top or under a `parent` of that workspace. Each of them gets a revision.
-- **The tree** has all workspaces, one after the other, or with `?workspace=` one of them.
+- **The tree** has all workspaces that you can see, one after the other, or with `?workspace=` one of them.
 - **The tree comes at once, with `children` in order and without archived pages. `position` counts from 0 among the pages with the same parent, and leaving it out means last. A page can be 20 deep. A page that shifts because another one moved gets no new revision.
 - **`PATCH` changes `edits`, `title`, `workspace`, `parent`, `position`, `kind` and `services`,** all in one revision with the `note`. `If-Match` is required: without it the answer is 428. A change without a difference makes no revision.
 - **An edit** has a `find` that must occur exactly once. Edits apply in order, each on the result of the one before. `edit_does_not_apply` says which edit failed, and then nothing is saved. An empty `find` only works on an empty page. To replace a whole page, send its whole text as `find`.
@@ -745,7 +762,7 @@ Added while building:
 - **Accepting applies the edits to the current text.** When they no longer fit, the answer is `suggestion_does_not_apply` and the suggestion stays open. A second decision gets `suggestion_already_decided`. The new revision names the suggestion and the person who accepted it.
 - **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page, move one to another workspace or change settings. The tool `suggest_edit` always makes a suggestion.
 - **A service token** can create pages and suggest changes, and nothing else that changes.
-- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read`. There are no private workspaces: who has `pages:read` can read every page in the organisation.
+- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read`. What someone reads also depends on the workspace, see Roles and private workspaces. A revision that was written in a private workspace stays hidden from others when its page moves.
 - **Sizes:** title 200 characters, body 100,000, note 500, 50 edits, 20 services. A request is at most 2 MB.
 
 How search works:

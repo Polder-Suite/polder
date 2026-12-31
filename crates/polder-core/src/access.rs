@@ -1,0 +1,184 @@
+//! Who may read and change which workspace. This is the only place that decides it.
+//!
+//! It is loaded once per request, with the [`Actor`]. Everything that names a workspace
+//! asks the actor, and queries filter on [`Actor::readable`], so that pages, cursors and
+//! totals are right. What is in no workspace is for everybody in the organisation.
+
+use sqlx::PgConnection;
+
+use crate::{
+    auth::{Actor, ActorKind},
+    error::ApiError,
+};
+
+/// The default is nothing, so that forgetting to load it shows nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// Organisation admins, services, and everybody before the first roles came in.
+    Everything,
+    /// The ids of the workspaces.
+    Only {
+        read: Vec<String>,
+        change: Vec<String>,
+    },
+}
+
+impl Default for Access {
+    fn default() -> Self {
+        Self::Only {
+            read: Vec::new(),
+            change: Vec::new(),
+        }
+    }
+}
+
+/// The role of a person in their organisation, for the screens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Admin,
+    #[default]
+    Member,
+}
+
+impl Actor {
+    /// For SQL: nothing when everything can be read, and else the ids. Use it as
+    /// `($n::text[] IS NULL OR workspace_id IS NULL OR workspace_id = ANY($n))`.
+    pub fn readable(&self) -> Option<&[String]> {
+        match &self.access {
+            Access::Everything => None,
+            Access::Only { read, .. } => Some(read),
+        }
+    }
+
+    /// For SQL, like [`Actor::readable`], for what can be changed.
+    pub fn changeable(&self) -> Option<&[String]> {
+        match &self.access {
+            Access::Everything => None,
+            Access::Only { change, .. } => Some(change),
+        }
+    }
+
+    /// `None` is something in no workspace.
+    pub fn may_read(&self, workspace_id: Option<&str>) -> bool {
+        within(self.readable(), workspace_id)
+    }
+
+    pub fn may_change(&self, workspace_id: Option<&str>) -> bool {
+        within(self.changeable(), workspace_id)
+    }
+
+    /// For something that the actor can see. What they cannot see must be answered as
+    /// if it does not exist, before this is asked.
+    pub fn require_change(&self, workspace_id: Option<&str>) -> Result<(), ApiError> {
+        if self.may_change(workspace_id) {
+            Ok(())
+        } else {
+            Err(not_a_member())
+        }
+    }
+}
+
+fn within(ids: Option<&[String]>, workspace_id: Option<&str>) -> bool {
+    match (ids, workspace_id) {
+        (Some(ids), Some(id)) => ids.iter().any(|found| found == id),
+        _ => true,
+    }
+}
+
+pub fn not_a_member() -> ApiError {
+    ApiError::forbidden(
+        "not_a_member",
+        "You are not a member of this workspace",
+        "Ask an admin of the workspace to add you",
+    )
+}
+
+#[derive(sqlx::FromRow)]
+struct Person {
+    /// Who they are in Hub. Empty for someone Hub does not know.
+    subject: Option<String>,
+    is_admin: bool,
+    has_roles: bool,
+}
+
+/// Fills in what the actor may read and change. `is_hub` says that this database is the
+/// one that decides, and not a copy.
+pub(crate) async fn load(
+    connection: &mut PgConnection,
+    is_hub: bool,
+    actor: &mut Actor,
+) -> Result<(), sqlx::Error> {
+    // A service sees the whole organisation. Only an admin can make its token.
+    if actor.kind == ActorKind::Service {
+        actor.access = Access::Everything;
+        actor.role = None;
+        return Ok(());
+    }
+    let query = if is_hub {
+        "SELECT p.id AS subject,
+            coalesce(a.person_id IS NOT NULL
+                AND (a.permissions IS NULL OR 'accounts:write' = ANY (a.permissions)), false)
+                AS is_admin,
+            true AS has_roles
+         FROM people p
+         LEFT JOIN local_accounts a ON a.person_id = p.id
+         WHERE p.organisation_id = $1 AND p.key = $2"
+    } else {
+        "SELECT l.subject,
+            EXISTS (SELECT 1 FROM organisation_admins o
+                WHERE o.organisation_id = p.organisation_id AND o.subject = l.subject)
+                AS is_admin,
+            EXISTS (SELECT 1 FROM hub_organisations h
+                WHERE h.organisation_id = p.organisation_id AND h.has_roles) AS has_roles
+         FROM people p
+         LEFT JOIN linked_people l ON l.person_id = p.id
+         WHERE p.organisation_id = $1 AND p.key = $2"
+    };
+    let person: Option<Person> = sqlx::query_as(query)
+        .bind(&actor.organisation_id)
+        .bind(&actor.person_key)
+        .fetch_optional(&mut *connection)
+        .await?;
+    let (subject, is_admin) = match person {
+        Some(person) if !person.has_roles => {
+            actor.access = Access::Everything;
+            actor.role = None;
+            return Ok(());
+        }
+        Some(person) => (person.subject, person.is_admin),
+        None => (None, false),
+    };
+    if is_admin {
+        actor.access = Access::Everything;
+        actor.role = Some(Role::Admin);
+        return Ok(());
+    }
+    actor.role = subject.is_some().then_some(Role::Member);
+    let found: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT w.id, w.is_private, m.subject IS NOT NULL
+         FROM workspaces w
+         LEFT JOIN workspace_members m ON m.workspace_id = w.id AND m.subject = $2
+         WHERE w.organisation_id = $1",
+    )
+    .bind(&actor.organisation_id)
+    .bind(&subject)
+    .fetch_all(connection)
+    .await?;
+    let mut read = Vec::new();
+    let mut change = Vec::new();
+    for (id, is_private, is_member) in found {
+        if is_member {
+            change.push(id.clone());
+        } else if !is_private && subject.is_none() {
+            // Hub does not know this person, such as one made with the command `token`,
+            // so nobody can make them a member. They keep what they had in open places.
+            change.push(id.clone());
+        }
+        if is_member || !is_private {
+            read.push(id);
+        }
+    }
+    actor.access = Access::Only { read, change };
+    Ok(())
+}

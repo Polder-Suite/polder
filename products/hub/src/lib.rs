@@ -10,6 +10,7 @@ mod links;
 mod oauth;
 mod organisations;
 mod products;
+mod roles;
 mod workspaces;
 
 use std::sync::Arc;
@@ -51,6 +52,7 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .merge(blocking::routes())
         .merge(organisations::routes())
         .merge(workspaces::routes())
+        .merge(roles::routes())
         .merge(links::routes());
     // The servers of the products call these. Each checks the secret itself.
     let public = Router::new()

@@ -88,6 +88,19 @@ async fn record(
     actor.require("changes:write")?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
+    let at: Option<String> = sqlx::query_scalar(
+        "SELECT workspace_id FROM item_view WHERE organisation_id = $1 AND key = $2
+           AND ($3::text IS NULL OR kind = $3)",
+    )
+    .bind(&actor.organisation_id)
+    .bind(item)
+    .bind(kind)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some(at) = at.filter(|at| actor.may_read(Some(at))) else {
+        return Ok(None);
+    };
+    actor.require_change(Some(&at))?;
     let change: Option<Change> = sqlx::query_as(concat!(
         "INSERT INTO changes (id, organisation_id, service, at, title, version, url)
          SELECT $1, organisation_id, key, $4, $5, $6, $7 FROM item_view
@@ -145,7 +158,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<C
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let asked = filter.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
     let mut items: Vec<Change> = sqlx::query_as(concat!(
         "SELECT ",
         change!(),
@@ -153,7 +166,13 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<C
          WHERE organisation_id = $1 AND ($2::timestamptz IS NULL OR at >= $2)
            AND ($3::timestamptz IS NULL OR at <= $3) AND ($4::text IS NULL OR service = $4)
            AND ($5::text IS NULL OR (at, id) <
-                (SELECT at, id FROM changes WHERE organisation_id = $1 AND id = $5))
+                (SELECT c.at, c.id FROM changes c
+                 JOIN items i ON i.organisation_id = c.organisation_id AND i.key = c.service
+                 WHERE c.organisation_id = $1 AND c.id = $5
+                   AND ($8::text[] IS NULL OR i.workspace_id = ANY($8))))
+           AND ($8::text[] IS NULL OR EXISTS (SELECT 1 FROM items i
+                WHERE i.organisation_id = $1 AND i.key = changes.service
+                  AND i.workspace_id = ANY($8)))
            AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM items i
                 WHERE i.organisation_id = $1 AND i.key = changes.service AND i.workspace_id = $7))
          ORDER BY at DESC, id DESC LIMIT $6"
@@ -165,6 +184,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<C
     .bind(filter.cursor)
     .bind(limit + 1)
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let more = items.len() as i64 > limit;

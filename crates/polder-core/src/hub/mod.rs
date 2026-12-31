@@ -27,8 +27,9 @@ use crate::{
     auth::Actor,
     config::{SuiteSecret, is_protected},
     error::ApiError,
+    server::Product,
     sign_in::SignIn,
-    workspaces::{self, FromHub},
+    workspaces::{self, Answer},
 };
 
 const NAME: &str = "Polder Hub";
@@ -247,37 +248,34 @@ async fn apply_blocked(
     Ok(newly_blocked)
 }
 
-#[derive(Deserialize)]
-struct HubWorkspaces {
-    workspaces: Vec<FromHub>,
-}
-
-/// Copies the workspaces of Hub. Does nothing if Hub is unreachable, refuses the secret,
-/// or returns an empty list. Returns how many changed.
+/// Copies the workspaces of Hub, with who their members are. Does nothing if Hub is
+/// unreachable, refuses the secret, or returns an empty list. Returns how many
+/// workspaces changed.
 pub async fn copy_workspaces(
     pool: &PgPool,
+    product: &Product,
     address: &str,
     secret: &SuiteSecret,
 ) -> Result<usize, String> {
     let caller = Caller::new(address).map_err(|e| e.to_string())?;
-    apply_workspaces(pool, workspaces_in_hub(caller, secret).await).await
+    apply_workspaces(pool, product, workspaces_in_hub(caller, secret).await).await
 }
 
-async fn workspaces_in_hub(caller: Caller, secret: &SuiteSecret) -> Result<Vec<FromHub>, Failure> {
-    let found: HubWorkspaces = caller.get("/v1/suite/workspaces", secret.reveal()).await?;
-    Ok(found.workspaces)
+async fn workspaces_in_hub(caller: Caller, secret: &SuiteSecret) -> Result<Answer, Failure> {
+    caller.get("/v1/suite/workspaces", secret.reveal()).await
 }
 
 async fn apply_workspaces(
     pool: &PgPool,
-    found: Result<Vec<FromHub>, Failure>,
+    product: &Product,
+    found: Result<Answer, Failure>,
 ) -> Result<usize, String> {
     let found = found.map_err(|e| e.to_string())?;
-    if found.is_empty() {
+    if found.workspaces.is_empty() {
         tracing::warn!("Polder Hub returned no workspaces; keeping what is here");
         return Ok(0);
     }
-    workspaces::copy(pool, &found)
+    workspaces::copy(pool, product.permissions, &found)
         .await
         .map_err(|e| e.to_string())
 }
@@ -291,7 +289,7 @@ async fn copy_now(pool: &PgPool, sign_in: &SignIn) -> bool {
         Ok(caller) => workspaces_in_hub(caller, hub.secret).await,
         Err(failure) => Err(failure),
     };
-    match apply_workspaces(pool, found).await {
+    match apply_workspaces(pool, sign_in.product, found).await {
         Ok(_) => true,
         Err(error) => {
             tracing::warn!(%error, "Could not copy the workspaces of Polder Hub");

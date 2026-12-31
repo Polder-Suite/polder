@@ -155,7 +155,7 @@ pub(crate) async fn workspaces(
         return Ok(answer);
     }
     let workspaces = polder_core::workspaces::all_for_products(&pool).await?;
-    Ok(Json(json!({ "workspaces": workspaces })).into_response())
+    Ok(Json(workspaces).into_response())
 }
 
 #[cfg(test)]

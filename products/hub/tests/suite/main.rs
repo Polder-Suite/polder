@@ -12,6 +12,7 @@ mod lost;
 mod organisations;
 mod product;
 mod proxy;
+mod roles;
 mod secret;
 mod setup;
 mod sign_in;

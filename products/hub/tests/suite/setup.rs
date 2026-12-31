@@ -39,6 +39,7 @@ async fn setup_works_once(pool: PgPool) {
         "organisation": { "name": "acme" },
         "person": { "key": "noor", "name": "noor" },
         "permissions": PRODUCT.permissions,
+        "role": "admin",
         "products": [],
         "return_to": "/",
         "is_new": true,

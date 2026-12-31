@@ -13,16 +13,12 @@ use axum::{
     routing::{get, put},
 };
 use chrono::{DateTime, Utc};
-use polder_core::{
-    accounts::{self, Permissions},
-    audit,
-    auth::Actor,
-    error::ApiError,
-    sign_in::SignIn,
-};
+use polder_core::{accounts, audit, auth::Actor, error::ApiError, sign_in::SignIn};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
+
+use crate::roles;
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new()
@@ -51,41 +47,6 @@ async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, A
     Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
-async fn check_admin_stays(
-    connection: &mut PgConnection,
-    organisation_id: &str,
-    person_id: &str,
-    permissions: &Permissions,
-) -> Result<(), ApiError> {
-    let is_admin = permissions.is_none();
-    if !is_admin {
-        return Ok(());
-    }
-    let another_stays: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM local_accounts a
-            JOIN people p ON p.id = a.person_id
-            -- Without GitHub they cannot sign in.
-            JOIN github_accounts g ON g.person_id = p.id
-            LEFT JOIN blocked_people b ON b.person_id = p.id
-            WHERE p.organisation_id = $1 AND p.id <> $2
-              AND a.permissions IS NULL AND b.person_id IS NULL)",
-    )
-    .bind(organisation_id)
-    .bind(person_id)
-    .fetch_one(connection)
-    .await?;
-    if another_stays {
-        Ok(())
-    } else {
-        Err(ApiError::conflict(
-            "last_account",
-            "Nobody else can manage all accounts",
-            "Give someone else all permissions first",
-        ))
-    }
-}
-
 async fn block(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
@@ -104,7 +65,7 @@ async fn block(
         accounts::begin_managing(&pool, &actor, sign_in.product).await?;
     let target = accounts::find_target(&mut transaction, &actor, &manager, &key).await?;
     if target.has_account {
-        check_admin_stays(
+        roles::check_admin_stays(
             &mut transaction,
             &actor.organisation_id,
             &target.person_id,

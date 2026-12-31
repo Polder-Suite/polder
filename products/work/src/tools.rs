@@ -174,7 +174,7 @@ impl Tools {
     async fn get(&self, actor: &Actor, key: String) -> Result<Value, ApiError> {
         actor.require("items:read")?;
         let mut connection = self.pool.acquire().await?;
-        let row = items::read(&mut connection, &actor.organisation_id, &key).await?;
+        let row = items::read(&mut connection, actor, &key).await?;
         let (project, number) = (row.project.clone(), row.number);
         // The latest ones, shown oldest first.
         let said: Vec<comments::Comment> = sqlx::query_as(
@@ -237,8 +237,7 @@ impl Tools {
         )
         .await?;
         let asked_workspace = asked.workspace.as_deref();
-        let organisation = &actor.organisation_id;
-        let workspace = workspaces::filter(&mut connection, organisation, asked_workspace).await?;
+        let workspace = workspaces::filter(&mut connection, actor, asked_workspace).await?;
         #[derive(sqlx::FromRow)]
         struct Open {
             key: String,
@@ -258,12 +257,14 @@ impl Tools {
              WHERE i.organisation_id = $1 AND s.grp <> 'done'
                AND (i.assignee = $2 OR i.assignee IS NULL)
                AND ($3::text IS NULL OR i.project = $3)
-               AND ($4::text IS NULL OR p.workspace_id = $4)",
+               AND ($4::text IS NULL OR p.workspace_id = $4)
+               AND ($5::text[] IS NULL OR p.workspace_id = ANY($5))",
         )
         .bind(&actor.organisation_id)
         .bind(&person)
         .bind(&asked.project)
         .bind(workspace)
+        .bind(actor.readable())
         .fetch_all(&mut *connection)
         .await?;
         let candidates: Vec<Candidate> = open
@@ -283,7 +284,7 @@ impl Tools {
             .collect();
         let mut picked = Vec::new();
         for (candidate, why) in next::pick(&person, &candidates).into_iter().take(5) {
-            let row = items::read(&mut connection, &actor.organisation_id, &candidate.key).await?;
+            let row = items::read(&mut connection, actor, &candidate.key).await?;
             let mut item = summary(&row.into());
             item["why"] = json!(why);
             picked.push(item);
@@ -343,7 +344,7 @@ impl Tools {
         let mut connection = self.pool.acquire().await?;
         let mut items = Vec::new();
         for key in found {
-            let row = items::read(&mut connection, &actor.organisation_id, &key).await?;
+            let row = items::read(&mut connection, actor, &key).await?;
             items.push(summary(&row.into()));
         }
         Ok(items)
@@ -388,7 +389,7 @@ impl Tools {
         if let Some(text) = &comment {
             comments::add(&mut transaction, actor, &key, text).await?;
         }
-        let row = items::read(&mut transaction, &actor.organisation_id, &key).await?;
+        let row = items::read(&mut transaction, actor, &key).await?;
         transaction.commit().await?;
         let mut answer = summary(&row.into());
         answer["warnings"] = json!(warnings);

@@ -54,7 +54,7 @@ macro_rules! select_items {
         "SELECT i.seq, i.project, i.number, i.type, i.title, i.description, i.priority,
             i.assignee, i.services, i.cycle, s.name AS status, i.status AS status_id,
             s.grp AS status_group, i.created_by, i.created_actor, i.created_at, i.updated_at,
-            i.version, i.rank, w.key AS workspace
+            i.version, i.rank, w.key AS workspace, p.workspace_id
          FROM items i
          JOIN statuses s ON s.id = i.status
          JOIN projects p ON p.organisation_id = i.organisation_id AND p.key = i.project
@@ -85,6 +85,7 @@ pub struct Row {
     pub version: i32,
     rank: i64,
     workspace: String,
+    pub workspace_id: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -228,19 +229,22 @@ pub fn unknown(key: &str) -> ApiError {
     )
 }
 
+/// The item, when there is one that the actor can see.
 pub(crate) async fn read(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     key: &str,
 ) -> Result<Row, ApiError> {
     let (project, number) = parse_item_key(key).ok_or_else(|| unknown(key))?;
     let row: Option<Row> = sqlx::query_as(concat!(
         select_items!(),
-        " WHERE i.organisation_id = $1 AND i.project = $2 AND i.number = $3"
+        " WHERE i.organisation_id = $1 AND i.project = $2 AND i.number = $3
+            AND ($4::text[] IS NULL OR p.workspace_id = ANY($4))"
     ))
-    .bind(organisation_id)
+    .bind(&actor.organisation_id)
     .bind(project)
     .bind(number)
+    .bind(actor.readable())
     .fetch_optional(connection)
     .await?;
     row.ok_or_else(|| unknown(key))
@@ -260,7 +264,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let asked = filter.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
     let rows: Vec<Row> = sqlx::query_as(concat!(
         select_items!(),
         " WHERE i.organisation_id = $1
@@ -277,6 +281,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
                  OR position(lower($10) IN lower(i.title)) > 0)
             AND ($11::bigint IS NULL OR i.seq < $11)
             AND ($13::text IS NULL OR p.workspace_id = $13)
+            AND ($14::text[] IS NULL OR p.workspace_id = ANY($14))
           ORDER BY i.seq DESC LIMIT $12"
     ))
     .bind(&actor.organisation_id)
@@ -292,6 +297,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
     .bind(cursor(filter.cursor.as_deref())?)
     .bind(limit + 1)
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let Page {
@@ -430,7 +436,7 @@ async fn assignee_of(
 /// service Work does not know: there is no list of services here.
 async fn services_of(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     asked: Vec<String>,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<String>, ApiError> {
@@ -455,10 +461,14 @@ async fn services_of(
     let new: Vec<String> = sqlx::query_scalar(
         "SELECT asked FROM unnest($2::text[]) AS asked
          WHERE NOT EXISTS
-            (SELECT 1 FROM items WHERE organisation_id = $1 AND asked = ANY(services))",
+            (SELECT 1 FROM items i
+             JOIN projects p ON p.organisation_id = i.organisation_id AND p.key = i.project
+             WHERE i.organisation_id = $1 AND asked = ANY(i.services)
+               AND ($3::text[] IS NULL OR p.workspace_id = ANY($3)))",
     )
-    .bind(organisation_id)
+    .bind(&actor.organisation_id)
     .bind(&services)
+    .bind(actor.readable())
     .fetch_all(connection)
     .await?;
     for service in new {
@@ -505,7 +515,7 @@ pub(crate) async fn create(
     let title = required("title", &new.title, 200)?;
     let description = description_of(new.description)?;
     let project = new.project;
-    projects::check_open(connection, organisation, &project).await?;
+    projects::check_open(connection, actor, &project).await?;
     let mut warnings = Vec::new();
     if new.kind.is_none() {
         warnings.push("No type given, so it is a task".to_owned());
@@ -521,7 +531,7 @@ pub(crate) async fn create(
         None => None,
     };
     let services = new.services.unwrap_or_default();
-    let services = services_of(connection, organisation, services, &mut warnings).await?;
+    let services = services_of(connection, actor, services, &mut warnings).await?;
     if let Some(cycle) = &new.cycle {
         cycles::check_open(connection, organisation, &project, cycle).await?;
     }
@@ -598,7 +608,7 @@ pub(crate) async fn create(
     .await?;
     let key = format!("{project}-{number}");
     audit::record(connection, actor, "item.created", &key, json!({})).await?;
-    let item = read(connection, organisation, &key).await?.into();
+    let item = read(connection, actor, &key).await?.into();
     Ok(Saved { item, warnings })
 }
 
@@ -630,7 +640,8 @@ pub(crate) async fn change(
 ) -> Result<Saved, ApiError> {
     changer(actor)?;
     let organisation = &actor.organisation_id;
-    let old = read(connection, organisation, key).await?;
+    let old = read(connection, actor, key).await?;
+    actor.require_change(Some(&old.workspace_id))?;
     let mut after = old.clone();
     let mut warnings = Vec::new();
     if let Some(kind) = new.kind {
@@ -653,7 +664,7 @@ pub(crate) async fn change(
     }
     if let Some(services) = new.services {
         let services = services.unwrap_or_default();
-        after.services = services_of(connection, organisation, services, &mut warnings).await?;
+        after.services = services_of(connection, actor, services, &mut warnings).await?;
     }
     if let Some(cycle) = new.cycle {
         if let Some(cycle) = &cycle
@@ -746,7 +757,7 @@ pub(crate) async fn change(
         )
         .await?;
     }
-    let item = read(connection, organisation, key).await?.into();
+    let item = read(connection, actor, key).await?.into();
     Ok(Saved { item, warnings })
 }
 
@@ -790,7 +801,8 @@ pub(crate) async fn place(
             "Send status, and at most one of after, before and position (first or last)",
         ));
     }
-    let old = read(connection, organisation, key).await?;
+    let old = read(connection, actor, key).await?;
+    actor.require_change(Some(&old.workspace_id))?;
     let project = &old.project;
     let (status, status_name) = match &to.status {
         Some(asked) => find_status(connection, organisation, project, asked).await?,
@@ -906,7 +918,7 @@ pub(crate) async fn place(
         json!({ "status": status_name, "position": index + 1 }),
     )
     .await?;
-    Ok(read(connection, organisation, key).await?.into())
+    Ok(read(connection, actor, key).await?.into())
 }
 
 /// Moves what is not done from one cycle to another, or to the backlog.
@@ -956,7 +968,7 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("items:read")?;
     let mut connection = pool.acquire().await?;
-    let item = Item::from(read(&mut connection, &actor.organisation_id, &key).await?);
+    let item = Item::from(read(&mut connection, &actor, &key).await?);
     Ok((etag(item.version), Json(item)))
 }
 
@@ -982,7 +994,7 @@ pub async fn patch(
     changer(&actor)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let current = read(&mut transaction, &actor.organisation_id, &key).await?;
+    let current = read(&mut transaction, &actor, &key).await?;
     check_version(&headers, Some(current.version))?;
     let saved = change(&mut transaction, &actor, &key, changes, None).await?;
     transaction.commit().await?;
@@ -999,7 +1011,7 @@ pub async fn post_move(
     changer(&actor)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let current = read(&mut transaction, &actor.organisation_id, &key).await?;
+    let current = read(&mut transaction, &actor, &key).await?;
     check_version(&headers, Some(current.version))?;
     let item = place(&mut transaction, &actor, &key, to).await?;
     transaction.commit().await?;
@@ -1016,7 +1028,8 @@ pub async fn delete(
     actor.refuse_agent()?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let item = read(&mut transaction, &actor.organisation_id, &key).await?;
+    let item = read(&mut transaction, &actor, &key).await?;
+    actor.require_change(Some(&item.workspace_id))?;
     check_version(&headers, Some(item.version))?;
     sqlx::query("DELETE FROM items WHERE organisation_id = $1 AND project = $2 AND number = $3")
         .bind(&actor.organisation_id)
@@ -1120,7 +1133,7 @@ async fn run(
         } => {
             changer(actor)?;
             if let Some(version) = version {
-                let current = read(connection, &actor.organisation_id, &key).await?;
+                let current = read(connection, actor, &key).await?;
                 if current.version != version {
                     return Err(ApiError::new(
                         StatusCode::PRECONDITION_FAILED,

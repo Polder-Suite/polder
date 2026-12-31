@@ -57,7 +57,7 @@ async fn only_hub_makes_and_changes_workspaces(pool: PgPool) {
     let web = save(&noor, &hub, "web", " Web ").await;
     assert_eq!(
         web,
-        json!({ "key": "web", "name": "Web", "archived": false })
+        json!({ "key": "web", "name": "Web", "archived": false, "private": false, "can_change": true })
     );
     save(&noor, &hub, "web", "Website").await;
     assert_eq!(
@@ -67,7 +67,7 @@ async fn only_hub_makes_and_changes_workspaces(pool: PgPool) {
     for (path, body) in [
         ("/v1/workspaces/Web", json!({ "name": "x" })),
         ("/v1/workspaces/x", json!({ "name": " " })),
-        ("/v1/workspaces/x", json!({ "name": "x", "private": true })),
+        ("/v1/workspaces/x", json!({ "name": "x", "secret": true })),
     ] {
         let refused = noor.send(&hub, "PUT", path, body).await;
         assert!(refused.status.is_client_error(), "{path}");
@@ -89,7 +89,7 @@ async fn only_hub_makes_and_changes_workspaces(pool: PgPool) {
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 
     // Everyone can list, and only who manages Hub changes.
-    let tom = noor.invite(&hub, "tom", &["products:use"]).await;
+    let tom = noor.invite(&hub, "tom", "member").await;
     assert_eq!(listed(&tom, &hub).await.len(), 2);
     for (method, path) in [
         ("PUT", "/v1/workspaces/mine"),

@@ -17,7 +17,7 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
     noor.sign_in(&work, &hub).await;
-    let eva = noor.invite(&hub, "eva", &["products:use"]).await;
+    let eva = noor.invite(&hub, "eva", "member").await;
     eva.sign_in(&work, &hub).await;
     (hub, work, noor, eva)
 }
@@ -45,8 +45,6 @@ async fn everything_but_signing_in_works_without_hub(pool: PgPool) {
     other["name"] = json!("y");
     noor.ok(&work, "PUT", "/v1/tokens", other).await;
     noor.get(&work, "/v1/hub").await;
-    noor.ok(&work, "DELETE", "/v1/people/eva/sign-in", Value::Null)
-        .await;
     for (method, path, body) in [
         ("POST", "/v1/hub/sign-in", json!({})),
         ("GET", "/v1/hub/people", Value::Null),
@@ -167,7 +165,7 @@ async fn an_administrator_who_lost_their_github_account_uses_a_token(pool: PgPoo
     let answer = hub.call("PUT", "/v1/people/noor-2", &token, body).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     let path = "/v1/people/noor-2/sign-in-link";
-    let body = json!({ "permissions": ["all"] });
+    let body = json!({ "role": "admin" });
     let link = hub.call("PUT", path, &token, body).await;
     let secret = link.body["secret"].as_str().unwrap();
     let other = Browser::default();

@@ -110,15 +110,15 @@ async fn a_new_organisation_uses_the_products(pool: PgPool) {
     assert_eq!(keys(&noor.get(&work, "/v1/people").await), ["noor"]);
     assert_eq!(keys(&eva.get(&work, "/v1/hub/people").await), ["eva"]);
     assert_eq!(keys(&noor.get(&work, "/v1/hub/people").await), ["noor"]);
-    let settings = eva.get(&work, "/v1/hub").await;
-    assert_eq!(settings["everyone_permissions"], json!(["people:read"]));
 
-    // Whoever she invites gets the defaults.
-    let tom = eva.invite(&hub, "tom", &["products:use"]).await;
+    // Whoever she invites is a member.
+    let tom = eva.invite(&hub, "tom", "member").await;
     let answer = tom.sign_in(&work, &hub).await;
     let session = &answer.body["session"];
     assert_eq!(session["organisation"]["name"], "eva", "{}", answer.body);
-    assert_eq!(session["permissions"], json!(["people:read"]));
+    let mut of_a_member = WORK.permissions.to_vec();
+    of_a_member.retain(|permission| *permission != "accounts:write");
+    assert_eq!(session["permissions"], json!(of_a_member));
     assert_eq!(keys(&eva.get(&work, "/v1/people").await), ["eva", "tom"]);
     assert_eq!(keys(&noor.get(&work, "/v1/people").await), ["noor"]);
     assert_eq!(keys(&eva.get(&hub, "/v1/people").await), ["eva", "tom"]);
@@ -159,7 +159,7 @@ async fn a_organisation_with_the_same_name_is_not_taken_over(pool: PgPool) {
     .await;
     let eva = signed_up(&hub, "Globex").await;
     let (first, second) = tokio::join!(eva.sign_in(&work, &hub), async {
-        let tom = eva.invite(&hub, "tom", &["products:use"]).await;
+        let tom = eva.invite(&hub, "tom", "member").await;
         tom.sign_in(&work, &hub).await
     });
     for answer in [first, second] {
@@ -177,20 +177,10 @@ async fn another_organisation_cannot_decide_about_this_one(pool: PgPool) {
     let eva = signed_up(&hub, "eva").await;
     eva.sign_in(&work, &hub).await;
 
-    // Who gets in is set per organisation.
-    let none = json!({ "permissions": null });
-    noor.ok(&work, "PUT", "/v1/hub/everyone", none).await;
-    let theirs = eva.get(&work, "/v1/hub").await;
-    assert_eq!(theirs["everyone_permissions"], json!(["people:read"]));
-    let all = json!({ "permissions": ["people:read", "people:write"] });
-    eva.ok(&work, "PUT", "/v1/hub/everyone", all).await;
-    let ours = noor.get(&work, "/v1/hub").await;
-    assert_eq!(ours["everyone_permissions"], Value::Null);
-
-    // Nobody gives access to someone of another organisation.
+    // Nobody connects someone of another organisation.
     let subject = noor.subject(&work, "noor").await;
     let path = format!("/v1/hub/people/{subject}");
-    let body = json!({ "permissions": ["people:read"], "someone_new": true });
+    let body = json!({ "same_as": "eva" });
     let answer = eva.send(&work, "PUT", &path, body).await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
     assert_eq!(keys(&eva.get(&work, "/v1/people").await), ["eva"]);

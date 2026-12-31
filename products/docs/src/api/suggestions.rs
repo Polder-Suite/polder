@@ -32,7 +32,9 @@ macro_rules! select_suggestions {
             s.decided_at, s.decision_note, s.accepted_revision
          FROM suggestions s
          JOIN pages p ON p.organisation_id = s.organisation_id AND p.id = s.page
-         JOIN workspaces w ON w.id = p.workspace_id"
+         JOIN workspaces w ON w.id = p.workspace_id
+         JOIN revisions r ON r.organisation_id = s.organisation_id AND r.page = s.page
+             AND r.revision = s.revision"
     };
 }
 
@@ -98,17 +100,21 @@ pub struct NewSuggestion {
     revision: Option<i32>,
 }
 
+/// The suggestion, if the actor may see the page and what it was written for.
 async fn read(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     id: &str,
 ) -> Result<Suggestion, ApiError> {
     let suggestion: Option<Suggestion> = sqlx::query_as(concat!(
         select_suggestions!(),
-        " WHERE s.organisation_id = $1 AND s.id = $2"
+        " WHERE s.organisation_id = $1 AND s.id = $2
+            AND ($3::text[] IS NULL OR (p.workspace_id = ANY($3)
+                AND (r.written_in IS NULL OR r.written_in = ANY($3))))"
     ))
-    .bind(organisation_id)
+    .bind(&actor.organisation_id)
     .bind(id)
+    .bind(actor.readable())
     .fetch_optional(connection)
     .await?;
     suggestion.ok_or_else(|| {
@@ -139,10 +145,11 @@ pub(crate) async fn create(
     let organisation = &actor.organisation_id;
     let edits = edits_of(new.edits)?;
     let note = note_of(new.note)?;
-    let current = pages::read(connection, organisation, page).await?;
+    let current = pages::read(connection, actor, page).await?;
+    actor.require_change(Some(&current.summary.workspace_id))?;
     pages::check_not_archived(&current)?;
     let revision = new.revision.unwrap_or(current.summary.revision);
-    let base = revisions::read(connection, organisation, page, &revision.to_string()).await?;
+    let base = revisions::read(connection, actor, page, &revision.to_string()).await?;
     // Checked now, so that the writer hears about a mistake and not the reader.
     if apply_edits("edit_does_not_apply", page, &base.body, &edits)? == base.body {
         return Err(ApiError::invalid(
@@ -169,7 +176,7 @@ pub(crate) async fn create(
     .await?;
     let details = json!({ "page": page, "revision": revision });
     audit::record(connection, actor, "suggestion.created", &id, details).await?;
-    let suggestion = read(connection, organisation, &id).await?;
+    let suggestion = read(connection, actor, &id).await?;
     Ok(check(suggestion, &current.body))
 }
 
@@ -204,7 +211,7 @@ async fn find(
 ) -> Result<List<Suggestion>, ApiError> {
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let asked = filter.workspace.as_deref();
-    let workspace = workspaces::filter(connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(connection, actor, asked).await?;
     let suggestions: Vec<Suggestion> = sqlx::query_as(concat!(
         select_suggestions!(),
         " WHERE s.organisation_id = $1
@@ -212,6 +219,8 @@ async fn find(
             AND ($3::text IS NULL OR s.state = $3)
             AND ($4::text IS NULL OR p.workspace_id = $4)
             AND ($5::bigint IS NULL OR s.seq < $5)
+            AND ($7::text[] IS NULL OR (p.workspace_id = ANY($7)
+                AND (r.written_in IS NULL OR r.written_in = ANY($7))))
           ORDER BY s.seq DESC LIMIT $6"
     ))
     .bind(&actor.organisation_id)
@@ -220,6 +229,7 @@ async fn find(
     .bind(workspace)
     .bind(cursor(filter.cursor.as_deref())?)
     .bind(limit + 1)
+    .bind(actor.readable())
     .fetch_all(connection)
     .await?;
     Ok(cut(suggestions, limit, |s| s.seq.to_string()))
@@ -243,7 +253,7 @@ pub async fn list_of_page(
 ) -> Result<Json<List<Suggestion>>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    pages::read(&mut connection, &actor.organisation_id, &page).await?;
+    pages::read(&mut connection, &actor, &page).await?;
     find(&mut connection, &actor, Some(&page), filter)
         .await
         .map(Json)
@@ -256,8 +266,8 @@ pub async fn get(
 ) -> Result<Json<Checked>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    let suggestion = read(&mut connection, &actor.organisation_id, &id).await?;
-    let page = pages::read(&mut connection, &actor.organisation_id, &suggestion.page).await?;
+    let suggestion = read(&mut connection, &actor, &id).await?;
+    let page = pages::read(&mut connection, &actor, &suggestion.page).await?;
     Ok(Json(check(suggestion, &page.body)))
 }
 
@@ -308,7 +318,7 @@ async fn decide(
     .bind(accepted_revision)
     .execute(&mut *connection)
     .await?;
-    let suggestion = read(connection, &actor.organisation_id, id).await?;
+    let suggestion = read(connection, actor, id).await?;
     let action = format!("suggestion.{}", stage.as_str());
     let details = json!({ "page": suggestion.page, "revision": accepted_revision });
     audit::record(connection, actor, &action, id, details).await?;
@@ -325,9 +335,10 @@ pub async fn accept(
     let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, organisation).await?;
-    let suggestion = read(&mut transaction, organisation, &id).await?;
+    let suggestion = read(&mut transaction, &actor, &id).await?;
+    let old = pages::read(&mut transaction, &actor, &suggestion.page).await?;
+    actor.require_change(Some(&old.summary.workspace_id))?;
     check_open(&suggestion)?;
-    let old = pages::read(&mut transaction, organisation, &suggestion.page).await?;
     pages::check_not_archived(&old)?;
     let mut new = old.clone();
     new.body = apply_edits(
@@ -381,7 +392,9 @@ pub async fn reject(
     let note = note_of(body.note)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let suggestion = read(&mut transaction, &actor.organisation_id, &id).await?;
+    let suggestion = read(&mut transaction, &actor, &id).await?;
+    let page = pages::read(&mut transaction, &actor, &suggestion.page).await?;
+    actor.require_change(Some(&page.summary.workspace_id))?;
     check_open(&suggestion)?;
     let suggestion = decide(&mut transaction, &actor, &id, Stage::Rejected, note, None).await?;
     transaction.commit().await?;

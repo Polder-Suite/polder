@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use crate::{
-    audit,
+    access, audit,
     auth::{self, Actor, ActorKind, NewToken},
     config::{self, GitHubApp, SuiteSecret},
     error::ApiError,
@@ -317,14 +317,17 @@ pub async fn start_session(
         permissions: &permissions,
     };
     let (token_id, secret) = auth::create_session(connection, new, SESSION_DAYS).await?;
-    let actor = Actor {
+    let mut actor = Actor {
         organisation_id: account.organisation_id,
         token_id,
         kind: ActorKind::Person,
         person_key: Some(key.to_owned()),
         permissions,
         is_session: true,
+        access: Default::default(),
+        role: None,
     };
+    access::load(connection, sign_in.product.is_hub(), &mut actor).await?;
     audit::record(connection, &actor, "session.started", key, json!({})).await?;
     Ok((actor, secret))
 }
@@ -363,6 +366,7 @@ pub async fn session_body(
         "organisation": { "name": organisation },
         "person": person,
         "permissions": actor.permissions,
+        "role": actor.role,
         "products": sign_in.products,
     }))
 }

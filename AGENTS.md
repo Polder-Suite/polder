@@ -1,6 +1,6 @@
 # Polder Suite: rules for coding agents
 
-Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Polder Hub holds the logins for the whole installation. Each product works without the other products: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services and other items such as servers and databases, their teams, how they are related and what changed. Work has projects, items, boards and cycles. Docs has pages, suggestions and search. An organisation has workspaces: Hub owns them, every product keeps a copy, and projects, pages, schedules, policies and catalog items are each in one.
+Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Polder Hub holds the logins for the whole installation. Each product works without the other products: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services and other items such as servers and databases, their teams, how they are related and what changed. Work has projects, items, boards and cycles. Docs has pages, suggestions and search. An organisation has workspaces: Hub owns them, every product keeps a copy, and projects, pages, schedules, policies and catalog items are each in one. People are admins or members of their organisation and members of workspaces, which can be private. Hub decides that too.
 
 ## Layout
 
@@ -41,6 +41,7 @@ If you run `cargo` directly, load `.env` yourself. Only `just` does it for you.
 
 - API and MCP first: everything the screens can do goes through the public API.
 - Backend: Rust, Axum and SQLx. Postgres is the only datastore, for the job queue too.
+- Who may see and change which workspace is decided in `crates/polder-core/src/access.rs`. Every query on something that is in a workspace filters on it, every write checks it, and something hidden answers like something that does not exist. A new route or tool gets a case in the `tests/access.rs` of its product.
 - A product must work without the other products. It needs Polder Hub for signing in, and nothing else may wait for Hub.
 - Escalation logic is pure functions: no database and no real clock.
 

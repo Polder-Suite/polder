@@ -122,8 +122,8 @@ impl Site {
     }
 
     /// Returns the cookie of the new account.
-    pub async fn join(&self, cookie: &str, key: &str, permissions: &[&str]) -> String {
-        let body = json!({ "permissions": permissions });
+    pub async fn join(&self, cookie: &str, key: &str, role: &str) -> String {
+        let body = json!({ "role": role });
         let secret = self.secret(cookie, key, body).await;
         let answer = self.accept(&secret, key).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
+use super::{on_call::schedule_ids, schedules};
 use crate::escalation::{Step, Target};
 
 const LONGEST_WAIT_MINUTES: u32 = 7 * 24 * 60;
@@ -60,20 +61,33 @@ pub async fn list(
     actor.require("policies:read")?;
     let mut connection = pool.acquire().await?;
     let asked = query.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
-    let policies: Vec<Listed> = sqlx::query_as(
+    let workspace = workspaces::filter(&mut connection, &actor, asked).await?;
+    let mut policies: Vec<Listed> = sqlx::query_as(
         r#"SELECT p.id, w.key AS workspace, p.name, is_default AS "default", steps, ARRAY(
             SELECT service FROM service_policies s
             WHERE s.organisation_id = p.organisation_id AND s.policy_id = p.id ORDER BY service
            ) AS services
            FROM escalation_policies p JOIN workspaces w ON w.id = p.workspace_id
            WHERE p.organisation_id = $1 AND ($2::text IS NULL OR p.workspace_id = $2)
+             AND ($3::text[] IS NULL OR p.workspace_id = ANY($3))
            ORDER BY p.id"#,
     )
     .bind(&actor.organisation_id)
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
+    let ids: Vec<String> = policies
+        .iter()
+        .flat_map(|policy| schedule_ids(&policy.steps.0))
+        .collect();
+    let hidden = schedules::hidden(&mut connection, &actor, &ids).await?;
+    for policy in &mut policies {
+        policy
+            .steps
+            .0
+            .retain(|step| !step.target.is_one_of(&hidden));
+    }
     Ok(Json(json!({ "items": policies, "next_cursor": null })))
 }
 
@@ -91,10 +105,12 @@ pub async fn get(
                 WHERE s.organisation_id = p.organisation_id AND s.policy_id = p.id ORDER BY service),
                 w.key
              FROM escalation_policies p JOIN workspaces w ON w.id = p.workspace_id
-             WHERE p.organisation_id = $1 AND p.id = $2",
+             WHERE p.organisation_id = $1 AND p.id = $2
+               AND ($3::text[] IS NULL OR p.workspace_id = ANY($3))",
         )
         .bind(&actor.organisation_id)
         .bind(&id)
+        .bind(actor.readable())
         .fetch_optional(&pool)
         .await?
         .ok_or_else(|| {
@@ -103,12 +119,16 @@ pub async fn get(
                 "Create it with PUT /v1/escalation-policies/{id}",
             )
         })?;
+    let mut steps = steps.0;
+    let mut connection = pool.acquire().await?;
+    let hidden = schedules::hidden(&mut connection, &actor, &schedule_ids(&steps)).await?;
+    steps.retain(|step| !step.target.is_one_of(&hidden));
     let policy = Policy {
         workspace: Some(workspace),
         name,
         services,
         default,
-        steps: steps.0,
+        steps,
     };
     Ok((etag(version), Json(policy)))
 }
@@ -123,7 +143,6 @@ pub async fn put(
     actor.require("policies:write")?;
     actor.refuse_agent()?;
     check_key("policy", &id)?;
-    check_steps(&policy.steps)?;
     policy.services.sort();
     policy.services.dedup();
     for service in &policy.services {
@@ -136,9 +155,8 @@ pub async fn put(
         .bind(&actor.organisation_id)
         .execute(&mut *transaction)
         .await?;
-    check_targets(&mut transaction, &actor.organisation_id, &policy.steps).await?;
-    let current: Option<(i32, String, String)> = sqlx::query_as(
-        "SELECT p.version, w.id, w.key
+    let current: Option<(i32, String, String, Jsonb<Vec<Step>>)> = sqlx::query_as(
+        "SELECT p.version, w.id, w.key, p.steps
          FROM escalation_policies p JOIN workspaces w ON w.id = p.workspace_id
          WHERE p.organisation_id = $1 AND p.id = $2",
     )
@@ -146,15 +164,33 @@ pub async fn put(
     .bind(&id)
     .fetch_optional(&mut *transaction)
     .await?;
+    let mut kept = Vec::new();
+    if let Some((_, at, _, steps)) = &current {
+        // An id that something hidden has can only be said to be taken.
+        if !actor.may_read(Some(at)) {
+            return Err(ApiError::conflict(
+                "id_taken",
+                format!("The policy id {id} is taken"),
+                "Choose another id",
+            ));
+        }
+        actor.require_change(Some(at))?;
+        // What they cannot see they did not get, so they cannot send it back. It stays.
+        let ids = schedule_ids(&steps.0);
+        let hidden = schedules::hidden(&mut transaction, &actor, &ids).await?;
+        kept = steps.0.clone();
+        kept.retain(|step| step.target.is_one_of(&hidden));
+    }
+    check_steps(&policy.steps, kept.len())?;
+    check_targets(&mut transaction, &actor, &policy.steps).await?;
     check_version(&headers, current.as_ref().map(|(version, ..)| *version))?;
     let asked = policy.workspace.as_deref();
-    let organisation = &actor.organisation_id;
     let (workspace_id, workspace) = match current {
         None => {
-            let new = workspaces::for_new(&mut transaction, organisation, asked).await?;
+            let new = workspaces::for_new(&mut transaction, &actor, asked).await?;
             (new.id, new.key)
         }
-        Some((_, at, key)) => match asked {
+        Some((_, at, key, _)) => match asked {
             None => (at, key),
             Some(asked) => workspaces::move_to(&mut transaction, &actor, &at, asked)
                 .await?
@@ -163,6 +199,22 @@ pub async fn put(
     };
     policy.workspace = Some(workspace);
     if policy.default {
+        // Taking over changes the other policy, and what it is paged for.
+        let other: Option<String> = sqlx::query_scalar(
+            "SELECT workspace_id FROM escalation_policies
+             WHERE organisation_id = $1 AND is_default AND id <> $2",
+        )
+        .bind(&actor.organisation_id)
+        .bind(&id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if !actor.may_change(other.as_deref()) {
+            return Err(ApiError::conflict(
+                "default_taken",
+                "A policy that you cannot change is the default",
+                "Leave default out, or ask someone who can change that policy",
+            ));
+        }
         sqlx::query(
             "UPDATE escalation_policies SET is_default = false, version = version + 1
              WHERE organisation_id = $1 AND is_default AND id <> $2",
@@ -184,25 +236,28 @@ pub async fn put(
     .bind(&actor.organisation_id)
     .bind(&id)
     .bind(&policy.name)
-    .bind(Jsonb(&policy.steps))
+    .bind(Jsonb(&merged(&policy.steps, kept)))
     .bind(policy.default)
     .bind(&workspace_id)
     .fetch_one(&mut *transaction)
     .await?;
-    save_services(
-        &mut transaction,
-        &actor.organisation_id,
-        &id,
-        &policy.services,
-    )
-    .await?;
+    save_services(&mut transaction, &actor, &id, &policy.services).await?;
     audit::record(&mut transaction, &actor, "policy.saved", &id, json!(policy)).await?;
     transaction.commit().await?;
     Ok((etag(version), Json(policy)))
 }
 
-fn check_steps(steps: &[Step]) -> Result<(), ApiError> {
-    if steps.is_empty() || steps.len() > 20 {
+/// In the order of their time.
+fn merged(sent: &[Step], kept: Vec<Step>) -> Vec<Step> {
+    let mut steps = kept;
+    steps.extend_from_slice(sent);
+    steps.sort_by_key(|step| step.after_minutes);
+    steps
+}
+
+/// `kept` is how many steps stay that the sender does not see.
+fn check_steps(steps: &[Step], kept: usize) -> Result<(), ApiError> {
+    if steps.len() + kept == 0 || steps.len() > 20 {
         return Err(ApiError::invalid(
             "A policy needs 1 to 20 steps",
             "Send at least one step with a person or a schedule",
@@ -234,7 +289,7 @@ fn check_steps(steps: &[Step]) -> Result<(), ApiError> {
 
 async fn check_targets(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     steps: &[Step],
 ) -> Result<(), ApiError> {
     let mut people = Vec::new();
@@ -245,13 +300,16 @@ async fn check_targets(
             Target::Schedule(id) => schedules.push(id.clone()),
         }
     }
-    check_people(connection, organisation_id, &people).await?;
-    let known: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM schedules WHERE organisation_id = $1 AND id = ANY($2)")
-            .bind(organisation_id)
-            .bind(&schedules)
-            .fetch_all(connection)
-            .await?;
+    check_people(connection, &actor.organisation_id, &people).await?;
+    let known: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM schedules WHERE organisation_id = $1 AND id = ANY($2)
+           AND ($3::text[] IS NULL OR workspace_id = ANY($3))",
+    )
+    .bind(&actor.organisation_id)
+    .bind(&schedules)
+    .bind(actor.readable())
+    .fetch_all(connection)
+    .await?;
     match schedules.iter().find(|id| !known.contains(id)) {
         None => Ok(()),
         Some(id) => Err(ApiError::invalid(
@@ -263,20 +321,30 @@ async fn check_targets(
 
 async fn save_services(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     policy_id: &str,
     services: &[String],
 ) -> Result<(), ApiError> {
-    let taken: Option<(String, String)> = sqlx::query_as(
-        "SELECT service, policy_id FROM service_policies
-         WHERE organisation_id = $1 AND service = ANY($2) AND policy_id <> $3 LIMIT 1",
+    let organisation_id = &actor.organisation_id;
+    let taken: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT s.service, s.policy_id, p.workspace_id FROM service_policies s
+         JOIN escalation_policies p
+            ON p.organisation_id = s.organisation_id AND p.id = s.policy_id
+         WHERE s.organisation_id = $1 AND s.service = ANY($2) AND s.policy_id <> $3 LIMIT 1",
     )
     .bind(organisation_id)
     .bind(services)
     .bind(policy_id)
     .fetch_optional(&mut *connection)
     .await?;
-    if let Some((service, other)) = taken {
+    if let Some((service, other, at)) = taken {
+        if !actor.may_read(Some(&at)) {
+            return Err(ApiError::conflict(
+                "service_has_policy",
+                format!("The service {service} already uses a policy"),
+                "Ask someone who can see it to remove it there",
+            ));
+        }
         return Err(ApiError::conflict(
             "service_has_policy",
             format!("The service {service} already uses the policy {other}"),

@@ -118,7 +118,7 @@ async fn an_invitation_joins_once_with_its_permissions(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
     noor.github(&hub, 1, "noor", json!({})).await;
-    let secret = noor.invitation(&hub, "eva", &["products:use"]).await;
+    let secret = noor.invitation(&hub, "eva", "member").await;
 
     let eva = Browser::default();
     let answer = eva.join(&hub, &secret, "eva-gh").await;
@@ -163,7 +163,7 @@ async fn an_expired_invitation_makes_nothing(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
     noor.github(&hub, 1, "noor", json!({})).await;
-    let secret = noor.invitation(&hub, "eva", &["products:use"]).await;
+    let secret = noor.invitation(&hub, "eva", "member").await;
     hub.sql("UPDATE sign_in_links SET expires_at = now() - interval '1 second'")
         .await;
     let answer = Browser::default().join(&hub, &secret, "eva").await;
@@ -179,7 +179,7 @@ async fn someone_with_an_account_accepts_and_switches_between_organisations(pool
     noor.github(&hub, 1, "noor", json!({})).await;
     let sam = Browser::default();
     sam.github(&hub, 3, "sam", json!({})).await;
-    let secret = noor.invitation(&hub, "sam-too", &["products:use"]).await;
+    let secret = noor.invitation(&hub, "sam-too", "member").await;
 
     // Signed in already, in an organisation of their own.
     let start = json!({ "invitation": secret });
@@ -238,8 +238,8 @@ async fn nobody_gets_a_second_account_in_a_organisation(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
     noor.github(&hub, 1, "noor", json!({})).await;
-    let eva = noor.invite(&hub, "eva", &["products:use"]).await;
-    let secret = noor.invitation(&hub, "other", &["all"]).await;
+    let eva = noor.invite(&hub, "eva", "member").await;
+    let secret = noor.invitation(&hub, "other", "admin").await;
 
     // Eva keeps the account she has, and the invitation stays.
     let answer = eva.join(&hub, &secret, "eva").await;

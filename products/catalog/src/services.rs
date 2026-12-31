@@ -90,7 +90,7 @@ pub async fn get(
     actor.require("services:read")?;
     let mut connection = pool.acquire().await?;
     let organisation = &actor.organisation_id;
-    let (item, version) = items::read(&mut connection, organisation, &key)
+    let (item, version) = items::read(&mut connection, &actor, &key)
         .await?
         .filter(|(item, _)| item.kind == SERVICE)
         .ok_or_else(|| unknown(&key))?;
@@ -98,10 +98,13 @@ pub async fn get(
     let declared: Vec<String> = sqlx::query_scalar(
         "SELECT target FROM relations
          WHERE organisation_id = $1 AND item = $2 AND type = 'needs' AND known_from = 'declared'
+           AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
+                AND i.key = relations.target AND i.workspace_id = ANY($3)))
          ORDER BY target",
     )
     .bind(organisation)
     .bind(&key)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     // Read after the version: a save in between then makes `If-Match` fail.

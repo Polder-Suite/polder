@@ -17,7 +17,7 @@ use sqlx::{PgPool, migrate::Migrator, postgres::PgConnectOptions};
 use tracing::Instrument;
 
 use crate::{
-    accounts, audit,
+    audit,
     auth::{self, Actor, ActorKind, NewToken, create_token},
     config::{Config, SuiteSecret},
     database, error, http, hub, idempotency, logging,
@@ -61,8 +61,11 @@ where
     let mcp = Router::new()
         .route("/mcp", post(mcp_request::<T>).layer(Extension(tools)))
         // A page must not reach MCP, so a session does not work there.
-        .route_layer(from_fn_with_state(pool.clone(), auth::authenticate_token));
-    let api = api.merge(accounts::routes()).merge(hub::routes());
+        .route_layer(from_fn_with_state(
+            (pool.clone(), sign_in.clone()),
+            auth::authenticate_token,
+        ));
+    let api = api.merge(hub::routes());
     base(pool, sign_in, api, hub::public_routes(), mcp)
 }
 

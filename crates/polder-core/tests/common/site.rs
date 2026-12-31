@@ -67,11 +67,6 @@ impl Site {
         send(&self.router, method, path, &headers, body).await
     }
 
-    pub async fn remove(&self, cookie: &str, key: &str) -> Answer {
-        let path = format!("/v1/people/{key}/sign-in");
-        self.send("DELETE", &path, cookie, Value::Null).await
-    }
-
     pub async fn session(&self, cookie: &str) -> StatusCode {
         let answer = self.send("GET", "/v1/session", cookie, Value::Null).await;
         answer.status

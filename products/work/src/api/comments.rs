@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::{Page, PageQuery, cursor, items, lock_organisation, page, required};
+use super::{Page, PageQuery, cursor, items, lock_organisation, page, projects, required};
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Comment {
@@ -74,7 +74,8 @@ pub(crate) async fn add(
 ) -> Result<Comment, ApiError> {
     actor.require("items:write")?;
     let text = required("text", text, 20_000)?;
-    let item = items::read(connection, &actor.organisation_id, key).await?;
+    let item = items::read(connection, actor, key).await?;
+    actor.require_change(Some(&item.workspace_id))?;
     let comment: Comment = sqlx::query_as(
         "INSERT INTO comments
             (id, organisation_id, project, number, text, person_key, actor, created_at)
@@ -120,7 +121,7 @@ pub async fn list(
 ) -> Result<Json<Page<Comment>>, ApiError> {
     actor.require("items:read")?;
     let mut connection = pool.acquire().await?;
-    let item = items::read(&mut connection, &actor.organisation_id, &key).await?;
+    let item = items::read(&mut connection, &actor, &key).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let comments: Vec<Comment> = sqlx::query_as(
         "SELECT id, text, person_key AS person, actor, created_at, position FROM comments
@@ -150,6 +151,12 @@ pub async fn history(
         crate::status::parse_item_key(&key).ok_or_else(|| items::unknown(&key))?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let after = cursor(query.cursor.as_deref())?;
+    // Also for a deleted item, so its project decides.
+    let mut connection = pool.acquire().await?;
+    projects::workspace_of(&mut connection, &actor, project)
+        .await?
+        .ok_or_else(|| items::unknown(&key))?;
+    drop(connection);
     let entries: Vec<Entry> = sqlx::query_as(
         "SELECT at, person_key AS person, actor, kind, changes, position FROM item_history
          WHERE organisation_id = $1 AND project = $2 AND number = $3

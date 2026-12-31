@@ -50,14 +50,21 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
     schedules::check_year(at.year())?;
     let mut connection = pool.acquire().await?;
     let asked = question.workspace.as_deref();
-    let filter = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let filter = workspaces::filter(&mut connection, actor, asked).await?;
     let handling =
         policies::for_service(&mut connection, &actor.organisation_id, &question.service)
             .await?
+            // One that cannot be seen is answered like none. The default does not stand
+            // in for it, because that would name the wrong people.
+            .filter(|handling| actor.may_read(Some(&handling.workspace_id)))
             .ok_or_else(|| {
                 ApiError::conflict(
                     "no_policy",
-                    format!("Nobody would be paged for {}", question.service),
+                    if actor.readable().is_none() {
+                        format!("Nobody would be paged for {}", question.service)
+                    } else {
+                        format!("No policy that you can see handles {}", question.service)
+                    },
                     "Add the service to a policy, or make one policy the default, \
                      with PUT /v1/escalation-policies/{id}",
                 )
@@ -75,9 +82,11 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
     }
     let steps = handling.steps.0;
     let ids = schedule_ids(&steps);
+    let hidden = schedules::hidden(&mut connection, actor, &ids).await?;
     let schedules = schedules::load(&mut connection, &actor.organisation_id, &ids, at).await?;
     let steps = steps
         .into_iter()
+        .filter(|step| !step.target.is_one_of(&hidden))
         .map(|step| {
             let (person, until) = match &step.target {
                 Target::Person(key) => (Some(key.clone()), None),

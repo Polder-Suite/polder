@@ -20,6 +20,8 @@ struct Stored {
     status: Option<i16>,
     content_type: Option<String>,
     body: Option<Vec<u8>>,
+    /// What the sender could read then. Empty means everything.
+    seen: Option<Vec<String>>,
 }
 
 /// Middleware. Runs after [`crate::auth::authenticate`].
@@ -69,14 +71,16 @@ pub async fn replay(
     // A request that never finished, for example because the server stopped,
     // may run again after a minute.
     let claimed = sqlx::query(
-        "INSERT INTO idempotency_keys AS k (token_id, key, request_hash) VALUES ($1, $2, $3)
+        "INSERT INTO idempotency_keys AS k (token_id, key, request_hash, seen)
+         VALUES ($1, $2, $3, $4)
          ON CONFLICT (token_id, key) DO UPDATE
-         SET request_hash = excluded.request_hash, created_at = now()
+         SET request_hash = excluded.request_hash, seen = excluded.seen, created_at = now()
          WHERE k.status IS NULL AND k.created_at < now() - interval '1 minute'",
     )
     .bind(&actor.token_id)
     .bind(&key)
     .bind(&hash)
+    .bind(actor.readable())
     .execute(&pool)
     .await?
     .rows_affected()
@@ -84,14 +88,14 @@ pub async fn replay(
 
     if !claimed {
         let stored: Option<Stored> = sqlx::query_as(
-            "SELECT request_hash, status, content_type, body
+            "SELECT request_hash, status, content_type, body, seen
              FROM idempotency_keys WHERE token_id = $1 AND key = $2",
         )
         .bind(&actor.token_id)
         .bind(&key)
         .fetch_optional(&pool)
         .await?;
-        return answer_again(stored, &hash);
+        return answer_again(stored, &hash, &actor);
     }
 
     let response = next.run(Request::from_parts(parts, Body::from(body))).await;
@@ -128,7 +132,7 @@ pub async fn replay(
     Ok(Response::from_parts(parts, Body::from(body)))
 }
 
-fn answer_again(stored: Option<Stored>, hash: &[u8]) -> Result<Response, ApiError> {
+fn answer_again(stored: Option<Stored>, hash: &[u8], actor: &Actor) -> Result<Response, ApiError> {
     if stored.as_ref().is_some_and(|s| s.request_hash != hash) {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -149,6 +153,13 @@ fn answer_again(stored: Option<Stored>, hash: &[u8]) -> Result<Response, ApiErro
             .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
         return Ok(response);
     };
+    if !still_sees(actor, stored.seen.as_deref()) {
+        return Err(ApiError::conflict(
+            "answer_not_available",
+            "This was done already, and its answer may hold what you can no longer see",
+            "Read what you made with a new request",
+        ));
+    }
     let mut response = Response::new(Body::from(stored.body.unwrap_or_default()));
     *response.status_mut() = u16::try_from(status)
         .ok()
@@ -161,4 +172,13 @@ fn answer_again(stored: Option<Stored>, hash: &[u8]) -> Result<Response, ApiErro
         response.headers_mut().insert(header::CONTENT_TYPE, value);
     }
     Ok(response)
+}
+
+/// Whether everything that could be read then can be read now.
+fn still_sees(actor: &Actor, then: Option<&[String]>) -> bool {
+    match (actor.readable(), then) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(now), Some(then)) => then.iter().all(|id| now.contains(id)),
+    }
 }

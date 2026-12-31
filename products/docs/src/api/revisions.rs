@@ -17,10 +17,22 @@ use super::{
     revision_etag,
 };
 
+/// `$readable` is the parameter with the ids of the workspaces that may be read.
+/// A parent that is elsewhere by now, in a workspace that is hidden, is left out.
 macro_rules! entry_columns {
-    () => {
-        "revision, action, changed, title, parent, position, kind, services, note, suggestion,
-         restored_from, person_key AS person, actor, at"
+    ($readable:literal) => {
+        concat!(
+            "revision, action, changed, title,
+             (SELECT p.id FROM pages p
+              WHERE p.organisation_id = revisions.organisation_id AND p.id = revisions.parent
+                AND (",
+            $readable,
+            "::text[] IS NULL OR p.workspace_id = ANY(",
+            $readable,
+            "))) AS parent,
+             position, kind, services, note, suggestion, restored_from, person_key AS person,
+             actor, at"
+        )
     };
 }
 
@@ -64,19 +76,21 @@ pub async fn list(
 ) -> Result<Json<List<Entry>>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    pages::read(&mut connection, &actor.organisation_id, &id).await?;
+    pages::read(&mut connection, &actor, &id).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let entries: Vec<Entry> = sqlx::query_as(concat!(
         "SELECT ",
-        entry_columns!(),
+        entry_columns!("$5"),
         " FROM revisions
           WHERE organisation_id = $1 AND page = $2 AND ($3::bigint IS NULL OR revision < $3)
+            AND ($5::text[] IS NULL OR written_in IS NULL OR written_in = ANY($5))
           ORDER BY revision DESC LIMIT $4"
     ))
     .bind(&actor.organisation_id)
     .bind(&id)
     .bind(cursor(query.cursor.as_deref())?)
     .bind(limit + 1)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     Ok(Json(cut(entries, limit, |entry| {
@@ -84,10 +98,11 @@ pub async fn list(
     })))
 }
 
-/// `revision` is the number, such as `41`.
+/// `revision` is the number, such as `41`. One that was written in a hidden
+/// workspace is not there.
 pub(crate) async fn read(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     page: &str,
     revision: &str,
 ) -> Result<Revision, ApiError> {
@@ -95,12 +110,14 @@ pub(crate) async fn read(
         Ok(number) => {
             sqlx::query_as(concat!(
                 "SELECT body, ",
-                entry_columns!(),
-                " FROM revisions WHERE organisation_id = $1 AND page = $2 AND revision = $3"
+                entry_columns!("$4"),
+                " FROM revisions WHERE organisation_id = $1 AND page = $2 AND revision = $3
+                    AND ($4::text[] IS NULL OR written_in IS NULL OR written_in = ANY($4))"
             ))
-            .bind(organisation_id)
+            .bind(&actor.organisation_id)
             .bind(page)
             .bind(number)
+            .bind(actor.readable())
             .fetch_optional(connection)
             .await?
         }
@@ -121,7 +138,8 @@ pub async fn get(
 ) -> Result<Json<Revision>, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    read(&mut connection, &actor.organisation_id, &id, &revision)
+    pages::read(&mut connection, &actor, &id).await?;
+    read(&mut connection, &actor, &id, &revision)
         .await
         .map(Json)
 }
@@ -138,11 +156,11 @@ pub async fn restore(
     let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, organisation).await?;
-    let old = pages::read(&mut transaction, organisation, &id).await?;
+    let old = pages::read(&mut transaction, &actor, &id).await?;
     pages::check_editor(&mut transaction, &actor, &old).await?;
     pages::check_not_archived(&old)?;
     check_revision(&headers, old.summary.revision)?;
-    let wanted = read(&mut transaction, organisation, &id, &revision).await?;
+    let wanted = read(&mut transaction, &actor, &id, &revision).await?;
     let mut new = old.clone();
     new.body = wanted.body;
     new.summary.title = wanted.entry.title;

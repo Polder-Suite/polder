@@ -15,6 +15,8 @@ pub struct Alert {
     pub id: String,
     /// The key of the workspace of the policy that handles it. Empty without a policy.
     pub workspace: Option<String>,
+    #[serde(skip)]
+    pub workspace_id: Option<String>,
     pub service: String,
     pub status: String,
     pub severity: i16,
@@ -81,7 +83,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<A
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let asked = filter.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
     let mut items: Vec<Alert> = sqlx::query_as(concat!(
         "SELECT ",
         alert!(),
@@ -89,6 +91,9 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<A
          WHERE organisation_id = $1 AND status = ANY($2) AND ($3::text IS NULL OR service = $3)
            AND ($4::text IS NULL OR id < $4)
            AND ($6::text IS NULL OR workspace_id = $6 OR workspace_id IS NULL)
+           AND ($7::text[] IS NULL OR workspace_id IS NULL OR workspace_id = ANY($7)
+                OR EXISTS (SELECT 1 FROM pages
+                    WHERE pages.alert_id = alerts.id AND pages.person_key = $8))
          ORDER BY id DESC LIMIT $5"
     ))
     .bind(&actor.organisation_id)
@@ -97,8 +102,11 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<A
     .bind(filter.cursor)
     .bind(limit + 1)
     .bind(workspace)
+    .bind(actor.readable())
+    .bind(&actor.person_key)
     .fetch_all(&mut *connection)
     .await?;
+    items = items.into_iter().map(|alert| seen(actor, alert)).collect();
     let more = items.len() as i64 > limit;
     items.truncate(limit as usize);
     let next_cursor = items.last().filter(|_| more).map(|alert| alert.id.clone());
@@ -115,16 +123,17 @@ pub async fn get(
 
 pub async fn one(pool: &PgPool, actor: &Actor, id: &str) -> Result<Alert, ApiError> {
     actor.require("alerts:read")?;
-    sqlx::query_as(concat!(
+    let mut connection = pool.acquire().await?;
+    let alert: Option<Alert> = sqlx::query_as(concat!(
         "SELECT ",
         alert!(),
         " FROM alerts WHERE organisation_id = $1 AND id = $2"
     ))
     .bind(&actor.organisation_id)
     .bind(id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| unknown(id))
+    .fetch_optional(&mut *connection)
+    .await?;
+    visible(&mut connection, actor, id, alert).await
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -180,7 +189,7 @@ pub async fn acknowledge(pool: &PgPool, actor: &Actor, id: &str) -> Result<Alert
         _ => return Err(already_resolved(id)),
     }
     let now = Utc::now();
-    let alert = sqlx::query_as(concat!(
+    let alert: Alert = sqlx::query_as(concat!(
         "UPDATE alerts SET status = 'acknowledged', acknowledged_at = $2, acknowledged_by = $3,
             next_step_at = NULL
          WHERE id = $1 RETURNING ",
@@ -193,7 +202,7 @@ pub async fn acknowledge(pool: &PgPool, actor: &Actor, id: &str) -> Result<Alert
     .await?;
     log(&mut transaction, actor, id, now, "acknowledged").await?;
     transaction.commit().await?;
-    Ok(alert)
+    Ok(seen(actor, alert))
 }
 
 pub async fn resolve(
@@ -208,7 +217,7 @@ pub async fn resolve(
         return Ok(Json(alert));
     }
     let now = Utc::now();
-    let alert = sqlx::query_as(concat!(
+    let alert: Alert = sqlx::query_as(concat!(
         "UPDATE alerts SET status = 'resolved', resolved_at = $2, next_step_at = NULL
          WHERE id = $1 RETURNING ",
         alert!()
@@ -219,7 +228,7 @@ pub async fn resolve(
     .await?;
     log(&mut transaction, &actor, &id, now, "resolved").await?;
     transaction.commit().await?;
-    Ok(Json(alert))
+    Ok(Json(seen(&actor, alert)))
 }
 
 /// Makes the next step due now. The worker then pages within a second or so.
@@ -264,7 +273,7 @@ pub async fn escalate(
             "Contact someone directly",
         )
     })?;
-    let alert = sqlx::query_as(concat!(
+    let alert: Alert = sqlx::query_as(concat!(
         "UPDATE alerts SET steps_start_at = $2, next_step_at = least(next_step_at, $3)
          WHERE id = $1 RETURNING ",
         alert!()
@@ -276,20 +285,66 @@ pub async fn escalate(
     .await?;
     log(&mut transaction, &actor, &id, now, "escalated").await?;
     transaction.commit().await?;
-    Ok(Json(alert))
+    Ok(Json(seen(&actor, alert)))
 }
 
+/// The alert when the actor can see it, and else as if it does not exist.
+async fn visible(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    id: &str,
+    alert: Option<Alert>,
+) -> Result<Alert, ApiError> {
+    let alert = alert.ok_or_else(|| unknown(id))?;
+    if actor.may_read(alert.workspace_id.as_deref()) || is_paged(connection, actor, id).await? {
+        return Ok(seen(actor, alert));
+    }
+    Err(unknown(id))
+}
+
+/// Whether the actor, or the person an agent acts for, was paged for this alert. Then they
+/// can see and handle it without being a member of its workspace. A schedule can hold
+/// anybody of the organisation, and whoever is woken up must be able to act.
+async fn is_paged(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pages
+         WHERE organisation_id = $1 AND alert_id = $2 AND person_key = $3)",
+    )
+    .bind(&actor.organisation_id)
+    .bind(id)
+    .bind(&actor.person_key)
+    .fetch_one(connection)
+    .await
+}
+
+/// Does not name a workspace that the actor cannot see.
+fn seen(actor: &Actor, mut alert: Alert) -> Alert {
+    if !actor.may_read(alert.workspace_id.as_deref()) {
+        alert.workspace = None;
+    }
+    alert
+}
+
+/// For a change, which also needs the right to change its workspace, or being paged.
 async fn lock(connection: &mut PgConnection, actor: &Actor, id: &str) -> Result<Alert, ApiError> {
-    sqlx::query_as(concat!(
+    let alert: Option<Alert> = sqlx::query_as(concat!(
         "SELECT ",
         alert!(),
         " FROM alerts WHERE organisation_id = $1 AND id = $2 FOR UPDATE"
     ))
     .bind(&actor.organisation_id)
     .bind(id)
-    .fetch_optional(connection)
-    .await?
-    .ok_or_else(|| unknown(id))
+    .fetch_optional(&mut *connection)
+    .await?;
+    let alert = visible(connection, actor, id, alert).await?;
+    if !is_paged(connection, actor, id).await? {
+        actor.require_change(alert.workspace_id.as_deref())?;
+    }
+    Ok(alert)
 }
 
 /// Records what an actor did, in the timeline and in the audit log.

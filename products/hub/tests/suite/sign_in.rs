@@ -16,7 +16,7 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
     noor.sign_in(&work, &hub).await;
-    let eva = noor.invite(&hub, "eva", &["products:use"]).await;
+    let eva = noor.invite(&hub, "eva", "member").await;
     (hub, work, noor, eva)
 }
 

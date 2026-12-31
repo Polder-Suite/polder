@@ -210,7 +210,7 @@ impl Tools {
     async fn read(&self, actor: &Actor, asked: Read) -> Result<Value, ApiError> {
         actor.require("pages:read")?;
         let mut connection = self.pool.acquire().await?;
-        let page = pages::read(&mut connection, &actor.organisation_id, &asked.page).await?;
+        let page = pages::read(&mut connection, actor, &asked.page).await?;
         let passages = passages::split(&page.body);
         let mut answer = summary(&page.summary);
         let body = match &asked.section {

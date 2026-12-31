@@ -12,7 +12,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{error::ApiError, id, server::Product, sign_in::SignIn};
+use crate::{
+    access::{self, Access, Role},
+    error::ApiError,
+    id,
+    server::Product,
+    sign_in::SignIn,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +50,12 @@ pub struct Actor {
     pub permissions: Vec<String>,
     /// A person in a browser, and not a token.
     pub is_session: bool,
+    /// Which workspaces they may read and change. See [`crate::access`].
+    #[sqlx(skip)]
+    pub access: Access,
+    /// Empty for a service, and for someone without a role from Hub.
+    #[sqlx(skip)]
+    pub role: Option<Role>,
 }
 
 impl Actor {
@@ -116,7 +128,7 @@ pub async fn authenticate(
     next: Next,
 ) -> Result<Response, ApiError> {
     let headers = request.headers();
-    let actor = match bearer(headers) {
+    let mut actor = match bearer(headers) {
         Some(token) => find_actor(&pool, token).await?,
         None => {
             let secret = sign_in.session(headers).ok_or_else(unauthorized)?;
@@ -126,18 +138,22 @@ pub async fn authenticate(
             find_session(&pool, sign_in.product, secret).await?
         }
     };
+    let is_hub = sign_in.product.is_hub();
+    access::load(&mut *pool.acquire().await?, is_hub, &mut actor).await?;
     request.extensions_mut().insert(actor);
     Ok(next.run(request).await)
 }
 
 /// Like [`authenticate`], but a session cookie does not count.
 pub async fn authenticate_token(
-    State(pool): State<PgPool>,
+    State((pool, sign_in)): State<(PgPool, Arc<SignIn>)>,
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     let token = bearer(request.headers()).ok_or_else(unauthorized)?;
-    let actor = find_actor(&pool, token).await?;
+    let mut actor = find_actor(&pool, token).await?;
+    let is_hub = sign_in.product.is_hub();
+    access::load(&mut *pool.acquire().await?, is_hub, &mut actor).await?;
     request.extensions_mut().insert(actor);
     Ok(next.run(request).await)
 }

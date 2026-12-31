@@ -110,7 +110,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let asked = filter.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
     let mut items: Vec<Item> = sqlx::query_as(
         "SELECT key, workspace, name, description, owner, kind, properties, lifecycle, missing
          FROM item_view
@@ -122,6 +122,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
            AND CASE WHEN $7::text IS NULL THEN lifecycle <> 'retired' ELSE lifecycle = $7 END
            AND ($8::text IS NULL OR properties ->> $8 = $9)
            AND ($10::text IS NULL OR workspace_id = $10)
+           AND ($11::text[] IS NULL OR workspace_id = ANY($11))
          ORDER BY key LIMIT $5",
     )
     .bind(&actor.organisation_id)
@@ -134,6 +135,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<I
     .bind(property.map(|(name, _)| name))
     .bind(property.map(|(_, value)| value))
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let more = items.len() as i64 > limit;
@@ -185,24 +187,32 @@ pub async fn get(
     actor.require("services:read")?;
     let mut connection = pool.acquire().await?;
     let organisation = &actor.organisation_id;
-    let (item, version) = read(&mut connection, organisation, &key)
+    let (item, version) = read(&mut connection, &actor, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
     let sources = sources(&mut connection, organisation, &key).await?;
     let outgoing: Vec<Related> = sqlx::query_as(
         "SELECT type, target AS item, known_from, nullif(source, '') AS source FROM relations
-         WHERE organisation_id = $1 AND relations.item = $2 ORDER BY type, target, relations.source",
+         WHERE organisation_id = $1 AND relations.item = $2
+           AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
+                AND i.key = relations.target AND i.workspace_id = ANY($3)))
+         ORDER BY type, target, relations.source",
     )
     .bind(organisation)
     .bind(&key)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let incoming: Vec<Related> = sqlx::query_as(
         "SELECT type, item, known_from, nullif(source, '') AS source FROM relations
-         WHERE organisation_id = $1 AND target = $2 ORDER BY type, relations.item, relations.source",
+         WHERE organisation_id = $1 AND target = $2
+           AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
+                AND i.key = relations.item AND i.workspace_id = ANY($3)))
+         ORDER BY type, relations.item, relations.source",
     )
     .bind(organisation)
     .bind(&key)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     // Read after the version: a save in between then makes `If-Match` fail.
@@ -260,7 +270,15 @@ pub async fn save(
     check_key(what, key)?;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let before = read(&mut transaction, &actor.organisation_id, key).await?;
+    let at = workspace_of(&mut transaction, &actor.organisation_id, key).await?;
+    if let Some(at) = &at {
+        // A key that something hidden has can only be said to be taken.
+        if !actor.may_read(Some(at)) {
+            return Err(taken(key));
+        }
+        actor.require_change(Some(at))?;
+    }
+    let before = read(&mut transaction, actor, key).await?;
     if let (Some(only), Some((before, _))) = (only, &before) {
         check_kind(before, only)?;
     }
@@ -285,18 +303,10 @@ pub async fn save(
             ));
         }
     }
-    let organisation = &actor.organisation_id;
-    let at: Option<String> = sqlx::query_scalar(
-        "SELECT workspace_id FROM items WHERE organisation_id = $1 AND key = $2",
-    )
-    .bind(organisation)
-    .bind(key)
-    .fetch_optional(&mut *transaction)
-    .await?;
     let asked = new.workspace.as_deref();
     let workspace_id = match at {
         None => {
-            workspaces::for_new(&mut transaction, organisation, asked)
+            workspaces::for_new(&mut transaction, actor, asked)
                 .await?
                 .id
         }
@@ -329,7 +339,7 @@ pub async fn save(
     .bind(&workspace_id)
     .execute(&mut *transaction)
     .await?;
-    let (item, version) = read(&mut transaction, &actor.organisation_id, key)
+    let (item, version) = read(&mut transaction, actor, key)
         .await?
         .ok_or_else(|| unknown(key))?;
     if let (ActorKind::Agent, Some((before, _))) = (actor.kind, before) {
@@ -444,23 +454,23 @@ pub async fn replace_declared(
     }
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
-    let (item, _) = read(&mut transaction, &actor.organisation_id, key)
-        .await?
-        .ok_or_else(|| {
-            if services.is_some() {
-                crate::services::unknown(key)
-            } else {
-                unknown(key)
-            }
-        })?;
+    let (item, _) = read(&mut transaction, actor, key).await?.ok_or_else(|| {
+        if services.is_some() {
+            crate::services::unknown(key)
+        } else {
+            unknown(key)
+        }
+    })?;
     if services.is_some() {
         check_kind(&item, SERVICE)?;
     }
+    let at = workspace_of(&mut transaction, &actor.organisation_id, key).await?;
+    actor.require_change(at.as_deref())?;
     let targets: Vec<&str> = relations
         .iter()
         .map(|(_, target)| target.as_str())
         .collect();
-    let missing = unknown_items(&mut transaction, &actor.organisation_id, &targets).await?;
+    let missing = unknown_items(&mut transaction, actor, &targets).await?;
     if let Some(missing) = missing.first() {
         return Err(ApiError::invalid(
             format!("There is no {what} {missing}"),
@@ -470,11 +480,15 @@ pub async fn replace_declared(
     sqlx::query(
         "DELETE FROM relations
          WHERE organisation_id = $1 AND item = $2 AND known_from = 'declared'
-           AND ($3::text IS NULL OR type = $3)",
+           AND ($3::text IS NULL OR type = $3)
+           -- Those to something hidden were not shown, so they were not sent back.
+           AND ($4::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
+                AND i.key = relations.target AND i.workspace_id = ANY($4)))",
     )
     .bind(&actor.organisation_id)
     .bind(key)
     .bind(services)
+    .bind(actor.readable())
     .execute(&mut *transaction)
     .await?;
     let kinds: Vec<&str> = relations.iter().map(|(kind, _)| type_name(*kind)).collect();
@@ -516,9 +530,11 @@ pub async fn delete(
     let mut transaction = pool.begin().await?;
     let organisation = &actor.organisation_id;
     lock_organisation(&mut transaction, organisation).await?;
-    let (item, version) = read(&mut transaction, organisation, &key)
+    let (item, version) = read(&mut transaction, &actor, &key)
         .await?
         .ok_or_else(|| unknown(&key))?;
+    let at = workspace_of(&mut transaction, organisation, &key).await?;
+    actor.require_change(at.as_deref())?;
     check_version(&headers, Some(version))?;
     if item.lifecycle != RETIRED {
         return Err(ApiError::conflict(
@@ -606,13 +622,19 @@ pub async fn impact(
 ) -> Result<Option<(Item, Vec<Reached>)>, ApiError> {
     actor.require("services:read")?;
     let mut connection = pool.acquire().await?;
-    let Some((start, _)) = read(&mut connection, &actor.organisation_id, key).await? else {
+    let Some((start, _)) = read(&mut connection, actor, key).await? else {
         return Ok(None);
     };
     let relations: Vec<Relation> = sqlx::query_as(
-        "SELECT item, target, type, known_from FROM relations WHERE organisation_id = $1",
+        // Only between items that can be seen, so that nothing is reached through one
+        // that cannot.
+        "SELECT item, target, type, known_from FROM relations r WHERE organisation_id = $1
+           AND ($2::text[] IS NULL OR 2 = (SELECT count(*) FROM items i
+                WHERE i.organisation_id = $1 AND i.key IN (r.item, r.target)
+                  AND i.workspace_id = ANY($2)))",
     )
     .bind(&actor.organisation_id)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let retired: Vec<String> = sqlx::query_scalar(
@@ -776,9 +798,9 @@ pub async fn sync(
         .map(|i| Value::Object(i.properties.clone().unwrap_or_default()))
         .collect();
 
+    check_known(&mut transaction, actor, &keys).await?;
     let asked = workspace.as_deref();
-    let (new, workspaces) =
-        workspaces_of_new(&mut transaction, &actor.organisation_id, asked, &items).await?;
+    let (new, workspaces) = workspaces_of_new(&mut transaction, actor, asked, &items).await?;
     sqlx::query(
         "INSERT INTO items (organisation_id, key, by_hand, workspace_id)
          SELECT $1, key, false, workspace_id
@@ -793,11 +815,14 @@ pub async fn sync(
     let missing: Vec<String> = sqlx::query_scalar(
         "UPDATE item_sources SET missing = true
          WHERE organisation_id = $1 AND source = $2 AND NOT missing AND item <> ALL($3)
+           AND ($4::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
+                AND i.key = item_sources.item AND i.workspace_id = ANY($4)))
          RETURNING item",
     )
     .bind(&actor.organisation_id)
     .bind(source)
     .bind(&keys)
+    .bind(actor.changeable())
     .fetch_all(&mut *transaction)
     .await?;
     sqlx::query(
@@ -822,27 +847,38 @@ pub async fn sync(
     .execute(&mut *transaction)
     .await?;
 
-    sqlx::query("DELETE FROM relations WHERE organisation_id = $1 AND source = $2")
-        .bind(&actor.organisation_id)
-        .bind(source)
-        .execute(&mut *transaction)
-        .await?;
+    // Only what the sender may change, and never a relation to something hidden.
+    sqlx::query(
+        "DELETE FROM relations r WHERE organisation_id = $1 AND source = $2
+           AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
+                AND i.key = r.item AND i.workspace_id = ANY($3)))
+           AND ($4::text[] IS NULL OR EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
+                AND i.key = r.target AND i.workspace_id = ANY($4)))",
+    )
+    .bind(&actor.organisation_id)
+    .bind(source)
+    .bind(actor.changeable())
+    .bind(actor.readable())
+    .execute(&mut *transaction)
+    .await?;
     sqlx::query(
         "INSERT INTO relations (organisation_id, item, type, target, known_from, source)
          SELECT DISTINCT $1, seen.item, seen.type, seen.target,
              CASE seen.type WHEN 'needs' THEN 'traffic' ELSE 'found' END, $2
          FROM unnest($3::text[], $4::text[], $5::text[]) AS seen (item, type, target)
-         JOIN items ON items.organisation_id = $1 AND items.key = seen.target",
+         JOIN items ON items.organisation_id = $1 AND items.key = seen.target
+             AND ($6::text[] IS NULL OR items.workspace_id = ANY($6))",
     )
     .bind(&actor.organisation_id)
     .bind(source)
     .bind(&from)
     .bind(&types)
     .bind(&to)
+    .bind(actor.readable())
     .execute(&mut *transaction)
     .await?;
     let targets: Vec<&str> = to.iter().map(String::as_str).collect();
-    let unknown_items = unknown_items(&mut transaction, &actor.organisation_id, &targets).await?;
+    let unknown_items = unknown_items(&mut transaction, actor, &targets).await?;
     let result = answer(SyncResult {
         synced: items.len(),
         missing,
@@ -861,18 +897,44 @@ pub async fn sync(
     Ok(result)
 }
 
+/// Refuses a sync that names an item that the sender may not change.
+async fn check_known(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    keys: &[&str],
+) -> Result<(), ApiError> {
+    if actor.changeable().is_none() {
+        return Ok(());
+    }
+    let known: Vec<(String, String)> = sqlx::query_as(
+        "SELECT key, workspace_id FROM items WHERE organisation_id = $1 AND key = ANY($2)
+         ORDER BY key",
+    )
+    .bind(&actor.organisation_id)
+    .bind(keys)
+    .fetch_all(connection)
+    .await?;
+    if let Some((key, _)) = known.iter().find(|(_, at)| !actor.may_read(Some(at))) {
+        return Err(taken(key));
+    }
+    for (_, at) in &known {
+        actor.require_change(Some(at))?;
+    }
+    Ok(())
+}
+
 /// The keys that are not items yet, and the id of the workspace of each. Where an item
 /// is already stays, whatever a source says.
 async fn workspaces_of_new(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     of_sync: Option<&str>,
     items: &[Synced],
 ) -> Result<(Vec<String>, Vec<String>), ApiError> {
     let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
     let known: Vec<String> =
         sqlx::query_scalar("SELECT key FROM items WHERE organisation_id = $1 AND key = ANY($2)")
-            .bind(organisation_id)
+            .bind(&actor.organisation_id)
             .bind(&keys)
             .fetch_all(&mut *connection)
             .await?;
@@ -884,7 +946,7 @@ async fn workspaces_of_new(
         let id = match found.get(&asked) {
             Some(id) => id.clone(),
             None => {
-                let workspace = workspaces::for_new(connection, organisation_id, asked)
+                let workspace = workspaces::for_new(connection, actor, asked)
                     .await
                     .map_err(|error| ApiError {
                         title: format!("{}: {}", item.key, error.title),
@@ -900,9 +962,10 @@ async fn workspaces_of_new(
     Ok((new, ids))
 }
 
+/// The item, when there is one that the actor can see.
 pub async fn read(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     key: &str,
 ) -> Result<Option<(Item, i32)>, sqlx::Error> {
     #[derive(sqlx::FromRow)]
@@ -911,13 +974,37 @@ pub async fn read(
         item: Item,
         version: i32,
     }
-    let row: Option<Row> =
-        sqlx::query_as("SELECT * FROM item_view WHERE organisation_id = $1 AND key = $2")
-            .bind(organisation_id)
-            .bind(key)
-            .fetch_optional(connection)
-            .await?;
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT * FROM item_view WHERE organisation_id = $1 AND key = $2
+           AND ($3::text[] IS NULL OR workspace_id = ANY($3))",
+    )
+    .bind(&actor.organisation_id)
+    .bind(key)
+    .bind(actor.readable())
+    .fetch_optional(connection)
+    .await?;
     Ok(row.map(|row| (row.item, row.version)))
+}
+
+/// Also of an item that the caller may not see.
+async fn workspace_of(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    key: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT workspace_id FROM items WHERE organisation_id = $1 AND key = $2")
+        .bind(organisation_id)
+        .bind(key)
+        .fetch_optional(connection)
+        .await
+}
+
+fn taken(key: &str) -> ApiError {
+    ApiError::conflict(
+        "key_taken",
+        format!("The key {key} is taken"),
+        "Choose another key",
+    )
 }
 
 /// What `PUT` stored, so that a form can send it back without fixing what sources
@@ -1027,18 +1114,21 @@ async fn unknown_teams(
     .await
 }
 
+/// Keys that are no item that the actor can see.
 async fn unknown_items(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     keys: &[&str],
 ) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT DISTINCT asked FROM unnest($2::text[]) AS asked
-         WHERE NOT EXISTS (SELECT 1 FROM items WHERE organisation_id = $1 AND key = asked)
+         WHERE NOT EXISTS (SELECT 1 FROM items WHERE organisation_id = $1 AND key = asked
+             AND ($3::text[] IS NULL OR workspace_id = ANY($3)))
          ORDER BY asked",
     )
-    .bind(organisation_id)
+    .bind(&actor.organisation_id)
     .bind(keys)
+    .bind(actor.readable())
     .fetch_all(connection)
     .await
 }

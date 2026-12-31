@@ -29,6 +29,9 @@ macro_rules! select_incidents {
         "SELECT i.number, i.title, i.severity, i.status, i.services, i.from_alert,
             i.declared_at, i.declared_by, i.declared_actor, i.resolved_at, i.version,
             (SELECT key FROM workspaces w WHERE w.id = i.workspace_id) AS workspace,
+            i.workspace_id,
+            (SELECT a.workspace_id FROM alerts a WHERE a.organisation_id = i.organisation_id
+                AND a.id = i.from_alert) AS alert_workspace_id,
             (SELECT person_key FROM incident_roles r WHERE r.organisation_id = i.organisation_id
                 AND r.incident_number = i.number AND r.role = 'lead') AS lead,
             (SELECT person_key FROM incident_roles r WHERE r.organisation_id = i.organisation_id
@@ -43,6 +46,8 @@ macro_rules! select_incidents {
 struct Row {
     number: i32,
     workspace: Option<String>,
+    workspace_id: Option<String>,
+    alert_workspace_id: Option<String>,
     title: String,
     severity: i16,
     status: String,
@@ -78,10 +83,16 @@ pub struct Incident {
     pub communication: Option<String>,
     #[serde(skip)]
     version: i32,
+    #[serde(skip)]
+    workspace_id: Option<String>,
 }
 
-impl From<Row> for Incident {
-    fn from(row: Row) -> Self {
+impl Incident {
+    /// As this actor sees it: an alert that they cannot see is left out.
+    fn seen_by(row: Row, actor: &Actor) -> Self {
+        let from_alert = row
+            .from_alert
+            .filter(|_| actor.may_read(row.alert_workspace_id.as_deref()));
         Self {
             key: key_of(row.number),
             workspace: row.workspace,
@@ -89,7 +100,7 @@ impl From<Row> for Incident {
             severity: row.severity,
             status: row.status,
             services: row.services,
-            from_alert: row.from_alert,
+            from_alert,
             declared_at: row.declared_at,
             declared_by: row.declared_by,
             declared_actor: row.declared_actor,
@@ -98,6 +109,7 @@ impl From<Row> for Incident {
             investigator: row.investigator,
             communication: row.communication,
             version: row.version,
+            workspace_id: row.workspace_id,
         }
     }
 }
@@ -240,14 +252,17 @@ pub async fn find(
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let asked = filter.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
     let rows: Vec<Row> = sqlx::query_as(concat!(
         select_incidents!(),
         " WHERE i.organisation_id = $1 AND i.status = ANY($2)
             AND ($3::text IS NULL OR $3 = ANY(i.services))
-            AND ($4::text IS NULL OR i.from_alert = $4)
+            AND ($4::text IS NULL OR i.from_alert = $4 AND EXISTS (SELECT 1 FROM alerts a
+                WHERE a.organisation_id = i.organisation_id AND a.id = i.from_alert
+                  AND ($8::text[] IS NULL OR a.workspace_id IS NULL OR a.workspace_id = ANY($8))))
             AND ($5::integer IS NULL OR i.number < $5)
             AND ($7::text IS NULL OR i.workspace_id = $7 OR i.workspace_id IS NULL)
+            AND ($8::text[] IS NULL OR i.workspace_id IS NULL OR i.workspace_id = ANY($8))
           ORDER BY i.number DESC LIMIT $6"
     ))
     .bind(&actor.organisation_id)
@@ -257,13 +272,14 @@ pub async fn find(
     .bind(before)
     .bind(limit + 1)
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let more = rows.len() as i64 > limit;
     let items: Vec<Incident> = rows
         .into_iter()
         .take(limit as usize)
-        .map(Incident::from)
+        .map(|row| Incident::seen_by(row, actor))
         .collect();
     let next_cursor = items.last().filter(|_| more).map(|i| i.key.clone());
     Ok(Page { items, next_cursor })
@@ -326,7 +342,9 @@ async fn read(
     .bind(number)
     .fetch_optional(connection)
     .await?;
-    row.map(Incident::from).ok_or_else(|| unknown(key))
+    row.filter(|row| actor.may_read(row.workspace_id.as_deref()))
+        .map(|row| Incident::seen_by(row, actor))
+        .ok_or_else(|| unknown(key))
 }
 
 async fn follow_ups(
@@ -401,7 +419,8 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
     let mut workspace = match &new.workspace {
         None => None,
         Some(key) => {
-            let asked = workspaces::find(&mut transaction, &actor.organisation_id, key).await?;
+            let asked = workspaces::find(&mut transaction, actor, key).await?;
+            actor.require_change(Some(&asked.id))?;
             workspaces::check_open(&asked)?;
             Some(asked.id)
         }
@@ -415,6 +434,7 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
         .bind(alert_id)
         .fetch_optional(&mut *transaction)
         .await?
+        .filter(|(_, of_alert): &(String, Option<String>)| actor.may_read(of_alert.as_deref()))
         .ok_or_else(|| {
             ApiError::not_found(
                 format!("There is no alert {alert_id}"),
@@ -423,15 +443,23 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
         })?;
         add_service(&mut services, service);
         workspace = workspace.or(of_alert);
-        let existing: Option<i32> = sqlx::query_scalar(
-            "SELECT number FROM incidents
+        let existing: Option<(i32, Option<String>)> = sqlx::query_as(
+            "SELECT number, workspace_id FROM incidents
              WHERE organisation_id = $1 AND from_alert = $2 AND status <> 'resolved'",
         )
         .bind(&actor.organisation_id)
         .bind(alert_id)
         .fetch_optional(&mut *transaction)
         .await?;
-        if let Some(existing) = existing {
+        if let Some((existing, at)) = existing {
+            // One that cannot be seen is not named.
+            if !actor.may_read(at.as_deref()) {
+                return Err(ApiError::conflict(
+                    "incident_exists",
+                    "An incident is already open for this alert",
+                    "Ask someone who can see it",
+                ));
+            }
             let existing = key_of(existing);
             return Err(ApiError::conflict(
                 "incident_exists",
@@ -440,6 +468,7 @@ pub async fn open(pool: &PgPool, actor: &Actor, new: Declare) -> Result<Detail, 
             ));
         }
     }
+    actor.require_change(workspace.as_deref())?;
     sqlx::query(
         "INSERT INTO incidents
             (organisation_id, number, title, severity, status, services, from_alert, declared_at,
@@ -903,7 +932,7 @@ async fn entries(
     number: i32,
     from_alert: Option<String>,
 ) -> Result<Vec<Entry>, ApiError> {
-    let entries = sqlx::query_as(
+    let mut entries: Vec<Entry> = sqlx::query_as(
         "SELECT id, at, source, kind, person, actor, details, corrects, alert_id FROM (
             SELECT id, at, 'incident' AS source, kind, person_key AS person, actor, details,
                 corrects, NULL::text AS alert_id, position
@@ -918,9 +947,17 @@ async fn entries(
     )
     .bind(&actor.organisation_id)
     .bind(number)
-    .bind(from_alert)
+    // Empty when the actor cannot see the alert, so none of its entries come along.
+    .bind(&from_alert)
     .fetch_all(connection)
     .await?;
+    if from_alert.is_none() {
+        for entry in &mut entries {
+            if let Some(details) = entry.details.as_object_mut() {
+                details.remove("from_alert");
+            }
+        }
+    }
     Ok(entries)
 }
 
@@ -1114,6 +1151,7 @@ async fn lock(
         .await?;
     // Read after the lock, so that it includes what we waited for.
     let incident = read(connection, actor, key).await?;
+    actor.require_change(incident.workspace_id.as_deref())?;
     Ok((number, incident))
 }
 

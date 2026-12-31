@@ -19,6 +19,22 @@ async fn what_was_there_before_organisations_stays_and_works(pool: PgPool) {
 
     let api = Api::new(&PRODUCT, pool).await;
     assert_organisation_kept(&PRODUCT, &api).await;
+    // Nobody loses anything: everybody is a member of every workspace.
+    let memberships: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM people p
+         JOIN workspaces w ON w.organisation_id = p.organisation_id
+         WHERE p.organisation_id = 'wsp_old' AND NOT EXISTS (SELECT 1 FROM workspace_members m
+             WHERE m.workspace_id = w.id AND m.subject = p.id)",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(memberships, 0);
+    let private: i64 = sqlx::query_scalar("SELECT count(*) FROM workspaces WHERE is_private")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(private, 0);
     let cookie = format!("{}={OLD_SESSION}", PRODUCT.command);
     let headers = [("cookie", cookie.as_str())];
     let path = "/v1/session/organisations";

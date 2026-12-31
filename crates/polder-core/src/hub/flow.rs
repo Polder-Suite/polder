@@ -219,15 +219,35 @@ async fn finish(
     let who = openid::who_is(hub, redirect_uri, nonce, verifier, &asked.code)
         .await
         .map_err(Failure::into_error)?;
-    let (actor, secret) = sign_in_as(&pool, &sign_in, &who).await?;
-    // So that what they see first has the workspaces of now. It does not wait long.
+    let organisation_id = local_organisation(&pool, sign_in.product, &who).await?;
+    // Before the session, so that it has the role of now, and what they see first has the
+    // workspaces of now. It does not wait long.
     super::refresh(pool.clone(), sign_in.clone()).await;
+    if !has_roles(&pool, &organisation_id).await? {
+        // The copy that was running may have started before this organisation was here.
+        super::refresh(pool.clone(), sign_in.clone()).await;
+    }
+    let (actor, secret) = sign_in_as(&pool, &sign_in, &who, organisation_id).await?;
     let session = sign_in::session_body(&pool, &sign_in, &actor).await?;
     let body = json!({ "result": "signed_in", "return_to": flow.return_to, "session": session });
     let mut response = Json(body).into_response();
     // Always a new session, so that nobody can prepare one for someone else.
     sign_in.add_session_cookie(&mut response, &secret)?;
     Ok(response)
+}
+
+/// Whether Hub said what the roles of this organisation are.
+async fn has_roles(
+    database: impl sqlx::PgExecutor<'_>,
+    organisation_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM hub_organisations
+         WHERE organisation_id = $1 AND has_roles)",
+    )
+    .bind(organisation_id)
+    .fetch_one(database)
+    .await
 }
 
 /// Someone new here, who may be somebody else than a person with the same key.
@@ -316,34 +336,62 @@ async fn add_organisation(connection: &mut PgConnection, name: &str) -> Result<S
     Err(ApiError::internal("no free name for an organisation"))
 }
 
-/// A new session for whoever Hub says this is. Someone known keeps their permissions.
+/// A new session for whoever Hub says this is.
+///
+/// Once the roles of Hub are here, everybody of the organisation gets in, with what their
+/// role allows. Before that, someone known keeps their permissions.
 async fn sign_in_as(
     pool: &PgPool,
     sign_in: &SignIn,
     who: &Who,
+    organisation_id: String,
 ) -> Result<(Actor, String), ApiError> {
-    let organisation_id = local_organisation(pool, sign_in.product, who).await?;
     let mut transaction = pool.begin().await?;
-    // Of two sign-ins of one new person, the second waits here and finds them.
+    // Of two sign-ins of one new person, the second waits here and finds them. No copy
+    // of the roles changes anything in between either.
     accounts::lock(&mut transaction, &organisation_id).await?;
+    let has_roles = has_roles(&mut *transaction, &organisation_id).await?;
+    let of_role = if has_roles {
+        Some(permissions_of_role(&mut transaction, sign_in.product, &organisation_id, who).await?)
+    } else {
+        None
+    };
     let (account, key, added) = match find_known(&mut transaction, &who.subject).await? {
         Some(known) => {
-            if !known.has_account || known.is_blocked || known.organisation_id != organisation_id {
+            if known.is_blocked || known.organisation_id != organisation_id {
                 return Err(no_access());
             }
+            let permissions = match of_role {
+                Some(permissions) => {
+                    sqlx::query(
+                        "INSERT INTO local_accounts (person_id, permissions) VALUES ($1, $2)
+                         ON CONFLICT (person_id) DO UPDATE SET permissions = excluded.permissions",
+                    )
+                    .bind(&known.person_id)
+                    .bind(&permissions)
+                    .execute(&mut *transaction)
+                    .await?;
+                    permissions
+                }
+                None if known.has_account => known.permissions,
+                None => return Err(no_access()),
+            };
             let account = Account {
                 person_id: known.person_id,
                 organisation_id,
-                permissions: known.permissions,
+                permissions,
             };
-            (account, known.key, false)
+            (account, known.key, !known.has_account)
         }
         None => {
-            // Read now that nobody else can change it.
-            let found = find_organisation(&mut *transaction, &who.organisation_id).await?;
-            let permissions = found
-                .and_then(|found| permissions_of_new(&found, who))
-                .ok_or_else(no_access)?;
+            let permissions = match of_role {
+                Some(permissions) => permissions,
+                // Read now that nobody else can change it.
+                None => find_organisation(&mut *transaction, &who.organisation_id)
+                    .await?
+                    .and_then(|found| permissions_of_new(&found, who))
+                    .ok_or_else(no_access)?,
+            };
             let (person_id, key) =
                 add_account(&mut transaction, &organisation_id, who, &permissions).await?;
             save_link(&mut transaction, &person_id, &who.subject).await?;
@@ -365,9 +413,38 @@ async fn sign_in_as(
     Ok((actor, secret))
 }
 
-/// What someone who is not known here gets, or nothing when they do not get in by
-/// themselves. An administrator of their organisation has all permissions, because nobody
-/// else here could give them any.
+/// An admin has all permissions, and a member all but managing accounts. The copy says
+/// who is an admin, and not what Hub said at this sign-in, so that a later change counts.
+async fn permissions_of_role(
+    connection: &mut PgConnection,
+    product: &Product,
+    organisation_id: &str,
+    who: &Who,
+) -> Result<Permissions, sqlx::Error> {
+    let is_admin: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM organisation_admins
+         WHERE organisation_id = $1 AND subject = $2)",
+    )
+    .bind(organisation_id)
+    .bind(&who.subject)
+    .fetch_one(connection)
+    .await?;
+    if is_admin {
+        return Ok(None);
+    }
+    Ok(Some(
+        product
+            .permissions
+            .iter()
+            .filter(|permission| **permission != accounts::MANAGE)
+            .map(|permission| (*permission).to_owned())
+            .collect(),
+    ))
+}
+
+/// What someone who is not known here gets before the roles are here, or nothing when
+/// they do not get in by themselves. An administrator of their organisation has all
+/// permissions, because nobody else here could give them any.
 fn permissions_of_new(found: &HubOrganisation, who: &Who) -> Option<Permissions> {
     if who.admin {
         Some(None)

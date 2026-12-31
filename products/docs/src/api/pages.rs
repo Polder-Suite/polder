@@ -198,7 +198,21 @@ pub fn unknown(id: &str) -> ApiError {
     )
 }
 
+/// The page, if the actor may see it.
 pub(crate) async fn read(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    id: &str,
+) -> Result<Page, ApiError> {
+    let page = load(connection, &actor.organisation_id, id).await?;
+    if !actor.may_read(Some(&page.summary.workspace_id)) {
+        return Err(unknown(id));
+    }
+    Ok(page)
+}
+
+/// The page, whoever asks. Only for what moves along with a page that was read.
+async fn load(
     connection: &mut PgConnection,
     organisation_id: &str,
     id: &str,
@@ -236,6 +250,7 @@ pub(crate) async fn check_editor(
 ) -> Result<(), ApiError> {
     actor.require("pages:write")?;
     actor.person()?;
+    actor.require_change(Some(&page.summary.workspace_id))?;
     if actor.kind != ActorKind::Agent {
         return Ok(());
     }
@@ -341,32 +356,33 @@ fn unknown_parent(parent: &str) -> ApiError {
 /// The workspace of a new page: that of its parent, or else the one for something new.
 async fn workspace_of_new(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     asked: Option<&str>,
     parent: Option<&str>,
 ) -> Result<String, ApiError> {
     let Some(parent) = parent else {
-        let workspace: Workspace = workspaces::for_new(connection, organisation_id, asked).await?;
+        let workspace: Workspace = workspaces::for_new(connection, actor, asked).await?;
         return Ok(workspace.id);
     };
+    let organisation_id = &actor.organisation_id;
     let found: Option<String> =
         sqlx::query_scalar("SELECT workspace_id FROM pages WHERE organisation_id = $1 AND id = $2")
             .bind(organisation_id)
             .bind(parent)
             .fetch_optional(&mut *connection)
             .await?;
-    let found = found.ok_or_else(|| unknown_parent(parent))?;
+    let found = found
+        .filter(|found| actor.may_read(Some(found)))
+        .ok_or_else(|| unknown_parent(parent))?;
     if let Some(asked) = asked
-        && workspaces::find(connection, organisation_id, asked)
-            .await?
-            .id
-            != found
+        && workspaces::find(connection, actor, asked).await?.id != found
     {
         return Err(ApiError::invalid(
             format!("The page {parent} is not in the workspace {asked}"),
             "Leave out workspace, or choose a parent in that workspace",
         ));
     }
+    actor.require_change(Some(&found))?;
     workspaces::check_open_id(connection, organisation_id, &found).await?;
     Ok(found)
 }
@@ -485,8 +501,9 @@ async fn remember(
     sqlx::query(
         "INSERT INTO revisions
             (organisation_id, page, revision, action, changed, title, body, parent, position, kind,
-             services, note, suggestion, restored_from, person_key, actor, at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+             services, note, suggestion, restored_from, person_key, actor, at, written_in)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+             $18)",
     )
     .bind(&actor.organisation_id)
     .bind(&summary.id)
@@ -505,6 +522,7 @@ async fn remember(
     .bind(&actor.person_key)
     .bind(actor.kind.as_str())
     .bind(summary.updated_at)
+    .bind(&summary.workspace_id)
     .execute(&mut *connection)
     .await?;
     audit::record(
@@ -537,7 +555,7 @@ pub(crate) async fn create(
     let note = note_of(new.note)?;
     let asked = new.workspace.as_deref();
     let parent = new.parent.as_deref();
-    let workspace = workspace_of_new(connection, organisation, asked, parent).await?;
+    let workspace = workspace_of_new(connection, actor, asked, parent).await?;
     if let Some(parent) = parent {
         check_parent(connection, organisation, &workspace, None, parent).await?;
     }
@@ -637,7 +655,7 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("pages:read")?;
     let mut connection = pool.acquire().await?;
-    let page = read(&mut connection, &actor.organisation_id, &id).await?;
+    let page = read(&mut connection, &actor, &id).await?;
     Ok((revision_etag(page.summary.revision), Json(Full::from(page))))
 }
 
@@ -668,7 +686,7 @@ pub async fn patch(
     let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, organisation).await?;
-    let old = read(&mut transaction, organisation, &id).await?;
+    let old = read(&mut transaction, &actor, &id).await?;
     check_editor(&mut transaction, &actor, &old).await?;
     require_if_match(&headers)?;
     check_not_archived(&old)?;
@@ -758,7 +776,7 @@ async fn move_under(
     .fetch_all(&mut *connection)
     .await?;
     for id in under {
-        let old = read(connection, &actor.organisation_id, &id).await?;
+        let old = load(connection, &actor.organisation_id, &id).await?;
         let mut new = old.clone();
         new.summary.workspace_id = workspace_id.to_owned();
         save(connection, actor, &old, new, Why::new("changed", note)).await?;
@@ -777,7 +795,8 @@ pub async fn archive(
     let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, organisation).await?;
-    let old = read(&mut transaction, organisation, &id).await?;
+    let old = read(&mut transaction, &actor, &id).await?;
+    actor.require_change(Some(&old.summary.workspace_id))?;
     check_revision(&headers, old.summary.revision)?;
     let mut new = old.clone();
     if old.summary.archived_at.is_none() {
@@ -811,7 +830,8 @@ pub async fn unarchive(
     let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, organisation).await?;
-    let old = read(&mut transaction, organisation, &id).await?;
+    let old = read(&mut transaction, &actor, &id).await?;
+    actor.require_change(Some(&old.summary.workspace_id))?;
     check_revision(&headers, old.summary.revision)?;
     let mut new = old.clone();
     if old.summary.archived_at.is_some() {
@@ -861,7 +881,7 @@ async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<List<Summa
     let limit = filter.limit.unwrap_or(50).clamp(1, 200);
     let mut connection = pool.acquire().await?;
     let asked = filter.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
     let pages: Vec<Summary> = sqlx::query_as(concat!(
         "SELECT ",
         summary_columns!(),
@@ -872,6 +892,7 @@ async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<List<Summa
             AND ($4::text IS NULL OR $4 = ANY(services))
             AND (archived_at IS NOT NULL) = $5
             AND ($6::bigint IS NULL OR seq < $6)
+            AND ($8::text[] IS NULL OR workspace_id = ANY($8))
           ORDER BY seq DESC LIMIT $7"
     ))
     .bind(&actor.organisation_id)
@@ -881,6 +902,7 @@ async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<List<Summa
     .bind(filter.archived.unwrap_or(false))
     .bind(cursor(filter.cursor.as_deref())?)
     .bind(limit + 1)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     Ok(cut(pages, limit, |page| page.seq.to_string()))

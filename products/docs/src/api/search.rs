@@ -47,7 +47,7 @@ pub async fn find(
     let q = required("q", &question.q, 200)?;
     let mut connection = pool.acquire().await?;
     let asked = question.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
     let limit = question.limit.unwrap_or(20).clamp(1, 50);
     let skip = cursor(question.cursor.as_deref())?.unwrap_or(0).max(0);
     let mut found: Vec<Found> = sqlx::query_as(
@@ -64,6 +64,7 @@ pub async fn find(
              CROSS JOIN asked
              WHERE s.organisation_id = $1 AND p.archived_at IS NULL
                AND ($3::text IS NULL OR p.workspace_id = $3)
+               AND ($6::text[] IS NULL OR p.workspace_id = ANY($6))
                AND s.words @@ asked.query
                AND (s.position = 0
                     OR tsvector_to_array(ts_filter(s.words, '{b,d}')) && asked.words)),
@@ -85,6 +86,7 @@ pub async fn find(
     .bind(workspace)
     .bind(limit + 1)
     .bind(skip)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     for passage in &mut found {

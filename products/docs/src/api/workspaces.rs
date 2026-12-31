@@ -49,10 +49,10 @@ pub(crate) async fn agents_edit_directly(
 /// The workspace in a path.
 async fn found(
     connection: &mut PgConnection,
-    organisation_id: &str,
+    actor: &Actor,
     key: &str,
 ) -> Result<Workspace, ApiError> {
-    workspaces::find(connection, organisation_id, key)
+    workspaces::find(connection, actor, key)
         .await
         .map_err(|error| {
             if error.code == "unknown_workspace" {
@@ -71,7 +71,7 @@ pub async fn get_settings(
     actor.require("spaces:read")?;
     let mut connection = pool.acquire().await?;
     let organisation = &actor.organisation_id;
-    let workspace = found(&mut connection, organisation, &key).await?;
+    let workspace = found(&mut connection, &actor, &key).await?;
     let agents_edit_directly =
         agents_edit_directly(&mut connection, organisation, &workspace.id).await?;
     Ok(Json(Settings {
@@ -93,7 +93,8 @@ pub async fn put_settings(
     let mut transaction = pool.begin().await?;
     let organisation = &actor.organisation_id;
     lock_organisation(&mut transaction, organisation).await?;
-    let workspace = found(&mut transaction, organisation, &key).await?;
+    let workspace = found(&mut transaction, &actor, &key).await?;
+    actor.require_change(Some(&workspace.id))?;
     sqlx::query(
         "INSERT INTO workspace_settings (organisation_id, workspace_id, agents_edit_directly)
          VALUES ($1, $2, $3)
@@ -148,17 +149,19 @@ pub async fn tree(
     let mut connection = pool.acquire().await?;
     let organisation = &actor.organisation_id;
     let asked = query.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, organisation, asked).await?;
+    let workspace = workspaces::filter(&mut connection, &actor, asked).await?;
     let pages: Vec<TreePage> = sqlx::query_as(
         "SELECT p.id, p.title, p.kind, '/pages/' || p.id AS link, w.key AS workspace, p.parent
          FROM pages p
          JOIN workspaces w ON w.id = p.workspace_id
          WHERE p.organisation_id = $1 AND p.archived_at IS NULL
            AND ($2::text IS NULL OR p.workspace_id = $2)
+           AND ($3::text[] IS NULL OR p.workspace_id = ANY($3))
          ORDER BY lower(w.name), w.key, p.position, p.id",
     )
     .bind(organisation)
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let pages = pages

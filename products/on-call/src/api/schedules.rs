@@ -37,14 +37,16 @@ pub async fn list(
     actor.require("schedules:read")?;
     let mut connection = pool.acquire().await?;
     let asked = query.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, &actor.organisation_id, asked).await?;
+    let workspace = workspaces::filter(&mut connection, &actor, asked).await?;
     let found: Vec<(String, String)> = sqlx::query_as(
         "SELECT s.id, w.key FROM schedules s JOIN workspaces w ON w.id = s.workspace_id
          WHERE s.organisation_id = $1 AND ($2::text IS NULL OR s.workspace_id = $2)
+           AND ($3::text[] IS NULL OR s.workspace_id = ANY($3))
          ORDER BY s.id",
     )
     .bind(&actor.organisation_id)
     .bind(workspace)
+    .bind(actor.readable())
     .fetch_all(&mut *connection)
     .await?;
     let ids: Vec<String> = found.iter().map(|(id, _)| id.clone()).collect();
@@ -92,6 +94,9 @@ pub async fn shifts(
     }
     let mut connection = pool.acquire().await?;
     let ids = std::slice::from_ref(&id);
+    if !hidden(&mut connection, &actor, ids).await?.is_empty() {
+        return Err(unknown(&id));
+    }
     let schedules = load(&mut connection, &actor.organisation_id, ids, from).await?;
     let (rotation, overrides) = schedules.get(&id).ok_or_else(|| unknown(&id))?;
     let items = plan(rotation, overrides, from, until);
@@ -107,10 +112,12 @@ pub async fn get(
     let (rotation, version, workspace): (Jsonb<Rotation>, i32, String) = sqlx::query_as(
         "SELECT s.rotation, s.version, w.key
          FROM schedules s JOIN workspaces w ON w.id = s.workspace_id
-         WHERE s.organisation_id = $1 AND s.id = $2",
+         WHERE s.organisation_id = $1 AND s.id = $2
+           AND ($3::text[] IS NULL OR s.workspace_id = ANY($3))",
     )
     .bind(&actor.organisation_id)
     .bind(&id)
+    .bind(actor.readable())
     .fetch_optional(&pool)
     .await?
     .ok_or_else(|| unknown(&id))?;
@@ -187,12 +194,23 @@ pub async fn put(
     .bind(&id)
     .fetch_optional(&mut *transaction)
     .await?;
+    if let Some((_, at, _)) = &current {
+        // An id that something hidden has can only be said to be taken.
+        if !actor.may_read(Some(at)) {
+            return Err(ApiError::conflict(
+                "id_taken",
+                format!("The schedule id {id} is taken"),
+                "Choose another id",
+            ));
+        }
+        actor.require_change(Some(at))?;
+    }
     check_version(&headers, current.as_ref().map(|(version, ..)| *version))?;
     let organisation = &actor.organisation_id;
     let asked = asked.as_deref();
     let (workspace_id, workspace) = match current {
         None => {
-            let new = workspaces::for_new(&mut transaction, organisation, asked).await?;
+            let new = workspaces::for_new(&mut transaction, &actor, asked).await?;
             (new.id, new.key)
         }
         Some((_, at, key)) => match asked {
@@ -257,13 +275,10 @@ pub async fn add_override(
     check_year(new.from.year())?;
     check_year(new.until.year())?;
     let mut transaction = pool.begin().await?;
-    let exists: Option<i32> =
-        sqlx::query_scalar("SELECT 1 FROM schedules WHERE organisation_id = $1 AND id = $2")
-            .bind(&actor.organisation_id)
-            .bind(&schedule)
-            .fetch_optional(&mut *transaction)
-            .await?;
-    exists.ok_or_else(|| unknown(&schedule))?;
+    let at = workspace_of(&mut transaction, &actor, &schedule)
+        .await?
+        .ok_or_else(|| unknown(&schedule))?;
+    actor.require_change(Some(&at))?;
     let people = std::slice::from_ref(&new.person);
     check_people(&mut transaction, &actor.organisation_id, people).await?;
     let id = id::new("ovr");
@@ -302,6 +317,16 @@ pub async fn remove_override(
     actor.require("schedules:write")?;
     actor.refuse_agent()?;
     let mut transaction = pool.begin().await?;
+    let no_override = || {
+        ApiError::not_found(
+            format!("The schedule {schedule} has no override {id}"),
+            "Find the id with GET /v1/schedules/{id}/shifts",
+        )
+    };
+    let at = workspace_of(&mut transaction, &actor, &schedule)
+        .await?
+        .ok_or_else(no_override)?;
+    actor.require_change(Some(&at))?;
     let (person, from, until): (String, DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
         "DELETE FROM overrides WHERE organisation_id = $1 AND schedule_id = $2 AND id = $3
          RETURNING person_key, starts_at, ends_at",
@@ -311,12 +336,7 @@ pub async fn remove_override(
     .bind(&id)
     .fetch_optional(&mut *transaction)
     .await?
-    .ok_or_else(|| {
-        ApiError::not_found(
-            format!("The schedule {schedule} has no override {id}"),
-            "Find the id with GET /v1/schedules/{id}/shifts",
-        )
-    })?;
+    .ok_or_else(no_override)?;
     let removed = NewOverride {
         person,
         from,
@@ -332,6 +352,40 @@ pub async fn remove_override(
     .await?;
     transaction.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The workspace of a schedule that the actor can see.
+async fn workspace_of(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT workspace_id FROM schedules WHERE organisation_id = $1 AND id = $2
+           AND ($3::text[] IS NULL OR workspace_id = ANY($3))",
+    )
+    .bind(&actor.organisation_id)
+    .bind(id)
+    .bind(actor.readable())
+    .fetch_optional(connection)
+    .await
+}
+
+/// Which of these schedules exist and the actor cannot see.
+pub async fn hidden(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    ids: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM schedules WHERE organisation_id = $1 AND id = ANY($2)
+           AND NOT ($3::text[] IS NULL OR workspace_id = ANY($3))",
+    )
+    .bind(&actor.organisation_id)
+    .bind(ids)
+    .bind(actor.readable())
+    .fetch_all(connection)
+    .await
 }
 
 /// Rotations with the overrides that end after `after`.
