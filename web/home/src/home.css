@@ -393,6 +393,12 @@ a {
 .pr .nm svg {
   width: 44px;
 }
+.pr .nm small {
+  margin-left: 4px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--mute);
+}
 .pr h2 + p {
   margin-top: 16px;
   font-size: 19px;
