@@ -321,10 +321,11 @@ struct Person {
     subject: String,
     key: String,
     name: String,
+    blocked: bool,
 }
 
-/// For the server of a product, so that someone there can give people access. Never more
-/// than these fields.
+/// For the server of a product, so that someone there can give people access and see who
+/// was blocked. Never more than these fields.
 pub(crate) async fn people(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
@@ -334,8 +335,10 @@ pub(crate) async fn people(
         return refused(&sign_in);
     };
     let people: Vec<Person> = sqlx::query_as(
-        "SELECT p.id AS subject, p.key, p.name
-         FROM people p JOIN products h ON h.workspace_id = p.workspace_id
+        "SELECT p.id AS subject, p.key, p.name, b.person_id IS NOT NULL AS blocked
+         FROM people p
+         JOIN products h ON h.workspace_id = p.workspace_id
+         LEFT JOIN blocked_people b ON b.person_id = p.id
          WHERE h.id = $1 ORDER BY p.name, p.key",
     )
     .bind(product_id)

@@ -7,7 +7,7 @@ pub mod config;
 pub mod database;
 pub mod error;
 pub mod http;
-mod hub;
+pub mod hub;
 pub mod id;
 pub mod idempotency;
 pub mod limiter;

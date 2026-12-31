@@ -8,6 +8,8 @@ mod flow;
 mod openid;
 mod outgoing;
 
+use std::{collections::HashSet, sync::Arc, time::Duration};
+
 use axum::{Router, http::Method};
 use openidconnect::core::CoreJsonWebKeySet;
 use serde::{Deserialize, Serialize};
@@ -15,9 +17,11 @@ use serde_json::{Value, json};
 use sqlx::{PgExecutor, PgPool, types};
 
 use self::outgoing::{Caller, Failure};
-use crate::{config::is_protected, error::ApiError, sign_in::SignIn};
+use crate::{audit, config::is_protected, error::ApiError, sign_in::SignIn};
 
 const NAME: &str = "Polder Hub";
+const BLOCKED_CHECK_START_SECONDS: u64 = 10;
+const BLOCKED_CHECK_EVERY_SECONDS: u64 = 120;
 
 /// Need a session or a token.
 pub(crate) fn routes() -> Router<PgPool> {
@@ -82,6 +86,8 @@ struct HubPerson {
     subject: String,
     key: String,
     name: String,
+    #[serde(default)]
+    blocked: bool,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +128,116 @@ impl Connection {
             Ok(found.people)
         } else {
             Err(Failure::AnotherHub)
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct LinkedState {
+    person_id: String,
+    workspace_id: String,
+    key: String,
+    subject: String,
+    is_blocked: bool,
+}
+
+/// Checks Hub for blocked people and revokes their sessions and personal/agent tokens here.
+/// Does nothing if Hub is unreachable, returns a different id, or returns an empty list.
+pub async fn check_blocked(pool: &PgPool, address: &str) -> Result<usize, String> {
+    let Some(hub) = Connection::find(pool).await.map_err(|e| e.to_string())? else {
+        return Ok(0);
+    };
+    let people = hub.people(address).await.map_err(|e| e.to_string())?;
+    if people.is_empty() {
+        tracing::warn!("Polder Hub returned no people; keeping existing sessions");
+        return Ok(0);
+    }
+    let blocked: HashSet<&str> = people
+        .iter()
+        .filter(|person| person.blocked)
+        .map(|person| person.subject.as_str())
+        .collect();
+    let known: HashSet<&str> = people
+        .iter()
+        .map(|person| person.subject.as_str())
+        .collect();
+
+    let mut transaction = pool.begin().await.map_err(|e| e.to_string())?;
+    let linked: Vec<LinkedState> = sqlx::query_as(
+        "SELECT l.person_id, p.workspace_id, p.key, l.subject, l.blocked_at IS NOT NULL AS is_blocked
+         FROM linked_people l
+         JOIN people p ON p.id = l.person_id
+         WHERE l.hub_id = $1",
+    )
+    .bind(&hub.hub_id)
+    .fetch_all(&mut *transaction)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut newly_blocked = 0usize;
+    for person in linked {
+        if blocked.contains(person.subject.as_str()) {
+            if !person.is_blocked {
+                sqlx::query("UPDATE linked_people SET blocked_at = now() WHERE person_id = $1")
+                    .bind(&person.person_id)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                // Service tokens have no person_key and stay working.
+                let revoked: Vec<bool> = sqlx::query_scalar(
+                    "UPDATE tokens SET revoked_at = now()
+                     WHERE workspace_id = $1 AND person_key = $2 AND revoked_at IS NULL
+                     RETURNING is_session",
+                )
+                .bind(&person.workspace_id)
+                .bind(&person.key)
+                .fetch_all(&mut *transaction)
+                .await
+                .map_err(|e| e.to_string())?;
+                let tokens_revoked = revoked.iter().filter(|is_session| !**is_session).count();
+                audit::record_server(
+                    &mut transaction,
+                    &person.workspace_id,
+                    "person.blocked_by_hub",
+                    &person.key,
+                    json!({ "tokens_revoked": tokens_revoked }),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+                newly_blocked += 1;
+            }
+        } else if known.contains(person.subject.as_str()) && person.is_blocked {
+            sqlx::query("UPDATE linked_people SET blocked_at = NULL WHERE person_id = $1")
+                .bind(&person.person_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|e| e.to_string())?;
+            audit::record_server(
+                &mut transaction,
+                &person.workspace_id,
+                "person.unblocked_by_hub",
+                &person.key,
+                json!({}),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    transaction.commit().await.map_err(|e| e.to_string())?;
+    Ok(newly_blocked)
+}
+
+/// Polls Hub in the background so blocked people lose access here without blocking product work.
+pub(crate) async fn watch_blocked(pool: PgPool, sign_in: Arc<SignIn>) {
+    let Some(address) = sign_in.hub_url().map(str::to_owned) else {
+        return;
+    };
+    tokio::time::sleep(Duration::from_secs(BLOCKED_CHECK_START_SECONDS)).await;
+    let mut interval = tokio::time::interval(Duration::from_secs(BLOCKED_CHECK_EVERY_SECONDS));
+    loop {
+        interval.tick().await;
+        if let Err(error) = check_blocked(&pool, &address).await {
+            tracing::warn!(%error, "Could not check blocked people in Polder Hub");
         }
     }
 }

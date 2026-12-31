@@ -17,9 +17,15 @@ const person = (key: string, name: string, sign_in: string, link_expires_at: str
 const EXPIRES = '2027-01-08T12:00:00Z';
 const LINK = { body: { secret: 'polder_abc', expires_at: EXPIRES } };
 
-function show(people: () => unknown[], routes: Record<string, Reply>, session = MANAGER) {
+function show(
+  people: () => unknown[],
+  routes: Record<string, Reply>,
+  session = MANAGER,
+  blocked: () => { key: string; blocked_at: string }[] = () => [],
+) {
   const calls = mockApi({
     'GET /v1/people': () => ({ body: { items: people(), next_cursor: null } }),
+    'GET /v1/people/blocked': () => ({ body: { items: blocked(), next_cursor: null } }),
     ...routes,
   });
   render(
@@ -95,5 +101,33 @@ describe('Sign-in of people in Hub', () => {
     await user.click(screen.getByRole('button', { name: 'Make password link' }));
     await screen.findByLabelText('Link');
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({});
+  });
+
+  it('blocks and unblocks someone after confirmation', async () => {
+    const user = userEvent.setup();
+    let isBlocked = false;
+    const calls = show(
+      () => [person('eva', 'Eva Smit', 'active')],
+      {
+        'PUT /v1/people/eva/block': { status: 204 },
+        'DELETE /v1/people/eva/block': { status: 204 },
+      },
+      MANAGER,
+      () => (isBlocked ? [{ key: 'eva', blocked_at: EXPIRES }] : []),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    await user.click(screen.getByRole('button', { name: 'Block' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
+    isBlocked = true;
+    await user.click(screen.getByRole('button', { name: 'Block person' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(calls.some((call) => call.method === 'PUT' && call.path === '/v1/people/eva/block')).toBe(true);
+    await screen.findByRole('row', { name: /Eva Smit.*Blocked/ });
+
+    await user.click(screen.getByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    isBlocked = false;
+    await user.click(screen.getByRole('button', { name: 'Unblock' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(calls.some((call) => call.method === 'DELETE' && call.path === '/v1/people/eva/block')).toBe(true);
   });
 });

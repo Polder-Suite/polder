@@ -53,7 +53,7 @@ async fn someone_gets_in_after_they_were_given_access(pool: PgPool) {
     assert_eq!(answer.body["can_join"], false);
     let shown = person_in_hub(&noor, &work, "eva").await;
     let expected = json!({
-        "key": "eva", "name": "eva", "person_key": null, "has_access": false, "same_key": false,
+        "key": "eva", "name": "eva", "blocked": false, "person_key": null, "has_access": false, "same_key": false,
     });
     assert_eq!(shown, expected);
 
@@ -290,7 +290,7 @@ async fn a_product_learns_no_more_than_it_needs(pool: PgPool) {
     let person = answer.body["people"][0].as_object().unwrap();
     assert_eq!(
         person.keys().collect::<Vec<_>>(),
-        ["key", "name", "subject"]
+        ["blocked", "key", "name", "subject"]
     );
     assert!(!answer.text.contains("acme.example"));
     // The secret of a product opens nothing else.

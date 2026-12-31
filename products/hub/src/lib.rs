@@ -3,6 +3,7 @@
 //! It knows who people are and whether they may sign in, and nothing about what they
 //! may do in a product. Only Hub has passwords and invitations.
 
+mod blocking;
 mod keys;
 mod links;
 mod login;
@@ -48,6 +49,7 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .route("/products/people", get(products::visitors))
         .route("/products/{id}", delete(products::remove))
         .route("/oauth/authorize", put(oauth::authorize))
+        .merge(blocking::routes())
         .merge(login::routes())
         .merge(links::routes());
     // The servers of the products call these. Each checks the code or the secret itself.

@@ -101,12 +101,15 @@ Calls on Polder Hub:
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open link |
 | `POST /v1/sign-in-links/look-up` | Shows which person and workspace a link is for. Needs no token. |
 | `POST /v1/sign-in-links/use` | Saves the password and signs in. Needs no token. |
+| `GET /v1/people/blocked` | Lists blocked people in Hub |
+| `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens |
+| `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
 | `GET /v1/products` | Lists connected products |
 | `PUT /v1/products/approve` | Approves a product connection (administrators only) |
 | `GET /v1/products/people` | Lists which products each person has been seen in |
 | `DELETE /v1/products/{id}` | Removes a connected product |
 | `POST /v1/connect` | Exchanges a one-time approval code for product credentials |
-| `GET /v1/connect/people` | Returns the minimal list of people (subject, key, name) to a connected product |
+| `GET /v1/connect/people` | Returns the minimal list of people (subject, key, name, blocked) to a connected product |
 | `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
 | `PUT /v1/oauth/authorize` | Issues an authorization code for a connected product |
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
@@ -140,7 +143,8 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 | Teams | Catalog when connected, otherwise each product |
 
 - **A product keeps people who are not in Hub,** such as someone who is only on a schedule.
-- **Blocking and outside identity managers** are planned in Polder Hub (see below).
+- **When someone is blocked in Hub,** Hub ends their sessions and personal/agent tokens at once. Connected products check Hub every two minutes in the background and end their sessions and personal/agent tokens there too; service tokens keep working. If Hub is unreachable or returns an empty list, nothing changes.
+- **Outside identity managers** are planned in Polder Hub (see below).
 - **Removing a person** replaces their name with "Former colleague" in old timelines, so the history stays readable.
 
 ### Identity provider

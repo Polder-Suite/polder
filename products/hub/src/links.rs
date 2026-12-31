@@ -30,6 +30,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
+use crate::blocking;
+
 const LINK_DAYS: i32 = 7;
 
 /// These are `PUT` and not `POST` on purpose. With an `Idempotency-Key` the
@@ -111,6 +113,13 @@ async fn make_link(
 ) -> Result<Json<Value>, ApiError> {
     let (mut transaction, manager) = begin_managing(&pool, &actor, sign_in.product).await?;
     let target = find_target(&mut transaction, &actor, &manager, &key).await?;
+    if blocking::is_blocked(&mut transaction, &target.person_id).await? {
+        return Err(ApiError::conflict(
+            "person_blocked",
+            "This person is blocked",
+            "Unblock them first before making a link",
+        ));
+    }
     let permissions = match (new.permissions, target.has_account) {
         (Some(names), false) => {
             let permissions = from_names(names, sign_in.product)?;
@@ -300,6 +309,9 @@ async fn use_link(
     let Some((person_id, permissions)) = used else {
         return not_valid(&sign_in);
     };
+    if blocking::is_blocked(&mut transaction, &person_id).await? {
+        return not_valid(&sign_in);
+    }
     // Each only does its own part. A link for a new password can never make an
     // account, and an invitation never changes one that exists.
     let saved: Option<Permissions> = if link.is_reset {

@@ -141,7 +141,10 @@ async fn log_in(
     // The password may have changed since it was checked. A change that comes
     // later waits for this, and then ends the new session too.
     let is_current = sqlx::query(
-        "SELECT 1 FROM local_accounts WHERE person_id = $1 AND password_hash = $2 FOR SHARE",
+        "SELECT 1 FROM local_accounts a
+         WHERE a.person_id = $1 AND a.password_hash = $2
+           AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = a.person_id)
+         FOR SHARE OF a",
     )
     .bind(&found.account.person_id)
     .bind(&found.password_hash)
@@ -199,10 +202,11 @@ async fn change_password(
 
     let mut transaction = pool.begin().await?;
     lock(&mut transaction, &actor.workspace_id).await?;
-    // Someone may have changed the password or removed the account just now.
+    // Someone may have changed the password, removed the account or blocked them just now.
     let changed = sqlx::query(
-        "UPDATE local_accounts SET password_hash = $3
-         WHERE person_id = $1 AND password_hash = $2",
+        "UPDATE local_accounts a SET password_hash = $3
+         WHERE a.person_id = $1 AND a.password_hash = $2
+           AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = a.person_id)",
     )
     .bind(&person_id)
     .bind(&current_hash)

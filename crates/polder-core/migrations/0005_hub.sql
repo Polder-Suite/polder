@@ -40,6 +40,8 @@ CREATE TABLE linked_people (
     -- Someone took away the access here. The link stays, because otherwise they could come
     -- back as somebody new.
     removed_at timestamptz,
+    -- Set when Hub reports this person as blocked, and cleared when unblocked.
+    blocked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (hub_id, subject)
 );

@@ -77,7 +77,7 @@ It opens on port 5173, 5174 for `catalog`, 5175 for `work` or 5176 for `docs`, a
 
 Every product requires `HUB_URL`, pointing to the public address of Polder Hub (for example `https://hub.acme.example`). `just run` fills this in from `.env`. Products refuse to start without it.
 
-Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). If Hub is moved to a new public address, update `HUB_URL` on each product and `HUB_PUBLIC_URL` on Hub; people stay linked because products recognize Hub by its installation id as well as its current issuer address.
+In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`), and `just run hub` maps them to `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`. When running Hub directly or as a container image, set `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`. If Hub is moved to a new public address, update `HUB_URL` on each product and `PUBLIC_URL` on Hub; people stay linked because products recognize Hub by its installation id as well as its current issuer address.
 
 If Hub is ever lost, an operator can print a single-use sign-in link on the server for an existing administrator of a product:
 
@@ -155,7 +155,7 @@ docker buildx bake
 .github/check-images.sh
 ```
 
-An image needs `DATABASE_URL` and listens on port 4100. Give every product its own database name. On the first start the product creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). The connection to Postgres is not encrypted, so keep it on a private network.
+An image needs `DATABASE_URL` and listens on port 4100. Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). Every product image also needs `HUB_URL` set to Hub's public address; Hub itself does not. The connection to Postgres is not encrypted, so keep it on a private network.
 
 ## Contributing
 

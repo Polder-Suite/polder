@@ -597,7 +597,7 @@ async fn sign_in_as(
     let mut transaction = pool.begin().await?;
     accounts::lock(&mut transaction, &hub.workspace_id).await?;
     if let Some(known) = find_known(&mut transaction, &hub.hub_id, &who.subject).await? {
-        let known = Some(known).filter(|known| known.has_account);
+        let known = Some(known).filter(|known| known.has_account && !known.is_blocked);
         let known = known.ok_or_else(no_access)?;
         let account = Account {
             person_id: known.person_id,

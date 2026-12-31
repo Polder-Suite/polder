@@ -176,6 +176,7 @@ where
             }
         } else {
             hub::prepare(&pool, &sign_in, &address).await?;
+            tokio::spawn(hub::watch_blocked(pool.clone(), sign_in.clone()));
         }
         worker.await;
         Ok(())

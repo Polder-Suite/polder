@@ -197,14 +197,14 @@ pub async fn lock(connection: &mut PgConnection, workspace_id: &str) -> Result<(
 
 /// The person whose account changes.
 #[derive(sqlx::FromRow)]
-pub(crate) struct Target {
+pub struct Target {
     pub person_id: String,
     pub has_account: bool,
     pub permissions: Permissions,
 }
 
 /// Refuses a person who has more permissions than the manager.
-pub(crate) async fn find_target(
+pub async fn find_target(
     connection: &mut PgConnection,
     actor: &Actor,
     manager: &Manager,

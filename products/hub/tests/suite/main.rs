@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod access;
+mod blocking;
 mod connect;
 mod forged;
 mod links;

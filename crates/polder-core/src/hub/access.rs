@@ -39,6 +39,7 @@ pub(super) struct Known {
     pub key: String,
     pub has_account: bool,
     pub permissions: Permissions,
+    pub is_blocked: bool,
 }
 
 /// Looks only at who someone is there. A key, name or email that is the same proves
@@ -49,7 +50,8 @@ pub(super) async fn find_known(
     subject: &str,
 ) -> Result<Option<Known>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.id AS person_id, p.key, a.person_id IS NOT NULL AS has_account, a.permissions
+        "SELECT p.id AS person_id, p.key, a.person_id IS NOT NULL AS has_account,
+            a.permissions, l.blocked_at IS NOT NULL AS is_blocked
          FROM linked_people l
          JOIN people p ON p.id = l.person_id
          LEFT JOIN local_accounts a ON a.person_id = p.id

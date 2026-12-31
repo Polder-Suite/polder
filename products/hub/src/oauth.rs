@@ -126,11 +126,13 @@ pub(crate) async fn authorize(
     sqlx::query("DELETE FROM sign_in_codes WHERE expires_at < now()")
         .execute(&mut *transaction)
         .await?;
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO sign_in_codes
             (hash, product_id, person_id, redirect_uri, challenge, nonce, expires_at)
-         SELECT $1, $2, id, $5, $6, $7, now() + make_interval(secs => $8)
-         FROM people WHERE workspace_id = $3 AND key = $4",
+         SELECT $1, $2, p.id, $5, $6, $7, now() + make_interval(secs => $8)
+         FROM people p
+         WHERE p.workspace_id = $3 AND p.key = $4
+           AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)",
     )
     .bind(auth::hash(&code))
     .bind(&asked.client_id)
@@ -141,7 +143,15 @@ pub(crate) async fn authorize(
     .bind(&asked.nonce)
     .bind(CODE_SECONDS)
     .execute(&mut *transaction)
-    .await?;
+    .await?
+    .rows_affected();
+    if inserted == 0 {
+        return Err(ApiError::forbidden(
+            "person_blocked",
+            "This account is blocked",
+            "Ask an administrator of Polder Hub",
+        ));
+    }
     let details = json!({ "name": name });
     audit::record(
         &mut transaction,
@@ -240,7 +250,8 @@ pub(crate) async fn token(
         Some(code) => {
             sqlx::query_as::<_, (String, String)>(
                 "SELECT p.key, p.name FROM people p JOIN local_accounts a ON a.person_id = p.id
-             WHERE p.id = $1",
+                 WHERE p.id = $1
+                   AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)",
             )
             .bind(&code.person_id)
             .fetch_optional(&pool)

@@ -1,7 +1,9 @@
 import {
   ALL,
+  api,
   PeopleList,
   StatusTag,
+  useData,
   useSession,
   type AccountPage,
   type Choice,
@@ -24,22 +26,50 @@ const CHOICES: Choice[] = [
   { ...ALL, label: 'Also manage Hub: people and products' },
 ];
 
+interface BlockedPerson {
+  key: string;
+  blocked_at: string;
+}
+
 export function HubPeoplePage() {
   const { person: own } = useSession();
+  const blocked = useData('/v1/people/blocked', (signal) =>
+    api.all<BlockedPerson>('/v1/people/blocked', { signal }),
+  );
+  const blockedKeys = new Set((blocked.data ?? []).map((entry) => entry.key));
   return (
     <PeopleList
-      columns={[{ title: 'Sign-in', render: (person) => <SignInTag person={person} /> }]}
-      manage={(person) =>
-        person.key === own.key ? null : person.sign_in === 'none' ? 'Invite' : 'Manage sign-in'
-      }
-      dialog={(person, dialog) => <InviteDialog person={person} choices={CHOICES} {...dialog} />}
+      columns={[
+        {
+          title: 'Sign-in',
+          render: (person) => <SignInTag person={person} blocked={blockedKeys.has(person.key)} />,
+        },
+      ]}
+      manage={(person) => {
+        if (person.key === own.key) return null;
+        if (blockedKeys.has(person.key)) return 'Manage sign-in';
+        return person.sign_in === 'none' ? 'Invite' : 'Manage sign-in';
+      }}
+      dialog={(person, dialog) => (
+        <InviteDialog
+          person={person}
+          blocked={blockedKeys.has(person.key)}
+          choices={CHOICES}
+          onClose={dialog.onClose}
+          onChanged={() => {
+            dialog.onChanged();
+            void blocked.refetch();
+          }}
+        />
+      )}
     >
       Everyone who can sign in to Polder Hub. What someone may do in a product is set in that product.
     </PeopleList>
   );
 }
 
-function SignInTag({ person }: { person: Person }) {
+function SignInTag({ person, blocked }: { person: Person; blocked: boolean }) {
+  if (blocked) return <StatusTag tone="danger">Blocked</StatusTag>;
   if (person.sign_in === 'active') return <StatusTag tone="success">Can sign in</StatusTag>;
   if (person.sign_in === 'invited') return <StatusTag tone="warning">Invited</StatusTag>;
   return <StatusTag>No sign-in</StatusTag>;

@@ -22,6 +22,8 @@ interface HubPerson {
   has_access: boolean;
   /** Someone here has the same key, and may be somebody else. */
   same_key: boolean;
+  /** Blocked in Polder Hub. */
+  blocked?: boolean;
 }
 
 /** Gives someone from Hub access, or changes it. */
@@ -113,7 +115,12 @@ function AccessForm({
           onChange={(event) => setSubject(event.target.value)}
           options={[
             { value: '', label: 'Choose a person' },
-            ...options.map((option) => ({ value: option.subject, label: `${option.name} (${option.key})` })),
+            ...options.map((option) => ({
+              value: option.subject,
+              label: option.blocked
+                ? `${option.name} (${option.key}, blocked in ${HUB})`
+                : `${option.name} (${option.key})`,
+            })),
           ]}
           required
         />

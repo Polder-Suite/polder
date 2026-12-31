@@ -64,3 +64,10 @@ CREATE TABLE signing_keys (
     private_key text NOT NULL,
     created_at  timestamptz NOT NULL DEFAULT now()
 );
+
+-- People who cannot sign in to Hub or any product anymore.
+CREATE TABLE blocked_people (
+    person_id  text PRIMARY KEY REFERENCES people (id),
+    blocked_by text REFERENCES people (id),
+    blocked_at timestamptz NOT NULL DEFAULT now()
+);
