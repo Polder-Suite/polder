@@ -102,6 +102,37 @@
       <a class="opt" href="#questions">Questions</a>
       <a class="gh" hidden>GitHub</a>
     </header>
+    <nav class="bar" id="bar" aria-label="On this page" inert>
+      <a class="home" href="#top" aria-label="Polder Suite, back to the top">
+        <svg viewBox="0 0 264 224" aria-hidden="true">
+          <path fill="var(--blue)" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
+          <path fill="var(--violet)" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
+          <path fill="var(--lap)" d="M88 88H176V176H88Z" />
+        </svg>
+      </a>
+      <a href="#oncall">
+        <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
+        <span>On-call</span>
+      </a>
+      <a href="#catalog">
+        <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-catalog" /></svg>
+        <span>Catalog</span>
+      </a>
+      <a href="#chat">
+        <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-chat" /></svg>
+        <span>Chat</span>
+      </a>
+      <a href="#work">
+        <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-work" /></svg>
+        <span>Work</span>
+      </a>
+      <a href="#docs">
+        <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-docs" /></svg>
+        <span>Docs</span>
+      </a>
+      <a class="page" href="#hosting">Pricing</a>
+      <a class="page" href="#questions">Questions</a>
+    </nav>
     <main id="top">
       <section class="band hero">
         <div class="say">
@@ -177,16 +208,17 @@
                 <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
                 On-call
               </p>
-              <h2>Duty schedules and alerts</h2>
-              <p>When something breaks, it calls the person who’s on duty. If they don’t answer, it calls the next one.</p>
+              <h2>Duty schedules, alerts and incidents</h2>
+              <p>When something breaks, it calls the person who’s on duty. If they don’t answer, it calls the next one. And when it’s big, you solve it together.</p>
               <ul class="ft">
                 <li>Weekly schedules and easy swaps</li>
                 <li>Push, text message and phone call</li>
                 <li>Automatic escalation to a backup</li>
+                <li>Incidents with clear roles and one live timeline</li>
               </ul>
               <p class="also">
                 <b>You also get</b>
-                quiet hours for small alerts, a warning when a shift has no backup, test pages, and an overview of who gets woken up most.
+                quiet hours for small alerts, test pages, a status page for customers, and a postmortem when it’s over.
               </p>
             </div>
             <div class="fld">
@@ -204,47 +236,6 @@
                   width="880"
                   height="620"
                   alt="The On-call screen: Noor has the pager until Friday, with three open alerts below"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </div>
-          </div>
-        </article>
-        <article id="incidents" style="--c: #e8620a">
-          <div class="scene band">
-            <div class="tx">
-              <p class="nm">
-                <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
-                On-call
-              </p>
-              <h2>And when it’s big, solve it together</h2>
-              <p>Turn an alert into an incident with one tap. Everyone sees what’s happening, who does what and what’s been tried.</p>
-              <ul class="ft">
-                <li>One live timeline</li>
-                <li>Clear roles and updates</li>
-                <li>A postmortem when it’s over</li>
-              </ul>
-              <p class="also">
-                <b>You also get</b>
-                a status page for customers, follow-up tasks, and a list of what helped last time.
-              </p>
-            </div>
-            <div class="fld">
-              <picture>
-                <source
-                  media="(max-width:600px) and (prefers-color-scheme:dark)"
-                  srcset="./src/screens/incidents-phone-dark.webp"
-                  width="400"
-                  height="440"
-                />
-                <source media="(max-width:600px)" srcset="./src/screens/incidents-phone-light.webp" width="400" height="440" />
-                <source media="(prefers-color-scheme:dark)" srcset="./src/screens/incidents-wide-dark.webp" />
-                <img
-                  src="./src/screens/incidents-wide-light.webp"
-                  width="960"
-                  height="676"
-                  alt="The On-call screen for a live incident, with a timeline of what the team did"
                   loading="lazy"
                   decoding="async"
                 />

@@ -1,7 +1,8 @@
 import { screen, within } from '@testing-library/dom';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import page from '../index.html?raw';
 import { isNewPush, nextStop } from './glide';
+import { startBar, startLinks } from './navigation';
 import { monthlyPrice, showGitHubLinks, startPrice } from './page';
 
 beforeEach(() => {
@@ -72,4 +73,47 @@ test('a touchpad that rolls on is not a new push', () => {
   expect(isNewPush({ gap: 300, size: 4, previous: 4 })).toBe(true);
   // A mouse wheel that keeps turning sends the same size every time.
   expect(isNewPush({ gap: 60, size: 100, previous: 100 })).toBe(true);
+});
+
+/** Puts the parts of the page below each other, 1000 pixels apart, with the given one at the top of the screen. */
+function scrollToPart(id: string) {
+  const parts = [...document.querySelectorAll('.hero, .pr article, main > section:not(.hero, .pr)')];
+  const current = parts.findIndex((part) => part.id === id);
+  parts.forEach((part, index) => {
+    part.getBoundingClientRect = () => new DOMRect(0, (index - current) * 1000, 1000, 1000);
+  });
+  window.dispatchEvent(new Event('scroll'));
+}
+
+test('the bar shows where you are, and hides at the top', async () => {
+  startBar();
+  const bar = document.getElementById('bar');
+  const current = () => bar?.querySelector('[aria-current]')?.textContent?.trim();
+  scrollToPart('');
+  await vi.waitFor(() => expect(bar?.hasAttribute('inert')).toBe(true));
+  scrollToPart('chat');
+  await vi.waitFor(() => expect(current()).toBe('Chat'));
+  expect(bar?.hasAttribute('inert')).toBe(false);
+  scrollToPart('oncall');
+  await vi.waitFor(() => expect(current()).toBe('On-call'));
+  scrollToPart('hosting');
+  await vi.waitFor(() => expect(current()).toBe('Pricing'));
+  scrollToPart('connect');
+  await vi.waitFor(() => expect(current()).toBeUndefined());
+});
+
+test('a link jumps to its part, and does nothing when you are already there', () => {
+  const scrollTo = vi.fn();
+  vi.stubGlobal('scrollTo', scrollTo);
+  startLinks();
+  const chat = within(screen.getByRole('navigation', { name: 'Products' })).getByRole('link', { name: /Chat/ });
+  const chatPart = document.getElementById('chat')!;
+  chatPart.getBoundingClientRect = () => new DOMRect(0, 1000, 1000, 1000);
+  chat.click();
+  expect(scrollTo).toHaveBeenCalledOnce();
+  expect(window.location.hash).toBe('#chat');
+  expect(document.activeElement?.id).toBe('chat');
+  chatPart.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 1000);
+  chat.click();
+  expect(scrollTo).toHaveBeenCalledOnce();
 });
