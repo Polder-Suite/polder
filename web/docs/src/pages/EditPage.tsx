@@ -1,0 +1,352 @@
+/**
+ * Changing a page, or suggesting a change. Nothing that was typed is thrown away
+ * unasked: it is kept in this browser, and when someone else changes the same
+ * thing the person sees both and chooses.
+ */
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  api,
+  ApiError,
+  Banner,
+  Button,
+  EmptyState,
+  ErrorState,
+  LinkButton,
+  Loaded,
+  navigate,
+  PageHeader,
+  TextArea,
+  Time,
+  useSession,
+} from '@polder/ui';
+import { PageFields, type Field } from '../components/PageFields';
+import {
+  isConflict,
+  pageHref,
+  pagePath,
+  serviceList,
+  store,
+  useAttempt,
+  usePage,
+  useTree,
+  type FullPage,
+  type TreeNode,
+} from '../data';
+import { combine, diffLines, smallEdits } from '../diff';
+import { draftKey, readDraft, useDraft, writeDraft, type Stored } from '../draft';
+import { useLeaveGuard } from '../guard';
+import { DiffView } from '../parts';
+import { Breadcrumb, NotFound } from './PageView';
+
+const POLL_MS = 15_000;
+
+export function EditPage({ id }: { id: string }) {
+  const { can, person } = useSession();
+  const page = usePage(id, POLL_MS);
+  const tree = useTree(page.data?.data.space);
+  const key = draftKey(person.key, id);
+  // What this browser had when the page was opened. `null` once that is settled.
+  const [found, setFound] = useState(() => readDraft(key) ?? null);
+  const [start, setStart] = useState<Stored>();
+
+  if (!page.data) {
+    if (page.error instanceof ApiError && page.error.status === 404) return <NotFound id={id} />;
+    return (
+      <>
+        <PageHeader title="Edit" />
+        <Loaded data={page}>{() => null}</Loaded>
+      </>
+    );
+  }
+  const current = page.data.data;
+  const header = (
+    <>
+      <Breadcrumb page={current} current="Edit" />
+      <PageHeader title={`Edit ${current.title}`} />
+    </>
+  );
+  if (!can('pages:write')) {
+    return (
+      <>
+        {header}
+        <EmptyState title="You cannot change pages" action={<LinkButton href={pageHref(id)}>Back to the page</LinkButton>} />
+      </>
+    );
+  }
+  if (found) {
+    return (
+      <>
+        {header}
+        <Banner tone="progress" title="You have unsaved changes to this page.">
+          <p>
+            They were kept in this browser{found.at && <> <Time value={found.at} /></>}.
+          </p>
+          <div className="pl-row">
+            <Button
+              onClick={() => {
+                setStart(found);
+                setFound(null);
+              }}
+            >
+              Continue with them
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                store.remove(key);
+                setFound(null);
+              }}
+            >
+              Discard them
+            </Button>
+          </div>
+        </Banner>
+      </>
+    );
+  }
+  return (
+    <>
+      {header}
+      {page.error !== undefined && <ErrorState error={page.error} onRetry={() => void page.refetch()} />}
+      <Loaded data={tree}>
+        {({ items }) => (
+          <Editor
+            page={current}
+            etag={page.data!.etag}
+            reload={page.refetch}
+            tree={items}
+            storeKey={key}
+            start={start}
+          />
+        )}
+      </Loaded>
+    </>
+  );
+}
+
+const WORDS: Record<Field, string> = {
+  title: 'title',
+  body: 'text',
+  kind: 'kind',
+  services: 'services',
+  parent: 'place in the tree',
+  position: 'position',
+};
+
+const valuesOf = (page: FullPage): Record<Field, string> => ({
+  title: page.title,
+  body: page.body,
+  kind: page.kind,
+  services: page.services.join(', '),
+  parent: page.parent ?? '',
+  position: String(page.position),
+});
+
+function Editor({ page, etag, reload, tree, storeKey, start }: {
+  page: FullPage;
+  etag: string | null;
+  reload: () => Promise<void>;
+  tree: TreeNode[];
+  storeKey: string;
+  start: Stored | undefined;
+}) {
+  const current = valuesOf(page);
+  const draft = useDraft(current, start?.typed);
+  const [note, setNote] = useState(start?.note ?? '');
+  const [aside, setAside] = useState(start?.aside);
+  const [busy, setBusy] = useState<'save' | 'suggest'>();
+  const [error, setError] = useState<unknown>();
+  const attempt = useAttempt();
+  const sent = useRef(false);
+  const href = pageHref(page.id);
+  const dirty = draft.changed.length > 0 || aside !== undefined;
+  const release = useLeaveGuard(dirty);
+  const archived = page.archived_at !== null;
+  const conflicted = draft.conflicts.length > 0;
+  // A suggestion is only about the text.
+  const onlyText = draft.changed.length === 1 && draft.changed[0] === 'body';
+
+  useEffect(() => {
+    if (!sent.current) writeDraft(storeKey, draft.typed, note, aside);
+  }, [storeKey, draft.typed, note, aside]);
+
+  function leave(to: string) {
+    sent.current = true;
+    store.remove(storeKey);
+    release();
+    navigate(to);
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (conflicted || archived) return;
+    if (draft.changed.length === 0 && aside === undefined) return leave(href);
+    setBusy('save');
+    setError(undefined);
+    const changes: Record<string, unknown> = {};
+    const changed = new Set(draft.changed);
+    if (changed.has('title')) changes.title = draft.value('title').trim();
+    if (changed.has('body')) changes.edits = smallEdits(page.body, draft.value('body'));
+    if (changed.has('kind')) changes.kind = draft.value('kind');
+    if (changed.has('services')) changes.services = serviceList(draft.value('services'));
+    if (changed.has('parent')) changes.parent = draft.value('parent') || null;
+    if (changed.has('parent') || changed.has('position')) changes.position = Number(draft.value('position'));
+    if (note.trim()) changes.note = note.trim();
+    try {
+      await api.patch(pagePath(page.id), changes, { ifMatch: etag ?? undefined });
+      return leave(href);
+    } catch (caught) {
+      if (isConflict(caught)) await reload();
+      setError(caught);
+    }
+    setBusy(undefined);
+  }
+
+  async function suggest() {
+    setBusy('suggest');
+    setError(undefined);
+    const body = {
+      edits: smallEdits(page.body, draft.value('body')),
+      revision: page.revision,
+      ...(note.trim() ? { note: note.trim() } : {}),
+    };
+    try {
+      await api.post(`${pagePath(page.id)}/suggestions`, body, { idempotencyKey: attempt.key(body) });
+      return leave(`${href}?suggested=1`);
+    } catch (caught) {
+      attempt.failed(caught);
+      await reload();
+      setError(caught);
+    }
+    setBusy(undefined);
+  }
+
+  return (
+    <form className="pl-stack dc-form" onSubmit={save}>
+      {archived && (
+        <Banner tone="warning" title="This page is archived.">
+          Bring it back before you save. Your text is kept.
+        </Banner>
+      )}
+      {isConflict(error) ? (
+        <Banner tone="warning" title="Someone else changed this page while you were editing.">
+          Nothing was saved. Your text is still here.{' '}
+          {conflicted ? 'Choose below what to keep.' : 'Check it and save again.'}
+        </Banner>
+      ) : (
+        error !== undefined && <ErrorState error={error} />
+      )}
+      {draft.conflicts.map((field) =>
+        field === 'body' ? (
+          <TextConflict
+            key={field}
+            base={draft.base('body')}
+            mine={draft.value('body')}
+            theirs={current.body}
+            onCombine={(text) => draft.rebase('body', text)}
+            onMine={() => draft.rebase('body', draft.value('body'))}
+            onTheirs={() => {
+              setAside(draft.value('body'));
+              draft.useTheirs('body');
+            }}
+          />
+        ) : (
+          <Banner key={field} tone="warning" title={`Someone else changed the ${WORDS[field]}.`}>
+            {(field === 'title' || field === 'services' || field === 'kind') && (
+              <p className="dc-wrap">It is now saved as: {current[field] || 'nothing'}</p>
+            )}
+            <div className="pl-row">
+              <Button variant="secondary" onClick={() => draft.useTheirs(field)}>
+                Use theirs<span className="pl-hidden"> for the {WORDS[field]}</span>
+              </Button>
+              <Button variant="secondary" onClick={() => draft.rebase(field, draft.value(field))}>
+                Keep mine<span className="pl-hidden"> for the {WORDS[field]}</span>
+              </Button>
+            </div>
+          </Banner>
+        ),
+      )}
+      {aside !== undefined && (
+        <Banner tone="progress" title="Your text was set aside.">
+          <TextArea label="Your text" readOnly rows={8} value={aside} />
+          <div className="pl-row dc-gap">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                draft.rebase('body', aside);
+                setAside(undefined);
+              }}
+            >
+              Bring my text back
+            </Button>
+            <Button variant="quiet" onClick={() => setAside(undefined)}>
+              Throw it away
+            </Button>
+          </div>
+        </Banner>
+      )}
+      <PageFields draft={draft} tree={tree} page={page.id} base={href} note={note} onNote={setNote} />
+      <div className="pl-row">
+        <Button type="submit" busy={busy === 'save'} disabled={conflicted || archived || busy !== undefined}>
+          Save
+        </Button>
+        <Button
+          variant="secondary"
+          busy={busy === 'suggest'}
+          disabled={!onlyText || conflicted || archived || busy !== undefined}
+          onClick={() => void suggest()}
+          aria-describedby="suggest-help"
+        >
+          Suggest changes
+        </Button>
+        <LinkButton variant="quiet" href={href}>
+          Close
+        </LinkButton>
+        {dirty && (
+          <Button variant="quiet" onClick={() => leave(href)}>
+            Discard changes
+          </Button>
+        )}
+      </div>
+      <p id="suggest-help" className="pl-muted">
+        Save changes the page now. Suggest changes leaves it for someone to accept, and works when you changed only the text.
+      </p>
+    </form>
+  );
+}
+
+/** Both of them wrote in the text. Shows what each changed. */
+function TextConflict({ base, mine, theirs, onCombine, onMine, onTheirs }: {
+  base: string;
+  mine: string;
+  theirs: string;
+  onCombine: (text: string) => void;
+  onMine: () => void;
+  onTheirs: () => void;
+}) {
+  const both = combine(base, mine, theirs);
+  return (
+    <section className="dc-conflict pl-stack" aria-labelledby="conflict">
+      <Banner tone="warning" title="Someone else changed the text.">
+        {both === null
+          ? 'You both changed the same lines, so they cannot be put together by themselves.'
+          : 'Your changes and theirs are in different places, so they can be put together.'}
+      </Banner>
+      <h2 id="conflict" className="subheading">
+        What they changed
+      </h2>
+      <DiffView parts={diffLines(base, theirs)} label="What they changed" />
+      <h2 className="subheading">What you changed</h2>
+      <DiffView parts={diffLines(base, mine)} label="What you changed" />
+      <div className="pl-row">
+        {both !== null && <Button onClick={() => onCombine(both)}>Put my changes into theirs</Button>}
+        <Button variant="secondary" onClick={onMine}>
+          Keep my text, replacing theirs
+        </Button>
+        <Button variant="secondary" onClick={onTheirs}>
+          Use their text
+        </Button>
+      </div>
+    </section>
+  );
+}

@@ -612,7 +612,7 @@ How search works:
 - **The text search configuration is `english`,** for every page. It finds `deploying` with `deploy` and skips words such as `the` and `how`, so a question in a sentence still works. Text in another language is found too, because the page and the question are treated alike, but only without help for its word forms. A question with only skipped words finds nothing. The configuration `simple` would treat all languages the same, but then every form and every small word has to match. A choice per space can come later: it only needs the passages to be made again.
 - **Words joined by a dot, slash, colon, hyphen or underscore are also found apart,** so `deploy` finds `deploy.sh`.
 
-**Not built yet:** the screens, a rich editor, comments, attachments, private spaces, moving a page to another space, deleting a page for good, suggestions for a title or place, and links with the other products.
+**Not built yet:** a rich editor, comments, attachments, private spaces, moving a page to another space, deleting a page for good, suggestions for a title or place, and links with the other products.
 
 ## One outage from start to finish
 

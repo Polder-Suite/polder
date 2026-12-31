@@ -17,7 +17,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 | <img src="assets/on-call.svg" width="20" height="20" alt=""> **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
 | <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
 | <img src="assets/work.svg" width="20" height="20" alt=""> **Work** | Tasks, bugs and sprints | Runs |
-| <img src="assets/docs.svg" width="20" height="20" alt=""> **Docs** | Pages and runbooks | API and MCP tools run, screens are being built |
+| <img src="assets/docs.svg" width="20" height="20" alt=""> **Docs** | Pages and runbooks | Runs |
 | <img src="assets/chat.svg" width="20" height="20" alt=""> **Chat** | Team rooms, and a room for every incident | Planned |
 
 ## How it works
@@ -43,7 +43,7 @@ just setup
 just run on-call
 ```
 
-Open the address that the program prints. It asks for the setup code from the same output, and then you make your account. `just run catalog` starts Catalog and `just run work` starts Work in the same way.
+Open the address that the program prints. It asks for the setup code from the same output, and then you make your account. `just run catalog` starts Catalog, `just run work` starts Work and `just run docs` starts Docs in the same way.
 
 ## Development
 
@@ -58,7 +58,7 @@ While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGE
 
 ### Open the screens
 
-`just run on-call`, `just run catalog` or `just run work` builds the screens and starts the product. Open the address from `LISTEN_ADDR`, `CATALOG_LISTEN_ADDR` or `WORK_LISTEN_ADDR` in `.env`. The first time, the screens ask for the setup code that the program prints in its log, and you make your account.
+`just run on-call`, `just run catalog`, `just run work` or `just run docs` builds the screens and starts the product. Open the address from `LISTEN_ADDR`, `CATALOG_LISTEN_ADDR`, `WORK_LISTEN_ADDR` or `DOCS_LISTEN_ADDR` in `.env`. The first time, the screens ask for the setup code that the program prints in its log, and you make your account.
 
 Other people get in through an invitation. Add someone on the People page, choose "Invite", and pass on the link that you get. It works once, for 7 days.
 
@@ -69,7 +69,7 @@ cd web
 bun run --filter @polder/on-call dev
 ```
 
-It opens on port 5173, 5174 for `catalog` or 5175 for `work`, and sends API calls to the running product. The code is in `web/`: `ui` is shared, `on-call`, `catalog` and `work` are the three apps.
+It opens on port 5173, 5174 for `catalog`, 5175 for `work` or 5176 for `docs`, and sends API calls to the running product. The code is in `web/`: `ui` is shared, `on-call`, `catalog`, `work` and `docs` are the four apps.
 
 ### Behind a proxy
 

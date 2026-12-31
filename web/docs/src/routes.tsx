@@ -1,15 +1,58 @@
-import { EmptyState, PageHeader, type NavItem, type Route } from '@polder/ui';
+import { PeoplePage, type NavItem, type Route } from '@polder/ui';
+import { SpaceFrame } from './Frame';
+import { EditPage } from './pages/EditPage';
+import { HistoryPage } from './pages/HistoryPage';
+import { HomePage } from './pages/HomePage';
+import { ArchivedPage, RunbooksPage } from './pages/ListPages';
+import { NewPage } from './pages/NewPage';
+import { PageView } from './pages/PageView';
+import { SearchPage } from './pages/SearchPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SuggestionsPage } from './pages/SuggestionsPage';
 
-export const nav: NavItem[] = [{ label: 'Pages', icon: 'page', href: '/' }];
+export const nav: NavItem[] = [
+  { label: 'Pages', icon: 'page', href: '/', also: ['/pages', '/new', '/archived'] },
+  { label: 'Search', icon: 'search', href: '/search' },
+  { label: 'Suggestions', icon: 'check', href: '/suggestions' },
+  { label: 'Runbooks', icon: 'list', href: '/runbooks' },
+  { label: 'Space settings', icon: 'settings', href: '/settings' },
+  { label: 'People', icon: 'people', href: '/people' },
+];
 
 export const routes: Route[] = [
+  { path: '/', render: () => <SpaceFrame required tree={{}}>{(space) => <HomePage space={space} />}</SpaceFrame> },
+  { path: '/new', render: () => <SpaceFrame required>{(space) => <NewPage space={space} />}</SpaceFrame> },
+  { path: '/pages/:id', render: ({ id }) => <PageView id={id!} /> },
+  { path: '/pages/:id/edit', render: ({ id }) => <EditPage id={id!} /> },
+  { path: '/pages/:id/history', render: ({ id }) => <HistoryPage id={id!} /> },
   {
-    path: '/',
+    path: '/archived',
     render: () => (
-      <>
-        <PageHeader title="Pages" />
-        <EmptyState title="The screens are not built yet">Use the API under /v1 or MCP on /mcp.</EmptyState>
-      </>
+      <SpaceFrame required tree={{}}>
+        {(space) => <ArchivedPage space={space} />}
+      </SpaceFrame>
+    ),
+  },
+  { path: '/search', render: () => <SpaceFrame required>{(_, spaces) => <SearchPage spaces={spaces} />}</SpaceFrame> },
+  {
+    path: '/suggestions',
+    render: () => <SpaceFrame required>{(_, spaces) => <SuggestionsPage spaces={spaces} />}</SpaceFrame>,
+  },
+  {
+    path: '/runbooks',
+    render: () => (
+      <SpaceFrame>
+        <RunbooksPage />
+      </SpaceFrame>
+    ),
+  },
+  { path: '/settings', render: () => <SpaceFrame required>{(space) => <SettingsPage space={space} />}</SpaceFrame> },
+  {
+    path: '/people',
+    render: () => (
+      <SpaceFrame>
+        <PeoplePage />
+      </SpaceFrame>
     ),
   },
 ];
