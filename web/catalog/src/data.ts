@@ -2,27 +2,77 @@
 import { useState } from 'react';
 import { api, useData, usePeople, useSession, type Page } from '@polder/ui';
 
-export interface Service {
+export const KINDS = {
+  service: 'Service',
+  server: 'Server',
+  cluster: 'Cluster',
+  database: 'Database',
+  queue: 'Queue',
+  storage: 'Storage',
+  domain: 'Domain',
+  certificate: 'Certificate',
+  vendor: 'Vendor',
+  other: 'Other',
+};
+export type Kind = keyof typeof KINDS;
+
+export const LIFECYCLES = { planned: 'Planned', live: 'Live', retired: 'Retired' };
+export type Lifecycle = keyof typeof LIFECYCLES;
+
+/** Each type of relation, as the item that has it and the item on the other side say it. */
+export const RELATIONS = {
+  runs_on: { out: 'Runs on', in: 'Runs here' },
+  part_of: { out: 'Part of', in: 'Has parts' },
+  needs: { out: 'Needs', in: 'Needed by' },
+  stored_in: { out: 'Stored in', in: 'Stored here' },
+};
+export type RelationType = keyof typeof RELATIONS;
+
+export type KnownFrom = 'declared' | 'traffic' | 'found';
+export const KNOWN_FROM: Record<KnownFrom, string> = {
+  declared: 'Declared',
+  traffic: 'Seen in traffic',
+  found: 'Found by a source',
+};
+
+export type PropertyValue = string | number | boolean;
+export type Properties = Record<string, PropertyValue>;
+
+export interface Item {
   key: string;
   name: string;
   description: string | null;
   owner: string | null;
-  /** Every source that knew this service stopped seeing it. */
+  kind: Kind;
+  properties: Properties;
+  lifecycle: Lifecycle;
+  /** Every source that knew this item stopped seeing it. */
   missing: boolean;
 }
 
-/** What people set. A `null` field follows the sources. */
+/** What people set. A `null` field, or a property that is not there, follows the sources. */
 export interface SetByHand {
   name: string | null;
   description: string | null;
   owner: string | null;
+  kind: Kind | null;
+  properties: Properties;
+  lifecycle: Lifecycle;
 }
 
-export interface ServiceDetail extends Service {
+export interface Related {
+  type: RelationType;
+  /** The item on the other side. */
+  item: string;
+  known_from: KnownFrom;
+  source: string | null;
+}
+
+export interface ItemDetail extends Item {
   set_by_hand: SetByHand;
   sources: { source: string; missing: boolean; seen_at: string }[];
-  /** Only what people declared, not what was seen in traffic. */
-  depends_on: string[];
+  relations: Related[];
+  incoming: Related[];
 }
 
 export interface Team {
@@ -33,9 +83,10 @@ export interface Team {
 
 export interface Affected {
   key: string;
+  kind: Kind;
   depth: number;
   owner: string | null;
-  known_from: 'declared' | 'traffic';
+  known_from: KnownFrom;
 }
 
 export interface Change {
@@ -47,8 +98,8 @@ export interface Change {
   url: string | null;
 }
 
-export const servicePath = (key: string) => `/v1/services/${encodeURIComponent(key)}`;
-export const serviceHref = (key: string) => `/services/${encodeURIComponent(key)}`;
+export const itemPath = (key: string) => `/v1/items/${encodeURIComponent(key)}`;
+export const itemHref = (key: string) => `/items/${encodeURIComponent(key)}`;
 
 export function useTeams() {
   const allowed = useSession().can('teams:read');
@@ -63,10 +114,9 @@ export function usePersonName() {
   return { people, personName: (key: string) => people.data?.find((person) => person.key === key)?.name ?? key };
 }
 
-export function useAllServices(enabled = true) {
-  return useData(enabled ? 'all-services' : null, (signal) =>
-    api.all<Service>('/v1/services?limit=200', { signal }),
-  );
+/** Every item that is not retired. */
+export function useAllItems() {
+  return useData('all-items', (signal) => api.all<Item>('/v1/items?limit=200', { signal }));
 }
 
 /** A list that grows with `more()`. `path` runs once for every new `key`, and may hold a moment in time. */

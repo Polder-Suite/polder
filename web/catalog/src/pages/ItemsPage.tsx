@@ -14,6 +14,7 @@ import {
   navigate,
   PageHeader,
   Select,
+  StatusTag,
   suggestKey,
   TextArea,
   TextField,
@@ -21,8 +22,20 @@ import {
   withBase,
   useSession,
 } from '@polder/ui';
-import { serviceHref, servicePath, usePaged, useTeams, type Service, type Team } from '../data';
+import {
+  itemHref,
+  itemPath,
+  KINDS,
+  LIFECYCLES,
+  usePaged,
+  useTeams,
+  type Item,
+  type Kind,
+  type Lifecycle,
+  type Team,
+} from '../data';
 import { LoadMore, MissingTag } from '../parts';
+import { buildProperties, PropertyFields, useProperties } from './ItemForms';
 
 type View = 'list' | 'tiles';
 const VIEW_KEY = 'catalog.services.view';
@@ -33,13 +46,15 @@ function setFilter(name: string, value: string) {
   if (value) search.set(name, value);
   else search.delete(name);
   const query = search.toString();
-  navigate(query ? `/?${query}` : '/', { replace: true });
+  navigate(query ? `/items?${query}` : '/items', { replace: true });
 }
 
-export function ServicesPage() {
+export function ItemsPage() {
   const search = useSearch();
   const q = search.get('q') ?? '';
   const owner = search.get('owner') ?? '';
+  const kind = search.get('kind') ?? '';
+  const lifecycle = search.get('lifecycle') ?? '';
   const canWrite = useSession().can('services:write');
   const { teams, teamName } = useTeams();
   const [adding, setAdding] = useState(false);
@@ -60,10 +75,12 @@ export function ServicesPage() {
 
   const query = new URLSearchParams({ limit: '50' });
   if (q) query.set('q', q);
+  if (kind) query.set('kind', kind);
   if (owner) query.set('owner', owner);
-  const path = `/v1/services?${query}`;
-  const list = usePaged<Service>(path, () => path);
-  const filtered = Boolean(q || owner);
+  if (lifecycle) query.set('lifecycle', lifecycle);
+  const path = `/v1/items?${query}`;
+  const list = usePaged<Item>(path, () => path);
+  const filtered = Boolean(q || kind || owner || lifecycle);
   const empty = !filtered && list.first.data?.length === 0;
 
   function show(next: View) {
@@ -73,21 +90,29 @@ export function ServicesPage() {
 
   const add = canWrite && (
     <Button icon="plus" onClick={() => setAdding(true)}>
-      Add service
+      Add item
     </Button>
   );
   const teamOptions = teams.data ?? [];
 
   return (
     <>
-      <PageHeader title="Services" actions={add}>
-        What you run, who owns it and what depends on it.
+      <PageHeader title="Items" actions={add}>
+        What you run and use, who owns it and what depends on it.
       </PageHeader>
       {!empty && (
         <div className="cat-filters">
           <div className="cat-filters__search">
             <TextField label="Search" type="search" value={text} onChange={(event) => setText(event.target.value)} />
           </div>
+          <Select label="Kind" value={kind} onChange={(event) => setFilter('kind', event.target.value)}>
+            <option value="">All kinds</option>
+            {Object.entries(KINDS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Select>
           <Select label="Owner team" value={owner} onChange={(event) => setFilter('owner', event.target.value)}>
             <option value="">All teams</option>
             {teamOptions.map((team) => (
@@ -96,6 +121,14 @@ export function ServicesPage() {
               </option>
             ))}
             {owner && !teamOptions.some((team) => team.key === owner) && <option value={owner}>{owner}</option>}
+          </Select>
+          <Select label="Lifecycle" value={lifecycle} onChange={(event) => setFilter('lifecycle', event.target.value)}>
+            <option value="">Planned and live</option>
+            {Object.entries(LIFECYCLES).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
           </Select>
           <div className="cat-toggle" role="group" aria-label="Show as">
             <Button variant="secondary" icon="list" aria-pressed={view === 'list'} onClick={() => show('list')}>
@@ -113,35 +146,37 @@ export function ServicesPage() {
             <FirstSteps add={add} />
           ) : items.length === 0 ? (
             <EmptyState
-              title="No services match"
+              title="No items match"
               action={
-                <Button variant="secondary" onClick={() => navigate('/', { replace: true })}>
+                <Button variant="secondary" onClick={() => navigate('/items', { replace: true })}>
                   Clear the filters
                 </Button>
               }
             >
-              Try another word or team.
+              Try another word or filter.
             </EmptyState>
           ) : (
             <>
               <p className="pl-hidden" role="status">
-                {items.length} {items.length === 1 ? 'service' : 'services'} shown
+                {items.length} {items.length === 1 ? 'item' : 'items'} shown
                 {list.hasMore ? ', there are more' : ''}.
               </p>
-              <ul className={view === 'tiles' ? 'cat-services cat-services--tiles' : 'cat-services'}>
-                {items.map((service) => (
-                  <li key={service.key}>
-                    <Avatar name={service.name} kind="thing" size={36} decorative />
-                    <div className="cat-services__main">
-                      <Link href={serviceHref(service.key)}>{service.name}</Link>
-                      <p className="pl-muted">{service.description ?? 'No description'}</p>
+              <ul className={view === 'tiles' ? 'cat-items cat-items--tiles' : 'cat-items'}>
+                {items.map((item) => (
+                  <li key={item.key}>
+                    <Avatar name={item.name} kind="thing" size={36} decorative />
+                    <div className="cat-items__main">
+                      <Link href={itemHref(item.key)}>{item.name}</Link>
+                      <p className="pl-muted">{item.description ?? 'No description'}</p>
                     </div>
-                    <div className="cat-services__side">
+                    <div className="cat-items__side">
+                      <span>{KINDS[item.kind]}</span>
                       <span>
                         <span className="pl-muted">Owner: </span>
-                        {service.owner ? teamName(service.owner) : 'None'}
+                        {item.owner ? teamName(item.owner) : 'None'}
                       </span>
-                      {service.missing && <MissingTag />}
+                      {item.lifecycle !== 'live' && <StatusTag>{LIFECYCLES[item.lifecycle]}</StatusTag>}
+                      {item.missing && <MissingTag />}
                     </div>
                   </li>
                 ))}
@@ -151,8 +186,8 @@ export function ServicesPage() {
           )
         }
       </Loaded>
-      <Dialog open={adding} title="Add service" onClose={() => setAdding(false)}>
-        <NewServiceForm teams={teamOptions} onCancel={() => setAdding(false)} />
+      <Dialog open={adding} title="Add item" onClose={() => setAdding(false)}>
+        <NewItemForm kind={kind in KINDS ? (kind as Kind) : 'service'} teams={teamOptions} onCancel={() => setAdding(false)} />
       </Dialog>
     </>
   );
@@ -161,10 +196,11 @@ export function ServicesPage() {
 function syncExample() {
   return `# Needs a token for a service with sources:write. Make one on the API tokens page,
 # in the menu under your initials.
-curl -X PUT ${window.location.origin}${withBase('/v1/sources/aws/services')} \\
+curl -X PUT ${window.location.origin}${withBase('/v1/sources/aws/items')} \\
   -H "Authorization: Bearer <token>" \\
   -H "Content-Type: application/json" \\
-  -d '{"services":[{"key":"checkout-api","depends_on":["ledger"]},{"key":"ledger"}]}'`;
+  -d '{"items":[{"key":"checkout-api","relations":[{"type":"runs_on","item":"cluster-1"}]},
+       {"key":"cluster-1","kind":"cluster"}]}'`;
 }
 
 function FirstSteps({ add }: { add: React.ReactNode }) {
@@ -182,7 +218,7 @@ function FirstSteps({ add }: { add: React.ReactNode }) {
       <ol className="cat-steps">
         <li>
           <h3>Add a team</h3>
-          <p>A team owns services.</p>
+          <p>A team owns services, servers, databases and other items.</p>
           {can('teams:write') && (
             <LinkButton href="/teams" variant="secondary">
               Go to teams
@@ -190,13 +226,13 @@ function FirstSteps({ add }: { add: React.ReactNode }) {
           )}
         </li>
         <li>
-          <h3>Add a service</h3>
-          <p>Give it a name, a description and an owner.</p>
+          <h3>Add an item</h3>
+          <p>Give it a name, a kind and an owner.</p>
           {add}
         </li>
         <li>
-          <h3>Say what it depends on</h3>
-          <p>Open a service and choose Edit dependencies. Then you can see what breaks if something breaks.</p>
+          <h3>Say how they are related</h3>
+          <p>Open an item and choose Edit relations. Then you can see what breaks if something breaks.</p>
         </li>
         <li>
           <h3>Or sync from a source</h3>
@@ -218,11 +254,14 @@ function FirstSteps({ add }: { add: React.ReactNode }) {
   );
 }
 
-function NewServiceForm({ teams, onCancel }: { teams: Team[]; onCancel: () => void }) {
+function NewItemForm({ kind: first, teams, onCancel }: { kind: Kind; teams: Team[]; onCancel: () => void }) {
   const [name, setName] = useState('');
   const [typedKey, setKey] = useState<string>();
   const [description, setDescription] = useState('');
   const [owner, setOwner] = useState('');
+  const [kind, setKind] = useState<string>(first);
+  const [lifecycle, setLifecycle] = useState<string>('live');
+  const properties = useProperties();
   const [busy, setBusy] = useState(false);
   const [taken, setTaken] = useState<string>();
   const [error, setError] = useState<unknown>();
@@ -233,8 +272,8 @@ function NewServiceForm({ teams, onCancel }: { teams: Team[]; onCancel: () => vo
     setBusy(true);
     setError(undefined);
     try {
-      // Saving under a key that exists would change that service.
-      const exists = await api.get(servicePath(key)).then(
+      // Saving under a key that exists would change that item.
+      const exists = await api.get(itemPath(key)).then(
         () => true,
         (caught) => {
           if (caught instanceof ApiError && caught.status === 404) return false;
@@ -246,12 +285,15 @@ function NewServiceForm({ teams, onCancel }: { teams: Team[]; onCancel: () => vo
         setBusy(false);
         return;
       }
-      await api.put(servicePath(key), {
+      await api.put(itemPath(key), {
         name: name.trim() || undefined,
         description: description.trim() || undefined,
         owner: owner || undefined,
+        kind,
+        lifecycle: lifecycle as Lifecycle,
+        properties: buildProperties({}, properties),
       });
-      navigate(serviceHref(key));
+      navigate(itemHref(key));
     } catch (caught) {
       setError(caught);
       setBusy(false);
@@ -264,13 +306,27 @@ function NewServiceForm({ teams, onCancel }: { teams: Team[]; onCancel: () => vo
       <TextField label="Name" value={name} onChange={(event) => setName(event.target.value)} required />
       <TextField
         label="Key"
-        hint="Lowercase letters, digits, hyphens and underscores. Sources use it to find this service."
-        error={taken === key ? 'A service already has this key. Choose another one.' : undefined}
+        hint="Lowercase letters, digits, hyphens and underscores. Sources use it to find this item."
+        error={taken === key ? 'An item already has this key. Choose another one.' : undefined}
         value={key}
         onChange={(event) => setKey(event.target.value)}
         pattern={KEY_PATTERN}
         required
       />
+      <Select label="Kind" value={kind} onChange={(event) => setKind(event.target.value)}>
+        {Object.entries(KINDS).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </Select>
+      <Select label="Lifecycle" value={lifecycle} onChange={(event) => setLifecycle(event.target.value)}>
+        {Object.entries(LIFECYCLES).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </Select>
       <TextArea label="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} />
       <Select label="Owner team" value={owner} onChange={(event) => setOwner(event.target.value)}>
         <option value="">No owner</option>
@@ -280,12 +336,13 @@ function NewServiceForm({ teams, onCancel }: { teams: Team[]; onCancel: () => vo
           </option>
         ))}
       </Select>
+      <PropertyFields saved={{}} properties={properties} />
       <div className="pl-actions">
         <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
         <Button type="submit" busy={busy}>
-          Add service
+          Add item
         </Button>
       </div>
     </form>

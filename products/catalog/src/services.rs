@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+//! `/v1/services`: the items of kind `service`, with the requests and answers
+//! they had before there were other items. The logic is in [`crate::items`].
 
 use axum::{
     Json,
@@ -6,20 +7,21 @@ use axum::{
     http::HeaderMap,
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
 use polder_core::{
-    audit,
-    auth::{Actor, ActorKind},
+    auth::Actor,
     error::ApiError,
-    http::{Body, Query, check_key, check_version, etag},
+    http::{Body, Query, etag},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 
-use crate::impact::{Dependency, Direction, affected};
+use crate::{
+    impact::RelationType,
+    items::{self, Item, Page, Reach, SERVICE, Synced, Target},
+};
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 pub struct Service {
     pub key: String,
     pub name: String,
@@ -29,10 +31,16 @@ pub struct Service {
     pub missing: bool,
 }
 
-#[derive(Serialize)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    pub next_cursor: Option<String>,
+impl From<Item> for Service {
+    fn from(item: Item) -> Self {
+        Self {
+            key: item.key,
+            name: item.name,
+            description: item.description,
+            owner: item.owner,
+            missing: item.missing,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -51,35 +59,21 @@ pub async fn list(
     find(&pool, &actor, filter).await.map(Json)
 }
 
+/// Retired services are left out.
 pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<Service>, ApiError> {
-    actor.require("services:read")?;
-    let limit = filter.limit.unwrap_or(50).clamp(1, 200);
-    let mut items: Vec<Service> = sqlx::query_as(
-        "SELECT key, name, description, owner, missing FROM service_view
-         WHERE workspace_id = $1 AND ($2::text IS NULL OR owner = $2)
-           AND ($3::text IS NULL
-                OR position(lower($3) IN lower(concat_ws(' ', key, name, description))) > 0)
-           AND ($4::text IS NULL OR key > $4)
-         ORDER BY key LIMIT $5",
-    )
-    .bind(&actor.workspace_id)
-    .bind(filter.owner)
-    .bind(filter.q)
-    .bind(filter.cursor)
-    .bind(limit + 1)
-    .fetch_all(pool)
-    .await?;
-    let more = items.len() as i64 > limit;
-    items.truncate(limit as usize);
-    let next_cursor = items.last().filter(|_| more).map(|item| item.key.clone());
-    Ok(Page { items, next_cursor })
-}
-
-#[derive(Serialize, sqlx::FromRow)]
-struct SeenBy {
-    source: String,
-    missing: bool,
-    seen_at: DateTime<Utc>,
+    let filter = items::Filter {
+        kind: Some(SERVICE.to_owned()),
+        owner: filter.owner,
+        q: filter.q,
+        limit: filter.limit,
+        cursor: filter.cursor,
+        ..Default::default()
+    };
+    let page = items::find(pool, actor, filter).await?;
+    Ok(Page {
+        items: page.items.into_iter().map(Service::from).collect(),
+        next_cursor: page.next_cursor,
+    })
 }
 
 pub async fn get(
@@ -89,30 +83,29 @@ pub async fn get(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("services:read")?;
     let mut connection = pool.acquire().await?;
-    let (service, version) = read(&mut connection, &actor.workspace_id, &key)
+    let workspace = &actor.workspace_id;
+    let (item, version) = items::read(&mut connection, workspace, &key)
         .await?
+        .filter(|(item, _)| item.kind == SERVICE)
         .ok_or_else(|| unknown(&key))?;
-    let sources: Vec<SeenBy> = sqlx::query_as(
-        "SELECT source, missing, seen_at FROM service_sources
-         WHERE workspace_id = $1 AND service = $2 ORDER BY source",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&key)
-    .fetch_all(&mut *connection)
-    .await?;
+    let sources = items::sources(&mut connection, workspace, &key).await?;
     let declared: Vec<String> = sqlx::query_scalar(
-        "SELECT needs FROM dependencies
-         WHERE workspace_id = $1 AND service = $2 AND known_from = 'declared' ORDER BY needs",
+        "SELECT target FROM relations
+         WHERE workspace_id = $1 AND item = $2 AND type = 'needs' AND known_from = 'declared'
+         ORDER BY target",
     )
-    .bind(&actor.workspace_id)
+    .bind(workspace)
     .bind(&key)
     .fetch_all(&mut *connection)
     .await?;
-    // What `PUT` stored, so that a form can send it back without fixing what sources say.
     // Read after the version: a save in between then makes `If-Match` fail.
-    let set = set_by_hand(&mut connection, &actor.workspace_id, &key).await?;
-    let mut body = json!(service);
-    body["set_by_hand"] = json!(set);
+    let set = items::set_by_hand(&mut connection, workspace, &key).await?;
+    let mut body = json!(Service::from(item));
+    body["set_by_hand"] = json!(NewService {
+        name: set.name,
+        description: set.description,
+        owner: set.owner,
+    });
     body["sources"] = json!(sources);
     body["depends_on"] = json!(declared);
     Ok((etag(version), Json(body)))
@@ -139,7 +132,8 @@ pub async fn put(
     Ok((etag(version), Json(service)))
 }
 
-/// `change` gets what people set before and returns what must be saved.
+/// `change` gets what people set before and returns what must be saved. The
+/// properties and the lifecycle of the item stay.
 pub async fn save(
     pool: &PgPool,
     actor: &Actor,
@@ -147,53 +141,21 @@ pub async fn save(
     headers: &HeaderMap,
     change: impl FnOnce(NewService) -> NewService,
 ) -> Result<(Service, i32), ApiError> {
-    actor.require("services:write")?;
-    check_key("service", key)?;
-    let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let before = read(&mut transaction, &actor.workspace_id, key).await?;
-    check_version(headers, before.as_ref().map(|(_, version)| *version))?;
-    let set = set_by_hand(&mut transaction, &actor.workspace_id, key).await?;
-    let new = change(set);
-    if let Some(owner) = &new.owner {
-        let missing = unknown_teams(&mut transaction, &actor.workspace_id, &[owner]).await?;
-        if !missing.is_empty() {
-            return Err(ApiError::invalid(
-                format!("There is no team {owner}"),
-                "Create it first with PUT /v1/teams/{key}",
-            ));
-        }
-    }
-    sqlx::query(
-        "INSERT INTO services AS s (workspace_id, key, by_hand, name, description, owner)
-         VALUES ($1, $2, true, $3, $4, $5)
-         ON CONFLICT (workspace_id, key) DO UPDATE
-         SET by_hand = true, name = excluded.name, description = excluded.description,
-             owner = excluded.owner, version = s.version + 1",
-    )
-    .bind(&actor.workspace_id)
-    .bind(key)
-    .bind(&new.name)
-    .bind(&new.description)
-    .bind(&new.owner)
-    .execute(&mut *transaction)
+    let (item, version) = items::save(pool, actor, key, headers, Some(SERVICE), |mut set| {
+        let new = change(NewService {
+            name: set.name,
+            description: set.description,
+            owner: set.owner,
+        });
+        set.name = new.name;
+        set.description = new.description;
+        set.owner = new.owner;
+        // Saving it here says that it is a service. No source may change that.
+        set.kind = Some(SERVICE.to_owned());
+        set
+    })
     .await?;
-    let (service, version) = read(&mut transaction, &actor.workspace_id, key)
-        .await?
-        .ok_or_else(|| unknown(key))?;
-    if let (ActorKind::Agent, Some((before, _))) = (actor.kind, before)
-        && before.owner != service.owner
-    {
-        // This changes who gets paged. Dropping the transaction undoes the change.
-        return Err(ApiError::forbidden(
-            "agent_not_allowed",
-            "An agent cannot give a service to another team by itself",
-            "Leave the owner as it is, or ask the person you act for to change it",
-        ));
-    }
-    audit::record(&mut transaction, actor, "service.saved", key, json!(new)).await?;
-    transaction.commit().await?;
-    Ok((service, version))
+    Ok((item.into(), version))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -202,126 +164,52 @@ pub struct Needs {
     depends_on: Vec<String>,
 }
 
-/// Replaces what people declared. What sources saw stays.
+/// Replaces what people declared the service needs. Other relations and what
+/// sources saw stay.
 pub async fn put_dependencies(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(key): Path<String>,
     Body(mut new): Body<Needs>,
 ) -> Result<Json<Needs>, ApiError> {
-    actor.require("services:write")?;
     new.depends_on.sort();
     new.depends_on.dedup();
-    if new.depends_on.contains(&key) {
-        return Err(ApiError::invalid(
-            "A service cannot depend on itself",
-            format!("Remove {key} from depends_on"),
-        ));
-    }
-    let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let mut keys = new.depends_on.clone();
-    keys.push(key.clone());
-    let known: Vec<String> =
-        sqlx::query_scalar("SELECT key FROM services WHERE workspace_id = $1 AND key = ANY($2)")
-            .bind(&actor.workspace_id)
-            .bind(&keys)
-            .fetch_all(&mut *transaction)
-            .await?;
-    if !known.contains(&key) {
-        return Err(unknown(&key));
-    }
-    if let Some(missing) = keys.iter().find(|key| !known.contains(key)) {
-        return Err(ApiError::invalid(
-            format!("There is no service {missing}"),
-            "Create it first with PUT /v1/services/{key}",
-        ));
-    }
-    sqlx::query(
-        "DELETE FROM dependencies
-         WHERE workspace_id = $1 AND service = $2 AND known_from = 'declared'",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&key)
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query(
-        "INSERT INTO dependencies (workspace_id, service, needs, known_from, source)
-         SELECT $1, $2, needs, 'declared', '' FROM unnest($3::text[]) AS needs",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&key)
-    .bind(&new.depends_on)
-    .execute(&mut *transaction)
-    .await?;
-    audit::record(
-        &mut transaction,
-        &actor,
-        "dependencies.saved",
-        &key,
-        json!(new),
-    )
-    .await?;
-    transaction.commit().await?;
+    let relations: Vec<(RelationType, String)> = new
+        .depends_on
+        .iter()
+        .map(|target| (RelationType::Needs, target.clone()))
+        .collect();
+    items::replace_declared(&pool, &actor, &key, Some(RelationType::Needs), &relations).await?;
     Ok(Json(new))
 }
 
-#[derive(Deserialize)]
-pub struct Reach {
-    #[serde(default)]
-    pub direction: Direction,
-    pub depth: Option<u32>,
-}
-
+/// The whole map is walked, and only the services in it are listed.
 pub async fn get_impact(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(key): Path<String>,
     Query(reach): Query<Reach>,
 ) -> Result<Json<Value>, ApiError> {
-    impact(&pool, &actor, &key, reach).await.map(Json)
-}
-
-pub async fn impact(
-    pool: &PgPool,
-    actor: &Actor,
-    key: &str,
-    reach: Reach,
-) -> Result<Value, ApiError> {
-    actor.require("services:read")?;
-    let mut connection = pool.acquire().await?;
-    read(&mut connection, &actor.workspace_id, key)
+    let direction = reach.direction;
+    let (_, found) = items::impact(&pool, &actor, &key, reach)
         .await?
-        .ok_or_else(|| unknown(key))?;
-    let dependencies: Vec<Dependency> = sqlx::query_as(
-        "SELECT service, needs, known_from FROM dependencies WHERE workspace_id = $1",
-    )
-    .bind(&actor.workspace_id)
-    .fetch_all(&mut *connection)
-    .await?;
-    let depth = reach.depth.unwrap_or(3).clamp(1, 20);
-    let found = affected(&dependencies, key, reach.direction, depth);
-    let keys: Vec<&str> = found.iter().map(|item| item.key.as_str()).collect();
-    let owners: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT key, owner FROM service_view WHERE workspace_id = $1 AND key = ANY($2)",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&keys)
-    .fetch_all(&mut *connection)
-    .await?;
-    let owners: HashMap<String, Option<String>> = owners.into_iter().collect();
-    let items: Vec<Value> = found
-        .iter()
+        .filter(|(start, _)| start.kind == SERVICE)
+        .ok_or_else(|| unknown(&key))?;
+    let services: Vec<Value> = found
+        .into_iter()
+        .filter(|item| item.kind == SERVICE)
         .map(|item| {
             json!({
                 "key": item.key,
                 "depth": item.depth,
-                "owner": owners.get(&item.key),
+                "owner": item.owner,
                 "known_from": item.known_from,
             })
         })
         .collect();
-    Ok(json!({ "service": key, "direction": reach.direction, "items": items }))
+    Ok(Json(
+        json!({ "service": key, "direction": direction, "items": services }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -341,201 +229,43 @@ struct SyncedService {
     depends_on: Vec<String>,
 }
 
-/// Replaces everything one source knows. Leaves out teams and dependencies
-/// that do not exist and reports them, so one mistake cannot stop a sync.
+/// The same sync as for items, with every item a service. Both replace all that
+/// the source knows, so a source uses one of the two.
 pub async fn sync(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(source): Path<String>,
-    Body(Sync { mut services }): Body<Sync>,
+    Body(Sync { services }): Body<Sync>,
 ) -> Result<Json<Value>, ApiError> {
-    actor.require("sources:write")?;
-    check_key("source", &source)?;
-    for service in &services {
-        check_key("service", &service.key)?;
-    }
-    services.sort_by(|a, b| a.key.cmp(&b.key));
-    if let Some(pair) = services.windows(2).find(|pair| pair[0].key == pair[1].key) {
-        return Err(ApiError::invalid(
-            format!("The service {} is in the list twice", pair[0].key),
-            "Send every service once",
-        ));
-    }
-
-    let mut transaction = pool.begin().await?;
-    lock_workspace(&mut transaction, &actor.workspace_id).await?;
-    let owners: Vec<&String> = services.iter().filter_map(|s| s.owner.as_ref()).collect();
-    let unknown_teams = unknown_teams(&mut transaction, &actor.workspace_id, &owners).await?;
-    for service in &mut services {
-        service.owner = service.owner.take().filter(|t| !unknown_teams.contains(t));
-    }
-    let keys: Vec<&str> = services.iter().map(|s| s.key.as_str()).collect();
-    let names: Vec<Option<&str>> = services.iter().map(|s| s.name.as_deref()).collect();
-    let descriptions: Vec<Option<&str>> =
-        services.iter().map(|s| s.description.as_deref()).collect();
-    let owners: Vec<Option<&str>> = services.iter().map(|s| s.owner.as_deref()).collect();
-
-    sqlx::query(
-        "INSERT INTO services (workspace_id, key, by_hand)
-         SELECT $1, key, false FROM unnest($2::text[]) AS key
-         ON CONFLICT (workspace_id, key) DO NOTHING",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&keys)
-    .execute(&mut *transaction)
-    .await?;
-    let missing: Vec<String> = sqlx::query_scalar(
-        "UPDATE service_sources SET missing = true
-         WHERE workspace_id = $1 AND source = $2 AND NOT missing AND service <> ALL($3)
-         RETURNING service",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&source)
-    .bind(&keys)
-    .fetch_all(&mut *transaction)
-    .await?;
-    sqlx::query(
-        "INSERT INTO service_sources
-            (workspace_id, source, service, name, description, owner, seen_at)
-         SELECT $1, $2, key, name, description, owner, now()
-         FROM unnest($3::text[], $4::text[], $5::text[], $6::text[])
-            AS item (key, name, description, owner)
-         ON CONFLICT (workspace_id, source, service) DO UPDATE
-         SET name = excluded.name, description = excluded.description, owner = excluded.owner,
-             seen_at = excluded.seen_at, missing = false",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&source)
-    .bind(&keys)
-    .bind(&names)
-    .bind(&descriptions)
-    .bind(&owners)
-    .execute(&mut *transaction)
-    .await?;
-
-    let (from, to): (Vec<&str>, Vec<&str>) = services
-        .iter()
-        .flat_map(|s| {
-            s.depends_on
-                .iter()
-                .map(|needs| (s.key.as_str(), needs.as_str()))
+    let services = services
+        .into_iter()
+        .map(|service| Synced {
+            key: service.key,
+            name: service.name,
+            description: service.description,
+            owner: service.owner,
+            kind: Some(SERVICE.to_owned()),
+            properties: None,
+            relations: service
+                .depends_on
+                .into_iter()
+                .map(|item| Target {
+                    kind: "needs".to_owned(),
+                    item,
+                })
+                .collect(),
         })
-        .filter(|(service, needs)| service != needs)
-        .unzip();
-    sqlx::query("DELETE FROM dependencies WHERE workspace_id = $1 AND source = $2")
-        .bind(&actor.workspace_id)
-        .bind(&source)
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::query(
-        "INSERT INTO dependencies (workspace_id, service, needs, known_from, source)
-         SELECT DISTINCT $1, seen.service, seen.needs, 'traffic', $2
-         FROM unnest($3::text[], $4::text[]) AS seen (service, needs)
-         JOIN services ON services.workspace_id = $1 AND services.key = seen.needs",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&source)
-    .bind(&from)
-    .bind(&to)
-    .execute(&mut *transaction)
+        .collect();
+    let result = items::sync(&pool, &actor, &source, SERVICE, services, |result| {
+        json!({
+            "synced": result.synced,
+            "missing": result.missing,
+            "unknown_teams": result.unknown_teams,
+            "unknown_services": result.unknown_items,
+        })
+    })
     .await?;
-    let unknown_services: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT needs FROM unnest($2::text[]) AS needs
-         WHERE NOT EXISTS (SELECT 1 FROM services WHERE workspace_id = $1 AND key = needs)
-         ORDER BY needs",
-    )
-    .bind(&actor.workspace_id)
-    .bind(&to)
-    .fetch_all(&mut *transaction)
-    .await?;
-    let result = json!({
-        "synced": services.len(),
-        "missing": missing,
-        "unknown_teams": unknown_teams,
-        "unknown_services": unknown_services,
-    });
-    audit::record(
-        &mut transaction,
-        &actor,
-        "source.synced",
-        &source,
-        result.clone(),
-    )
-    .await?;
-    transaction.commit().await?;
     Ok(Json(result))
-}
-
-async fn read(
-    connection: &mut PgConnection,
-    workspace_id: &str,
-    key: &str,
-) -> Result<Option<(Service, i32)>, sqlx::Error> {
-    #[derive(sqlx::FromRow)]
-    struct Row {
-        #[sqlx(flatten)]
-        service: Service,
-        version: i32,
-    }
-    let row: Option<Row> =
-        sqlx::query_as("SELECT * FROM service_view WHERE workspace_id = $1 AND key = $2")
-            .bind(workspace_id)
-            .bind(key)
-            .fetch_optional(connection)
-            .await?;
-    Ok(row.map(|row| (row.service, row.version)))
-}
-
-/// Empty fields for a service that does not exist.
-async fn set_by_hand(
-    connection: &mut PgConnection,
-    workspace_id: &str,
-    key: &str,
-) -> Result<NewService, sqlx::Error> {
-    let set: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT name, description, owner FROM services WHERE workspace_id = $1 AND key = $2",
-    )
-    .bind(workspace_id)
-    .bind(key)
-    .fetch_optional(connection)
-    .await?;
-    Ok(
-        set.map_or_else(NewService::default, |(name, description, owner)| {
-            NewService {
-                name,
-                description,
-                owner,
-            }
-        }),
-    )
-}
-
-async fn unknown_teams(
-    connection: &mut PgConnection,
-    workspace_id: &str,
-    keys: &[&String],
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT DISTINCT asked FROM unnest($2::text[]) AS asked
-         WHERE NOT EXISTS (SELECT 1 FROM teams WHERE workspace_id = $1 AND key = asked)
-         ORDER BY asked",
-    )
-    .bind(workspace_id)
-    .bind(keys)
-    .fetch_all(connection)
-    .await
-}
-
-/// One change at a time per workspace, so that a sync and a person cannot collide.
-async fn lock_workspace(
-    connection: &mut PgConnection,
-    workspace_id: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT 1 FROM workspaces WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(workspace_id)
-        .execute(connection)
-        .await?;
-    Ok(())
 }
 
 pub fn unknown(key: &str) -> ApiError {

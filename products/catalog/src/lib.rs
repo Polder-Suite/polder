@@ -2,6 +2,7 @@
 
 pub mod changes;
 pub mod impact;
+pub mod items;
 pub mod services;
 pub mod teams;
 pub mod tools;
@@ -54,6 +55,15 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
             put(services::put_dependencies),
         )
         .route("/services/{key}/changes", post(changes::add))
+        .route("/items", get(items::list))
+        .route(
+            "/items/{key}",
+            get(items::get).put(items::put).delete(items::delete),
+        )
+        .route("/items/{key}/relations", put(items::put_relations))
+        .route("/items/{key}/impact", get(items::get_impact))
+        .route("/items/{key}/changes", post(changes::add_to_item))
+        .route("/sources/{name}/items", put(items::put_source))
         .route("/changes", get(changes::list))
         .route("/sources/{name}/services", put(services::sync))
         .route("/teams", get(teams::list))

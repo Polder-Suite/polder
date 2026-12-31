@@ -34,7 +34,7 @@ export function TeamsPage() {
   return (
     <>
       <PageHeader title="Teams" actions={add}>
-        Who owns your services.
+        Who owns your services and other items.
       </PageHeader>
       {!allowed ? (
         <EmptyState title="You cannot see teams">Ask for the permission to read teams.</EmptyState>
@@ -69,8 +69,8 @@ export function TeamsPage() {
                       </ul>
                     )}
                     <div className="pl-row cat-teams__actions">
-                      <LinkButton variant="secondary" href={`/?owner=${encodeURIComponent(team.key)}`}>
-                        See services<span className="pl-hidden"> of {team.name}</span>
+                      <LinkButton variant="secondary" href={`/items?owner=${encodeURIComponent(team.key)}`}>
+                        See items<span className="pl-hidden"> of {team.name}</span>
                       </LinkButton>
                       {canWrite && (
                         <Button variant="quiet" onClick={() => setEditing(team)}>

@@ -13,7 +13,7 @@ const change = (id: string, at: string, title: string) => ({
   version: null,
   url: null,
 });
-const services = list({ key: 'web', name: 'Web shop', description: null, owner: null, missing: false });
+const items = list({ key: 'web', name: 'Web shop' });
 const show = () =>
   render(
     <WithSession session={{ ...TEST_SESSION, permissions: ['services:read'] }}>
@@ -27,7 +27,7 @@ describe('Changes page', () => {
     vi.setSystemTime(new Date('2027-01-04T15:00:00Z'));
     const user = userEvent.setup();
     mockApi({
-      'GET /v1/services?limit=200': services,
+      'GET /v1/items?limit=200': items,
       'GET /v1/changes?limit=50': {
         body: { items: [change('b', '2027-01-04T12:00:00Z', 'Today one')], next_cursor: 'b' },
       },
@@ -43,7 +43,7 @@ describe('Changes page', () => {
     await user.click(screen.getByRole('button', { name: 'Load more' }));
     await screen.findByRole('heading', { name: 'Yesterday' });
 
-    await choose(user, screen.getByLabelText('Service'), 'web');
+    await choose(user, screen.getByLabelText('Item'), 'web');
     await screen.findByRole('heading', { name: 'No changes match' });
     await choose(user, screen.getByLabelText('Period'), 'hour');
     await screen.findByText('Just now');
@@ -54,7 +54,7 @@ describe('Changes page', () => {
     const user = userEvent.setup();
     let broken = true;
     mockApi({
-      'GET /v1/services?limit=200': services,
+      'GET /v1/items?limit=200': items,
       'GET /v1/changes?limit=50': () => (broken ? { status: 500, body: { title: 'Broken', fix: 'Wait' } } : list()),
     });
     show();

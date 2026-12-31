@@ -9,7 +9,7 @@ import {
   Select,
   useSearch,
 } from '@polder/ui';
-import { serviceHref, useAllServices, usePaged, type Change } from '../data';
+import { itemHref, useAllItems, usePaged, type Change } from '../data';
 import { ChangeItem, LoadMore } from '../parts';
 
 const PERIODS = [
@@ -43,21 +43,21 @@ export function ChangesPage() {
   const search = useSearch();
   const service = search.get('service') ?? '';
   const period = PERIODS.find((option) => option.value === search.get('period')) ?? PERIODS[0]!;
-  const services = useAllServices();
+  const items = useAllItems();
   const list = usePaged<Change>(`changes ${period.value} ${service}`, () => {
     const query = new URLSearchParams({ limit: '50' });
     if (service) query.set('service', service);
     if (period.ms) query.set('since', new Date(Date.now() - period.ms).toISOString());
     return `/v1/changes?${query}`;
   });
-  const known = services.data ?? [];
+  const known = items.data ?? [];
 
   return (
     <>
-      <PageHeader title="Changes">Releases and other changes across all services, newest first.</PageHeader>
+      <PageHeader title="Changes">Releases and other changes across all items, newest first.</PageHeader>
       <div className="cat-filters">
-        <Select label="Service" value={service} onChange={(event) => setFilter('service', event.target.value)}>
-          <option value="">All services</option>
+        <Select label="Item" value={service} onChange={(event) => setFilter('service', event.target.value)}>
+          <option value="">All items</option>
           {known.map((item) => (
             <option key={item.key} value={item.key}>
               {item.name}
@@ -85,11 +85,11 @@ export function ChangesPage() {
                   </Button>
                 }
               >
-                Try another service or a longer period.
+                Try another item or a longer period.
               </EmptyState>
             ) : (
               <EmptyState title="There are no changes yet">
-                Record one on the page of a service, or let your release pipeline send them.
+                Record one on the page of an item, or let your release pipeline send them.
               </EmptyState>
             )
           ) : (
@@ -100,7 +100,7 @@ export function ChangesPage() {
                   <ul className="cat-changes">
                     {changes.map((change) => (
                       <ChangeItem key={change.id} change={change}>
-                        <Link className="code cat-wrap" href={serviceHref(change.service)}>
+                        <Link className="code cat-wrap" href={itemHref(change.service)}>
                           {change.service}
                         </Link>
                       </ChangeItem>

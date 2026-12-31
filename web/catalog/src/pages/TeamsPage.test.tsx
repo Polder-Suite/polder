@@ -22,7 +22,7 @@ describe('Teams page', () => {
     mockApi({ 'GET /v1/teams': list(orders), 'GET /v1/people': people });
     show();
     await screen.findByText('Noor Bakker');
-    expect(screen.getByRole('link', { name: 'See services of Orders' }).getAttribute('href')).toBe('/?owner=orders');
+    expect(screen.getByRole('link', { name: 'See items of Orders' }).getAttribute('href')).toBe('/items?owner=orders');
   });
 
   it('sends the whole team, on top of what is saved now', async () => {

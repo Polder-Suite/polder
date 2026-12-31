@@ -16,7 +16,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 | --- | --- | --- |
 | **Polder Hub** | Holds accounts and invitations for the whole installation. People log in with GitHub. | Runs |
 | <img src="assets/on-call.svg" width="20" height="20" alt=""> **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
-| <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
+| <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, servers, databases and more, who owns them, how they depend on each other and what changed | Runs |
 | <img src="assets/work.svg" width="20" height="20" alt=""> **Work** | Tasks, bugs and sprints | Runs |
 | <img src="assets/docs.svg" width="20" height="20" alt=""> **Docs** | Pages and runbooks | Runs |
 | <img src="assets/chat.svg" width="20" height="20" alt=""> **Chat** | Team rooms, and a room for every incident | Planned |

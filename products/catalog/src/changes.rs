@@ -15,11 +15,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
 
-use crate::services::{Page, unknown};
+use crate::{
+    items::{self, Page, SERVICE, lock_workspace},
+    services,
+};
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Change {
     pub id: String,
+    /// The key of the item, which can also be of another kind.
     pub service: String,
     pub at: DateTime<Utc>,
     pub title: String,
@@ -37,40 +41,70 @@ pub struct NewChange {
     at: Option<DateTime<Utc>>,
 }
 
+/// `POST /v1/services/{key}/changes`, which is only for services.
 pub async fn add(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(service): Path<String>,
     Body(new): Body<NewChange>,
 ) -> Result<(StatusCode, Json<Change>), ApiError> {
+    let change = record(&pool, &actor, &service, Some(SERVICE), new).await?;
+    let change = change.ok_or_else(|| services::unknown(&service))?;
+    Ok((StatusCode::CREATED, Json(change)))
+}
+
+/// `POST /v1/items/{key}/changes`.
+pub async fn add_to_item(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path(item): Path<String>,
+    Body(new): Body<NewChange>,
+) -> Result<(StatusCode, Json<Change>), ApiError> {
+    let change = record(&pool, &actor, &item, None, new).await?;
+    let change = change.ok_or_else(|| items::unknown(&item))?;
+    Ok((StatusCode::CREATED, Json(change)))
+}
+
+/// `None` when there is no such item, of that kind if one is given.
+async fn record(
+    pool: &PgPool,
+    actor: &Actor,
+    item: &str,
+    kind: Option<&str>,
+    new: NewChange,
+) -> Result<Option<Change>, ApiError> {
     actor.require("changes:write")?;
     let mut transaction = pool.begin().await?;
+    lock_workspace(&mut transaction, &actor.workspace_id).await?;
     let change: Option<Change> = sqlx::query_as(
         "INSERT INTO changes (id, workspace_id, service, at, title, version, url)
-         SELECT $1, workspace_id, key, $4, $5, $6, $7 FROM services
-         WHERE workspace_id = $2 AND key = $3
+         SELECT $1, workspace_id, key, $4, $5, $6, $7 FROM item_view
+         WHERE workspace_id = $2 AND key = $3 AND ($8::text IS NULL OR kind = $8)
          RETURNING id, service, at, title, version, url",
     )
     .bind(id::new("chg"))
     .bind(&actor.workspace_id)
-    .bind(&service)
+    .bind(item)
     .bind(new.at.unwrap_or_else(Utc::now))
     .bind(&new.title)
     .bind(&new.version)
     .bind(&new.url)
+    .bind(kind)
     .fetch_optional(&mut *transaction)
     .await?;
-    let change = change.ok_or_else(|| unknown(&service))?;
+    let Some(change) = change else {
+        return Ok(None);
+    };
     audit::record(
         &mut transaction,
-        &actor,
+        actor,
         "change.added",
-        &service,
+        item,
         json!({ "id": change.id }),
     )
     .await?;
     transaction.commit().await?;
-    Ok((StatusCode::CREATED, Json(change)))
+    Ok(Some(change))
 }
 
 #[derive(Deserialize)]

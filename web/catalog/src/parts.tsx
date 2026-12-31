@@ -47,7 +47,7 @@ export function LoadMore({ list }: { list: { hasMore: boolean; busy: boolean; mo
 
 const SHOWN = 100;
 
-/** A searchable list of checkboxes, for picking people or services. */
+/** A searchable list of checkboxes, for picking people or items. */
 export function Picker({
   legend,
   searchLabel,

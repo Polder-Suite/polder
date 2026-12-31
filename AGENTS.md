@@ -1,6 +1,6 @@
 # Polder Suite: rules for coding agents
 
-Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Polder Hub holds the logins for the whole installation. Each product works without the other products: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services, teams, dependencies and changes. Work has projects, items, boards and cycles. Docs has spaces, pages, suggestions and search.
+Polder Suite is a free, open source, self-hostable suite for teams that build and run software. Polder Hub holds the logins for the whole installation. Each product works without the other products: On-call (which includes incidents), Catalog, Work and Docs. On-call can receive events, answer who is on call and escalate, but it does not deliver pages yet. Catalog knows services and other items such as servers and databases, their teams, how they are related and what changed. Work has projects, items, boards and cycles. Docs has spaces, pages, suggestions and search.
 
 ## Layout
 
@@ -9,7 +9,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `products/<name>`: one binary and one database per product.
 - `products/suite`: `polder-suite`, one binary that runs every product under one address, Hub at the root and the others under `/on-call`, `/catalog`, `/work` and `/docs`. Each keeps its own database.
 - `products/on-call/src/rotation.rs` and `escalation.rs`: the pure logic. `worker.rs` runs it, `api/` and `tools.rs` expose it.
-- `products/catalog/src/impact.rs`: the pure logic for what breaks if a service breaks.
+- `products/catalog/src/impact.rs`: the pure logic for what breaks if an item breaks. `items.rs` holds the items, and `services.rs` is the view of the services among them.
 - `products/work/src/rank.rs`, `status.rs` and `next.rs`: the pure logic for the order on a board, the status rules and what to pick up next. `api/` and `tools.rs` expose it.
 - `products/docs/src/edits.rs`, `passages.rs` and `tree.rs`: the pure logic for changing part of a text, splitting a page for search and the order of pages. `api/` and `tools.rs` expose it.
 - `web/<name>`: the screens of a product. What is built in `web/<name>/dist` is read from disk in a debug build and is part of the binary in a release build.

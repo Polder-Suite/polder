@@ -405,60 +405,116 @@ Needs approval: `page_person`, `swap_shift` when the other person has not agreed
 
 ## Catalog
 
-Catalog knows what you run, who owns it and what depends on it. Most of it is filled by machines, so writing the same thing twice must be harmless.
+Catalog knows what you run and use, who owns it and what depends on it. Most of it is filled by machines, so writing the same thing twice must be harmless.
 
-**Main things:** service, resource, team, dependency, change, source.
-
-| Call | What it does |
-| --- | --- |
-| `PUT /v1/services/{key}` | Creates or updates a service |
-| `GET /v1/services?owner={team}&q={text}` | Finds services |
-| `GET /v1/services/{key}/impact?direction=up&depth=3` | Shows what uses it, or with `down` what it needs |
-| `PUT /v1/services/{key}/dependencies` | Saves what it depends on |
-| `POST /v1/services/{key}/changes` | Records a release, usually from CI |
-| `GET /v1/changes?since={time}` | Shows recent changes across all services |
-| `PUT /v1/sources/{name}/services` | Syncs everything one source knows, such as AWS or Kubernetes |
-| `PUT /v1/teams/{key}` | Creates or updates a team |
-
-Added while building:
+**Main things:** item, relation, team, change, source.
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/services/{key}` | Shows one service, its sources and what people declared it depends on |
-| `GET /v1/teams` | Lists the teams |
+| `GET /v1/items?kind=&owner=&lifecycle=&property=name:value&q=` | Finds items. Without `lifecycle`, retired items are left out |
+| `GET /v1/items/{key}` | Shows one item, what people set, its sources and its relations both ways |
+| `PUT /v1/items/{key}` | Saves what people set: name, description, owner, kind, properties and lifecycle |
+| `PUT /v1/items/{key}/relations` | Saves all the relations that people declare for the item |
+| `GET /v1/items/{key}/impact?direction=up&depth=3` | Shows what is affected if it breaks, or with `down` what it depends on |
+| `POST /v1/items/{key}/changes` | Records a release or another change |
+| `DELETE /v1/items/{key}` | Deletes a retired item that no source sees, with its relations and changes |
+| `PUT /v1/sources/{name}/items` | Syncs everything one source knows, such as AWS or Kubernetes |
+| `GET /v1/changes?since={time}` | Shows recent changes across all items |
+| `GET /v1/teams` and `PUT /v1/teams/{key}` | Lists, creates and updates teams |
 | `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
 
-- **`PUT /v1/services/{key}` holds what people set.** A field that is left out is filled in by a source. `GET /v1/services/{key}` shows what people set in `set_by_hand`, with `null` for what they left out.
-- **A sync reports what it could not use,** such as an unknown team, and saves the rest.
-- **Permissions:** `services:read` (also for changes), `services:write`, `sources:write`, `changes:write`, `teams:read`, `teams:write`, `people:read`, `people:write`, `accounts:write`.
-- **Until approvals exist,** agents cannot change who owns a service, and there is no `set_owner` tool.
+### Items
+
+A service and every other thing is an item, and all items in a workspace share one set of keys.
+
+- **Kind** is `service`, `server`, `cluster`, `database`, `queue`, `storage`, `domain`, `certificate`, `vendor` or `other`.
+- **Properties** are a flat object of text, numbers, `true` and `false`, such as `{"environment": "production"}`. A name has 1 to 64 lowercase letters, digits, hyphens or underscores. An item takes at most 50, with at most 1000 characters of text each.
+- **Lifecycle** is `planned`, `live` or `retired`. Only people set it, and it is `live` unless they say otherwise.
+- **People win from machines,** field by field and property by property. A field that nobody set is filled in by a source, and a kind that nobody gives is `service`. When sources disagree, one that still sees the item wins, and then the first by name.
+- **`PUT /v1/items/{key}` holds what people set.** A field that is left out is filled in by a source, and a lifecycle that is left out is `live`. `GET /v1/items/{key}` shows what people set in `set_by_hand`.
+
+```http
+PUT /v1/items/cluster-1
+
+{ "kind": "cluster", "owner": "platform", "properties": { "region": "eu" } }
+```
+
+### Relations
+
+A relation points from an item to another item.
+
+```http
+PUT /v1/items/checkout-api/relations
+
+{ "relations": [{ "type": "runs_on", "item": "cluster-1" }] }
+```
+
+| Type | Which one is affected when the other breaks |
+| --- | --- |
+| `needs`, `runs_on`, `stored_in` | The item, when its target breaks |
+| `part_of` | The target: when a part breaks, the whole is affected, and not the other way round |
+
+**`known_from` shows how sure we are:** `declared` by a person, seen in `traffic` for a `needs` relation from a source, or `found` for the other types from a source. Saving the relations replaces only what people declared.
 
 ### What breaks if this breaks
 
 ```http
-GET /v1/services/checkout-api/impact?direction=up&depth=2
+GET /v1/items/cluster-1/impact?direction=up&depth=2
 
 {
-  "service": "checkout-api",
+  "item": "cluster-1",
+  "direction": "up",
   "items": [
-    { "key": "web-shop", "depth": 1, "owner": "storefront", "known_from": "traffic" },
-    { "key": "order-service", "depth": 1, "owner": "orders", "known_from": "declared" }
+    { "key": "checkout-api", "kind": "service", "depth": 1, "owner": "orders", "known_from": "declared" },
+    { "key": "web-shop", "kind": "service", "depth": 2, "owner": "storefront", "known_from": "traffic" }
   ]
 }
 ```
 
-- **`known_from` shows how sure we are:** `declared` by a person, or seen in `traffic`.
-- **People win from machines.** A sync never overwrites a field that someone set by hand.
-- **A sync replaces only its own part.** A service that disappears from AWS is marked `missing` and not deleted.
+Retired items are left out, and nothing is reached through them. The impact of a retired item itself can still be asked for.
+
+### Syncing a source
+
+```http
+PUT /v1/sources/aws/items
+
+{ "items": [{ "key": "orders-db", "kind": "database", "properties": { "region": "eu" },
+              "relations": [{ "type": "runs_on", "item": "cluster-1" }] }] }
+```
+
+- **A sync replaces only its own part.** An item that disappears from a source is marked `missing` and not deleted.
+- **A sync reports what it could not use,** such as `unknown_teams` and `unknown_items`, and saves the rest. An invalid kind, type of relation or property refuses the whole request and says why.
+- **A source uses one of the two syncs,** items or services, because each replaces everything that the source knows.
+
+### Services
+
+`/v1/services` is a view of the items of kind `service`.
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/services?owner={team}&q={text}` | Finds services. Retired ones are left out |
+| `GET /v1/services/{key}` | Shows one service, its sources and in `depends_on` what people declared it needs |
+| `PUT /v1/services/{key}` | Saves name, description and owner. Kind, properties and lifecycle stay |
+| `PUT /v1/services/{key}/dependencies` | Saves what it needs. Other relations stay |
+| `GET /v1/services/{key}/impact` | Walks the whole map and lists the services in it |
+| `POST /v1/services/{key}/changes` | Records a release, usually from CI |
+| `PUT /v1/sources/{name}/services` | The same sync as for items, with every item a service and `depends_on` for what it needs |
+
+A key that belongs to another kind answers 404, and a `PUT` on it answers 409. A `PUT` also sets the kind by hand, so no source can turn the service into something else.
+
+- **Permissions** are the same for items and services: `services:read` (also for changes), `services:write`, `sources:write`, `changes:write`, `teams:read`, `teams:write`, `people:read`, `people:write`, `accounts:write`.
+- **Until approvals exist,** agents cannot change who owns an item or what kind it is, cannot retire it or bring it back, and cannot delete it. There is no `set_owner` tool.
 
 ### MCP tools
 
 | Tool | Question or task |
 | --- | --- |
 | `find_service` | Which service is this, and who owns it? |
-| `what_breaks_if` | What is affected if this service goes down? |
+| `find_item` | Which server, database, domain or other item is this, and who owns it? |
+| `what_breaks_if` | What is affected if this service or other item goes down? |
 | `recent_changes` | What went live around this time? |
 | `register_service` | Add or update a service |
+| `register_item` | Add or update an item of any kind |
 | `set_owner` | Hand a service to another team |
 
 Needs approval: `set_owner`, because it changes who gets paged.
