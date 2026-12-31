@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts every image with an empty database and checks that it is healthy,
+# Starts every image without a database, which it must create, and checks that it is healthy,
 # serves its screens and stops when asked.
 # Usage: .github/check-images.sh [tag]
 set -euo pipefail
@@ -31,7 +31,6 @@ wait_for docker exec "$run-postgres" pg_isready -h 127.0.0.1 -U polder
 
 for product in "${products[@]}"; do
   database="polder_${product//-/_}"
-  docker exec "$run-postgres" createdb -U polder "$database"
   docker run --detach --name "$run-$product" --network "$run" --publish 127.0.0.1::4100 \
     --env DATABASE_URL="postgres://polder:polder@$run-postgres:5432/$database" \
     "ghcr.io/polder-suite/polder-$product:$tag" >/dev/null
