@@ -130,6 +130,17 @@ Then set this environment variable, without a database name at the end:
 POLDER_DEV_POSTGRES=postgres://polder:polder@127.0.0.1:5432
 ```
 
+### Build the images
+
+The `Dockerfile` makes an image of one product, with its screens inside. This builds all of them, and then checks that each one starts:
+
+```
+docker buildx bake
+.github/check-images.sh
+```
+
+An image needs `DATABASE_URL`, with a database that already exists, and listens on port 4100. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). The connection to Postgres is not encrypted, so keep it on a private network.
+
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to send a change.

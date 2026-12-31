@@ -16,6 +16,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `web` uses Bun for packages, scripts and builds. Do not use Node or npm. Run the tests with `bun run test`, not `bun test`.
 - `xtask`: the logic behind the `just` commands.
 - `docs/api-design.md`: the API design for all products.
+- `Dockerfile` and `docker-bake.hcl`: the image of every product. `.github/workflows/images.yml` builds, checks and publishes them. Add a new product to all three and to `.github/check-images.sh`.
 - `compose.yaml`: Postgres for development, shared by all worktrees.
 
 ## Commands

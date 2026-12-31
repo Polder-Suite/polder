@@ -1,0 +1,48 @@
+name: Images
+
+# A pull request only builds. `main` publishes `edge`, and a tag such as
+# v1.2.3 publishes `1.2.3` and `latest`.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-bake.hcl
+      - .github/workflows/images.yml
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Choose the tags
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) echo "TAGS=${GITHUB_REF_NAME#v},latest" ;;
+            *) echo "TAGS=edge" ;;
+          esac >> "$GITHUB_ENV"
+      - name: Build
+        run: docker buildx bake
+      - name: Check that every image starts
+        run: .github/check-images.sh "${TAGS%%,*}"
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for product in on-call catalog work docs; do
+            docker push --all-tags "ghcr.io/polder-suite/polder-$product"
+          done
