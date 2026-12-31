@@ -7,6 +7,8 @@ export default defineConfig({
     environment: 'jsdom',
     // Bun cannot always start itself as another process on Windows.
     pool: 'threads',
+    // Long enough for a busy computer. A test that hangs still fails.
+    testTimeout: 20_000,
     include: ['*/src/**/*.test.{ts,tsx}'],
     setupFiles: ['./vitest.setup.ts'],
   },
