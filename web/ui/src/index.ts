@@ -28,6 +28,7 @@ export {
   type SelectProps,
   type CheckboxProps,
 } from './components/fields';
+export { ComboField, type ComboFieldProps } from './components/ComboField';
 export {
   StatusTag,
   Avatar,

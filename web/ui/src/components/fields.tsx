@@ -2,12 +2,14 @@ import {
   forwardRef,
   useId,
   type InputHTMLAttributes,
+  type KeyboardEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
+import { Icon } from './Icon';
 
-interface FieldText {
+export interface FieldText {
   label: string;
   hint?: string;
   error?: string;
@@ -19,7 +21,8 @@ interface ControlProps {
   'aria-describedby': string | undefined;
 }
 
-function Field({ label, hint, error, children }: FieldText & { children: (props: ControlProps) => ReactNode }) {
+/** The label, the hint and the error around a control. */
+export function Field({ label, hint, error, children }: FieldText & { children: (props: ControlProps) => ReactNode }) {
   const id = useId();
   const message = error || hint;
   return (
@@ -67,21 +70,33 @@ export type SelectProps = FieldText &
     options?: { value: string; label: string }[];
   };
 
+/**
+ * A native select. Where the browser supports `appearance: base-select` the opened list is styled
+ * like the rest of the app, elsewhere the system shows its own list.
+ */
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { label, hint, error, options, children, ...rest },
+  { label, hint, error, options, children, onKeyDown, ...rest },
   ref,
 ) {
+  function keyDown(event: KeyboardEvent<HTMLSelectElement>) {
+    // From an option in the opened list. Escape closes the list, not the dialog or menu around it.
+    if (event.key === 'Escape' && event.target !== event.currentTarget) event.stopPropagation();
+    onKeyDown?.(event);
+  }
   return (
     <Field label={label} hint={hint} error={error}>
       {(control) => (
-        <select ref={ref} {...control} {...rest}>
-          {options?.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-          {children}
-        </select>
+        <span className="pl-control">
+          <select ref={ref} {...control} {...rest} onKeyDown={keyDown}>
+            {options?.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+            {children}
+          </select>
+          <Icon name="chevron" size={16} />
+        </span>
       )}
     </Field>
   );

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, Button, ErrorState, LoadingState, TextField, useData, useSession } from '@polder/ui';
+import { api, Button, ComboField, ErrorState, LoadingState, useData, useSession } from '@polder/ui';
 import { useNames, when } from '../common';
 import type { OnCallAnswer } from '../model';
 import { waitText } from './PolicyChain';
@@ -24,19 +24,14 @@ export function WhoWouldBePaged({ services, initial = '' }: { services: string[]
     <section className="oc-panel" aria-labelledby="who-paged">
       <h2 id="who-paged">Who would be paged now?</h2>
       <form className="oc-filter" onSubmit={ask}>
-        <TextField
+        <ComboField
           label="Service key"
           value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          list="paged-services"
+          onChange={setTyped}
+          suggestions={services}
           autoCapitalize="none"
           required
         />
-        <datalist id="paged-services">
-          {services.map((key) => (
-            <option key={key} value={key} />
-          ))}
-        </datalist>
         <Button type="submit" variant="secondary">
           Show
         </Button>

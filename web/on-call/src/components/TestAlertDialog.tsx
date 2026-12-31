@@ -9,6 +9,7 @@ import {
   newIdempotencyKey,
   Select,
   TextField,
+  ComboField,
 } from '@polder/ui';
 
 interface Received {
@@ -93,21 +94,16 @@ function TestAlertForm({ services, onClose, onSent }: { services: string[]; onCl
     <form className="pl-stack" onSubmit={send}>
       {error !== undefined && <ErrorState error={error} />}
       <p>This makes a real alert. It follows the escalation policy, so tell the people in it first.</p>
-      <TextField
+      <ComboField
         label="Service"
         hint="The key of the service, such as checkout-api."
         value={service}
-        onChange={(event) => setService(event.target.value)}
-        list="test-alert-services"
+        onChange={setService}
+        suggestions={services}
         autoCapitalize="none"
         maxLength={200}
         required
       />
-      <datalist id="test-alert-services">
-        {services.map((key) => (
-          <option key={key} value={key} />
-        ))}
-      </datalist>
       <TextField label="Title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={500} required />
       <Select
         label="Severity"

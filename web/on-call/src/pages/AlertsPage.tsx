@@ -13,12 +13,12 @@ import {
   navigate,
   PageHeader,
   Tabs,
-  TextField,
   useData,
   useSearch,
   useSession,
   Banner,
   type Page,
+  ComboField,
 } from '@polder/ui';
 import { Announce, useNames, when } from '../common';
 import { ServiceKey } from '../components/ServiceKey';
@@ -101,19 +101,14 @@ function ServiceFilter({ status, service, services }: { status: string; service:
   }
   return (
     <form className="oc-filter" onSubmit={apply} role="search" aria-label="Filter alerts">
-      <TextField
+      <ComboField
         label="Service"
         value={typed}
-        onChange={(event) => setTyped(event.target.value)}
-        list="alert-services"
+        onChange={setTyped}
+        suggestions={services}
         placeholder="All services"
         autoCapitalize="none"
       />
-      <datalist id="alert-services">
-        {services.map((key) => (
-          <option key={key} value={key} />
-        ))}
-      </datalist>
       <Button type="submit" variant="secondary">
         Filter
       </Button>
