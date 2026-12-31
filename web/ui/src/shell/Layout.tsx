@@ -6,7 +6,7 @@ import type { Product } from '../components/ProductIcon';
 import { EmptyState } from '../components/states';
 import { SIGN_IN_SETTINGS_PATH } from '../hub';
 import { Link, matchPath, usePath, type Route } from '../router';
-import { useSession, type Session } from '../session';
+import { useSession } from '../session';
 import { SignInSettingsPage } from '../SignInSettingsPage';
 import { TOKENS_PATH, TokensPage } from '../TokensPage';
 import { PersonMenu } from './PersonMenu';
@@ -26,8 +26,6 @@ export interface AccountPage extends Route {
   label: string;
   /** Hides it in the menu for people without it. */
   permission?: string;
-  /** Hides it in the menu when this says no. */
-  shown?: (session: Session) => boolean;
 }
 
 export interface LayoutProps {
@@ -99,7 +97,7 @@ export function Layout({ product, productName, nav, routes, account = PRODUCT_AC
           onClick={() => setMenuOpen(!menuOpen)}
         />
         <ProductMenu product={product} productName={productName} />
-        <PersonMenu pages={account.filter((item) => isShown(item) && (item.shown?.(session) ?? true))} />
+        <PersonMenu pages={account.filter(isShown)} />
       </header>
       <div className="pl-body">
         <nav

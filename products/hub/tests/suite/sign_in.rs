@@ -31,7 +31,7 @@ async fn token(hub: &Server, fields: &[(&str, &str)]) -> Answer {
 }
 
 #[sqlx::test(migrations = false)]
-async fn someone_signed_in_at_hub_gets_in_without_a_password(pool: PgPool) {
+async fn someone_signed_in_at_hub_gets_in_right_away(pool: PgPool) {
     let (hub, work, noor, _) = world(&pool).await;
     noor.log_out(&work).await;
     assert!(!noor.is_in(&work).await);

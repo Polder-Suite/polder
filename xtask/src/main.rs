@@ -133,9 +133,27 @@ fn setup() -> Result<()> {
     if variable(&env, "HUB_OPEN_SIGN_UP").is_none() {
         env = with_variable(&env, "HUB_OPEN_SIGN_UP", "true");
     }
+    env = with_fake_github(&env);
     fs::write(&env_file, env)
         .map_err(|error| format!("cannot write {}: {error}", env_file.display()))?;
     run_bun(&["install", "--frozen-lockfile"])
+}
+
+/// Hub does not start without an OAuth app at GitHub. Fake values are enough to start it,
+/// and GitHub refuses them. What is set stays.
+fn with_fake_github(env: &str) -> String {
+    let names = ["HUB_GITHUB_CLIENT_ID", "HUB_GITHUB_CLIENT_SECRET"];
+    let is_set = |name: &&str| variable(env, name).is_some_and(|value| !value.is_empty());
+    if names.iter().any(is_set) {
+        return env.to_owned();
+    }
+    let address = variable(env, "HUB_LISTEN_ADDR").unwrap_or_default();
+    let comment = format!(
+        "# Fake, so that Hub starts. To log in, make an OAuth app at GitHub with the callback\n\
+         # http://{address}/github and put its client ID and secret here. See README.md.\n"
+    );
+    let env = with_variable(&(env.to_owned() + &comment), names[0], "fake-client-id");
+    with_variable(&env, names[1], "fake-client-secret")
 }
 
 /// Starts a product with its own database and port, and shows its output.
@@ -403,6 +421,21 @@ mod tests {
             "CATALOG_DATABASE_URL=x\nDATABASE_URL=new\nRUST_LOG=debug\n"
         );
         assert_eq!(with_variable("", "A", "1"), "A=1\n");
+    }
+
+    #[test]
+    fn hub_gets_fake_github_settings_only_when_there_are_none() {
+        let env = with_fake_github("HUB_LISTEN_ADDR=127.0.0.1:4104\n");
+        assert!(env.contains("http://127.0.0.1:4104/github"), "{env}");
+        assert_eq!(
+            variable(&env, "HUB_GITHUB_CLIENT_ID"),
+            Some("fake-client-id")
+        );
+        assert_eq!(with_fake_github(&env), env);
+        assert_eq!(ports_in(&env), [4104]);
+
+        let real = "HUB_GITHUB_CLIENT_ID=an-id\n";
+        assert_eq!(with_fake_github(real), real);
     }
 
     #[test]

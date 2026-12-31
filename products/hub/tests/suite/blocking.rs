@@ -8,7 +8,7 @@ use sqlx::PgPool;
 
 use crate::{
     product::WORK,
-    world::{Browser, PASSWORD, SECRET, Server, assert_code},
+    world::{Browser, SECRET, Server, assert_code},
 };
 
 async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
@@ -59,11 +59,8 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
     let eva_agent_token = make_token(&eva, &work, "agent", "Eva Agent", "people:read").await;
     let service_token = make_token(&noor, &work, "service", "CI", "people:read").await;
 
-    // Make a password reset link before blocking; blocking must delete it.
-    let reset_link = noor
-        .ok(&hub, "PUT", "/v1/people/eva/sign-in-link", json!({}))
-        .await;
-    let reset_secret = reset_link["secret"].as_str().unwrap().to_owned();
+    // An open invitation, which blocking must delete.
+    let invitation = noor.invitation(&hub, "tom", &["products:use"]).await;
 
     // Only an administrator in a browser can block someone, and never themselves.
     assert_code(
@@ -89,35 +86,35 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
     .await;
     assert_code(&by_token, "session_required");
 
+    // Block Tom, who has not accepted yet. Then the invitation is dead, and there is no
+    // new one.
+    noor.ok(&hub, "PUT", "/v1/people/tom/block", Value::Null)
+        .await;
+    let answer = Browser::default().join(&hub, &invitation, "tom").await;
+    assert_code(&answer, "not_found");
+    let body = json!({ "permissions": ["people:read"] });
+    assert_code(
+        &noor
+            .send(&hub, "PUT", "/v1/people/tom/sign-in-link", body)
+            .await,
+        "person_blocked",
+    );
+    noor.ok(&hub, "DELETE", "/v1/people/tom/block", Value::Null)
+        .await;
+
     // Block Eva in Hub.
     let answer = noor
         .send(&hub, "PUT", "/v1/people/eva/block", Value::Null)
         .await;
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
 
-    // Hub rejects Eva's session, personal token, password login and old reset link.
+    // Hub rejects Eva's session, personal token and signing in again.
     assert!(!eva.is_in(&hub).await);
     assert_eq!(
         token_status(&hub, "/v1/products", &eva_hub_token).await,
         StatusCode::UNAUTHORIZED
     );
-    let login = json!({ "key": "eva", "password": PASSWORD });
-    assert_code(
-        &eva.send(&hub, "POST", "/v1/session", login).await,
-        "wrong_login",
-    );
-    let use_reset = json!({ "secret": reset_secret, "password": "another long password" });
-    assert_code(
-        &eva.send(&hub, "POST", "/v1/sign-in-links/use", use_reset)
-            .await,
-        "not_found",
-    );
-    assert_code(
-        &noor
-            .send(&hub, "PUT", "/v1/people/eva/sign-in-link", json!({}))
-            .await,
-        "person_blocked",
-    );
+    assert_code(&eva.sign_up(&hub, "eva").await, "no_access");
 
     // Listed as blocked in Hub.
     let blocked = noor.get(&hub, "/v1/people/blocked").await;
@@ -170,11 +167,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
         token_status(&work, "/v1/people", &eva_work_token).await,
         StatusCode::UNAUTHORIZED
     );
-    let login = json!({ "key": "eva", "password": PASSWORD });
-    assert_eq!(
-        eva.send(&hub, "POST", "/v1/session", login).await.status,
-        StatusCode::OK
-    );
+    assert_eq!(eva.sign_up(&hub, "eva").await.status, StatusCode::OK);
     assert_eq!(eva.sign_in(&work, &hub).await.body["result"], "signed_in");
     assert!(eva.is_in(&work).await);
 }

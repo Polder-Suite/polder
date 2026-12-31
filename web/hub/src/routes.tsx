@@ -16,12 +16,12 @@ import type { ComponentType } from 'react';
 import { GITHUB_PATH } from './github';
 import { AuthorizePage } from './pages/AuthorizePage';
 import { GitHubPage } from './pages/GitHubPage';
+import { HubDoor } from './pages/HubDoor';
+import { INVITATION_PATH, InvitationScreen } from './pages/InvitationScreen';
 import { InviteDialog } from './pages/InviteDialog';
-import { LeaveSignUp } from './pages/LeaveSignUp';
-import { PASSWORD_PATH, PasswordPage } from './pages/PasswordPage';
 import { ProductsPage } from './pages/ProductsPage';
-import { SET_PASSWORD_PATH, SetPasswordScreen } from './pages/SetPasswordScreen';
-import { SIGN_UP_PATH } from './signUp';
+import { WORKSPACES_PATH, WorkspacesPage } from './pages/WorkspacesPage';
+import { SIGN_IN_PATH, SIGN_UP_PATH } from './paths';
 
 /** What someone may do in Hub itself. Each product decides what they may do there. */
 const CHOICES: Choice[] = [
@@ -73,7 +73,7 @@ export function HubPeoplePage() {
 
 function SignInTag({ person, blocked }: { person: Person; blocked: boolean }) {
   if (blocked) return <StatusTag tone="danger">Blocked</StatusTag>;
-  if (person.sign_in === 'active') return <StatusTag tone="success">Can sign in</StatusTag>;
+  if (person.sign_in === 'active') return <StatusTag tone="success">Has an account</StatusTag>;
   if (person.sign_in === 'invited') return <StatusTag tone="warning">Invited</StatusTag>;
   return <StatusTag>No sign-in</StatusTag>;
 }
@@ -90,21 +90,19 @@ export const routes: Route[] = [
 
 export const account: AccountPage[] = [
   {
-    label: 'Change password',
-    path: PASSWORD_PATH,
-    shown: (session) => session.has_password !== false,
-    render: () => <PasswordPage />,
+    label: 'Workspaces',
+    path: WORKSPACES_PATH,
+    render: () => <WorkspacesPage />,
   },
 ];
 
 /** Products send people to these. */
-export const gates: Route[] = [
-  { path: '/authorize', render: () => <AuthorizePage /> },
-  { path: SIGN_UP_PATH, render: () => <LeaveSignUp /> },
-];
+export const gates: Route[] = [{ path: '/authorize', render: () => <AuthorizePage /> }];
 
-/** Links that sign someone in, whoever is signed in now. */
+/** Pages that show whoever is signed in now. */
 export const entrances: Record<string, ComponentType<DoorProps>> = {
-  [SET_PASSWORD_PATH]: SetPasswordScreen,
+  [INVITATION_PATH]: InvitationScreen,
   [GITHUB_PATH]: GitHubPage,
+  [SIGN_IN_PATH]: HubDoor,
+  [SIGN_UP_PATH]: HubDoor,
 };

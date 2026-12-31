@@ -22,9 +22,9 @@ const REFUSED: Record<string, { title: string; text: string }> = {
     title: 'You cannot sign in',
     text: 'The account for this GitHub account is blocked or removed. Ask whoever manages your workspace.',
   },
-  has_workspace: {
-    title: 'You already have a workspace',
-    text: 'This GitHub account is used in another workspace, so it cannot accept this invitation. The invitation is not used up.',
+  already_set_up: {
+    title: 'This server is already set up',
+    text: 'Someone else made the first account. Ask them to invite you.',
   },
   sign_up_closed: {
     title: 'Sign-up is closed',
@@ -36,7 +36,7 @@ const REFUSED: Record<string, { title: string; text: string }> = {
 export function GitHubPage({ product, onDone }: DoorProps) {
   const [was] = useState(started);
   const [failure, setFailure] = useState<{ error?: unknown; denied?: boolean }>();
-  const retry = useGitHub({ returnTo: was.return_to, onOff: () => navigate('/', { replace: true }) });
+  const retry = useGitHub({ returnTo: was.return_to });
   const once = useRef(false);
 
   useEffect(() => {
@@ -80,15 +80,11 @@ export function GitHubPage({ product, onDone }: DoorProps) {
         </Banner>
       )}
       {retry.error !== undefined && <ErrorState error={retry.error} />}
-      {!refused &&
-        // Without the invitation, trying again would make a new workspace.
-        (was.invited ? (
-          <p>Open your invitation link again to try once more.</p>
-        ) : (
-          <GitHubButton busy={retry.busy} onClick={() => void retry.start()}>
-            Try again with GitHub
-          </GitHubButton>
-        ))}
+      {/* Without the invitation or the setup code, trying again would do something else. */}
+      {!refused && was.from === 'invitation' && <p>Open your invitation link again to try once more.</p>}
+      {!refused && was.from === 'page' && (
+        <GitHubButton busy={retry.busy} onClick={() => void retry.start()} />
+      )}
       <LinkButton variant="secondary" href="/">
         Go to Polder Hub
       </LinkButton>

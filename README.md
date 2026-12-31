@@ -14,7 +14,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 | Product | What it does | Status |
 | --- | --- | --- |
-| **Polder Hub** | Holds accounts, passwords and invitations for the whole installation | Runs |
+| **Polder Hub** | Holds accounts and invitations for the whole installation. People log in with GitHub. | Runs |
 | <img src="assets/on-call.svg" width="20" height="20" alt=""> **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
 | <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
 | <img src="assets/work.svg" width="20" height="20" alt=""> **Work** | Tasks, bugs and sprints | Runs |
@@ -45,7 +45,7 @@ just run hub
 just run on-call
 ```
 
-Open the address of Hub and make your account. The address is `HUB_LISTEN_ADDR` in `.env`. Then open On-call and sign in: there is nothing to connect. `just run catalog`, `just run work` and `just run docs` start the other products in the same way.
+People log in with GitHub, so first [make an OAuth app](#github-sign-in) and put its two values in `.env`. Then open the address of Hub and press "Log in with GitHub". The address is `HUB_LISTEN_ADDR` in `.env`. Then open On-call and sign in: there is nothing to connect. `just run catalog`, `just run work` and `just run docs` start the other products in the same way.
 
 ## Development
 
@@ -60,9 +60,9 @@ While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGE
 
 ### Open the screens
 
-Start Hub with `just run hub`, then the products you want. Their addresses are in `.env`. `just setup` lets anybody sign up, so make your account on the sign-up page of Hub.
+Start Hub with `just run hub`, then the products you want. Their addresses are in `.env`. `just setup` lets anybody sign up, so logging in for the first time makes your workspace.
 
-To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. It works once, for 7 days. Whoever has an account in your workspace can then sign in to every product. In each product you can change what they may do.
+To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. Whoever opens it logs in with GitHub and joins your workspace. It works once, for 7 days. Whoever has an account in your workspace can then sign in to every product. In each product you can change what they may do.
 
 To work on the screens, keep the product running and start a development server that reloads on every change:
 
@@ -79,13 +79,22 @@ Hub and every product need the same `SUITE_SECRET`: at least 32 characters witho
 
 Every product needs `HUB_URL`, the address where people open Hub. Hub needs the address of each product you run, in `ON_CALL_URL`, `CATALOG_URL`, `WORK_URL` and `DOCS_URL`. It only sends people back to those addresses. `just run` fills all of this in.
 
-To let anybody make a workspace, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`). It is off by default, and then Hub prints a setup code in its log for the first account. Workspaces do not see each other.
+To let anybody make a workspace, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`). It is off by default. Then only invited people get in, and on an empty installation Hub prints a setup code in its log for the first account. Workspaces do not see each other.
 
-To let people sign up and sign in with GitHub, make an OAuth app at GitHub (Settings, Developer settings, OAuth Apps, New OAuth App). The homepage URL is the address of Hub, and the authorization callback URL is that address with `/github`, such as `https://hub.acme.example/github`. Give Hub the client ID in `GITHUB_CLIENT_ID` and a client secret in `GITHUB_CLIENT_SECRET` (`HUB_GITHUB_CLIENT_ID` and `HUB_GITHUB_CLIENT_SECRET` in `.env`). Set both or neither. New accounts are then made with GitHub and no longer with a password. Invitation links and existing passwords keep working.
+### GitHub sign-in
+
+People log in to Hub only with GitHub, so Hub does not start without an OAuth app. Make one at GitHub under Settings, Developer settings, OAuth Apps, New OAuth App:
+
+- Homepage URL: the address of Hub, such as `https://hub.acme.example`
+- Authorization callback URL: `{PUBLIC_URL}/github`, such as `https://hub.acme.example/github`
+
+Give Hub the client ID in `GITHUB_CLIENT_ID` and a client secret in `GITHUB_CLIENT_SECRET`, and set `PUBLIC_URL` to the same address. In development these are `HUB_GITHUB_CLIENT_ID` and `HUB_GITHUB_CLIENT_SECRET` in `.env`, and the callback URL is `http://{HUB_LISTEN_ADDR}/github`. `just setup` writes fake values there, so that Hub starts; GitHub refuses them until you replace them.
+
+To link to Hub from your own pages, use `/sign-in` and `/sign-up`. These always show the button, also to someone who is signed in already.
 
 In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). Running Hub directly or as an image, use `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`.
 
-If Hub is lost, whoever runs a server can print a link that signs in someone with all permissions once:
+If Hub is lost, whoever runs a server can print a link that signs in to a product someone with all permissions once:
 
 ```
 just run on-call sign-in noor
@@ -127,14 +136,15 @@ just run on-call token acme person noor all
 
 Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp`.
 
-In Hub, a token like this is also the way back in when the only person with an account forgot the password. Make one in Hub and ask for a link:
+In Hub, a token like this is also the way back in when nobody can log in anymore, for example because the only administrator lost their GitHub account. Make one for a person with all permissions, and invite a new person with it:
 
 ```
 just run hub token acme person noor all
-curl -X PUT http://{hub-address}/v1/people/noor/sign-in-link -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{}"
+curl -X PUT http://{hub-address}/v1/people/noor-new -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{\"name\": \"Noor\"}"
+curl -X PUT http://{hub-address}/v1/people/noor-new/sign-in-link -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{\"permissions\": [\"all\"]}"
 ```
 
-Then open `http://{hub-address}/set-password#{secret}` with the secret from the answer.
+Then open `http://{hub-address}/invitation#{secret}` with the secret from the answer, and revoke the token.
 
 ### Without Docker
 
@@ -159,7 +169,7 @@ docker buildx bake
 .github/check-images.sh
 ```
 
-An image needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
+An image needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Hub also needs [`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`](#github-sign-in). Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
 
 ## Contributing
 

@@ -12,7 +12,7 @@ import {
   type Choice,
   type Person,
 } from '@polder/ui';
-import { SET_PASSWORD_PATH } from './SetPasswordScreen';
+import { INVITATION_PATH } from './InvitationScreen';
 
 /** The body of `PUT /v1/people/{key}/sign-in-link`. */
 interface NewLink {
@@ -20,11 +20,11 @@ interface NewLink {
   expires_at: string;
 }
 
-function signInLink(secret: string): string {
-  return `${window.location.origin}${SET_PASSWORD_PATH}#${secret}`;
+function invitationLink(secret: string): string {
+  return `${window.location.origin}${INVITATION_PATH}#${secret}`;
 }
 
-/** Invites someone to Hub, makes a link for a new password, or blocks/unblocks them. */
+/** Invites someone to Hub, or blocks or unblocks them. */
 export function InviteDialog({
   person,
   blocked,
@@ -47,7 +47,7 @@ export function InviteDialog({
   const [error, setError] = useState<unknown>();
   const path = `/v1/people/${encodeURIComponent(person.key)}/sign-in-link`;
   const blockPath = `/v1/people/${encodeURIComponent(person.key)}/block`;
-  const isActive = person.sign_in === 'active';
+  const hasAccount = person.sign_in === 'active';
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -64,7 +64,7 @@ export function InviteDialog({
   function makeLink(event: FormEvent) {
     event.preventDefault();
     const permissions = choices[choice]!.permissions(own);
-    void run(async () => setLink(await api.put<NewLink>(path, isActive ? {} : { permissions })));
+    void run(async () => setLink(await api.put<NewLink>(path, { permissions })));
   }
 
   const withdraw = () =>
@@ -85,11 +85,11 @@ export function InviteDialog({
       <Dialog open title={`Link for ${person.name}`} onClose={onClose}>
         <ShownOnce
           label="Link"
-          value={signInLink(link.secret)}
+          value={invitationLink(link.secret)}
           hint={`Works once, until ${formatDateTime(link.expires_at)}. You cannot see it again after this.`}
           onDone={onClose}
         >
-          Send this link to {person.name} privately. Whoever opens it can choose the password and sign in as{' '}
+          Send this link to {person.name} privately. Whoever opens it can log in with their GitHub account as{' '}
           {person.name}.
         </ShownOnce>
       </Dialog>
@@ -135,14 +135,14 @@ export function InviteDialog({
           </p>
         ) : (
           <>
-            {isActive && <p>{person.name} can sign in. Forgot the password? Make a link to choose a new one.</p>}
+            {hasAccount && <p>{person.name} has an account and logs in with GitHub.</p>}
             {until && (
               <p>
                 There is an open link until {until}. A new link replaces it.
               </p>
             )}
-            <p>Nothing is sent. You get the link here, to pass on yourself.</p>
-            {!isActive && (
+            {!hasAccount && <p>Nothing is sent. You get the link here, to pass on yourself.</p>}
+            {!hasAccount && (
               <Select
                 label={`What can ${person.name} do?`}
                 hint="Each product decides separately what someone may do there."
@@ -168,9 +168,11 @@ export function InviteDialog({
                   Withdraw link
                 </Button>
               )}
-              <Button type="submit" busy={busy}>
-                {isActive ? 'Make password link' : 'Make invitation link'}
-              </Button>
+              {!hasAccount && (
+                <Button type="submit" busy={busy}>
+                  Make invitation link
+                </Button>
+              )}
             </>
           )}
         </div>

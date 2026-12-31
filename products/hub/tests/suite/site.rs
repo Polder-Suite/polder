@@ -9,13 +9,15 @@ use polder_testing::{Answer, send, token};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-pub const PASSWORD: &str = "correct horse battery";
+use crate::fake_github::{GitHub, id_of};
+
 pub const SAME_SITE: (&str, &str) = ("sec-fetch-site", "same-origin");
 
 pub struct Site {
     pub pool: PgPool,
     pub router: Router,
     pub code: String,
+    pub github: GitHub,
 }
 
 impl Site {
@@ -28,38 +30,43 @@ impl Site {
             .await
             .unwrap();
         let sign_in: Arc<SignIn> = SignIn::new(&PRODUCT, public_url.map(str::to_owned));
+        let (github, app) = GitHub::start().await;
+        sign_in.use_github(app);
         let code = sign_in.prepare_setup(&pool).await.unwrap();
         Self {
             code: code.unwrap_or_default().to_owned(),
             router: (PRODUCT.router)(pool.clone(), sign_in.clone()),
             pool,
+            github,
         }
     }
 
     pub async fn send(&self, method: &str, path: &str, cookie: &str, body: Value) -> Answer {
-        let headers = [SAME_SITE, ("cookie", cookie)];
+        let headers = [SAME_SITE, ("host", "127.0.0.1:4100"), ("cookie", cookie)];
         send(&self.router, method, path, &headers, body).await
     }
 
-    pub fn account(&self) -> Value {
-        json!({
-            "code": self.code,
-            "workspace": "acme",
-            "key": "noor",
-            "name": "Noor de Vries",
-            "password": PASSWORD,
-        })
+    /// The body that starts setup.
+    pub fn setup(&self) -> Value {
+        json!({ "setup": { "code": self.code, "workspace": "acme" } })
+    }
+
+    /// Goes to GitHub and back with this login. The answer is the one to
+    /// `/v1/github/start` when that is refused.
+    pub async fn github(&self, login: &str, start: Value) -> Answer {
+        let start = self.send("POST", "/v1/github/start", "", start).await;
+        if !start.status.is_success() {
+            return start;
+        }
+        let back = self.github.approve(&start.body, id_of(login), login);
+        self.send("POST", "/v1/github/finish", &cookies(&start), back)
+            .await
     }
 
     pub async fn set_up(&self) -> Answer {
-        let answer = self.send("POST", "/v1/setup", "", self.account()).await;
-        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
+        let answer = self.github("noor", self.setup()).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         answer
-    }
-
-    pub async fn log_in(&self, cookie: &str, password: &str) -> Answer {
-        let body = json!({ "key": "noor", "password": password });
-        self.send("POST", "/v1/session", cookie, body).await
     }
 }
 
@@ -73,8 +80,6 @@ pub fn cookies(answer: &Answer) -> String {
         .collect();
     cookies.join("; ")
 }
-pub const NEW_PASSWORD: &str = "another fine password";
-
 impl Site {
     /// Noor, with all permissions, and Eva and Tom without an account.
     pub async fn with_people(pool: PgPool) -> (Self, String) {
@@ -111,33 +116,23 @@ impl Site {
             .await
     }
 
-    pub async fn use_link(&self, secret: &str, password: &str) -> Answer {
-        let body = json!({ "secret": secret, "password": password });
-        self.send("POST", "/v1/sign-in-links/use", "", body).await
+    /// Accepts an invitation with the account at GitHub that has this login.
+    pub async fn accept(&self, secret: &str, login: &str) -> Answer {
+        self.github(login, json!({ "invitation": secret })).await
     }
 
     /// Returns the cookie of the new account.
     pub async fn join(&self, cookie: &str, key: &str, permissions: &[&str]) -> String {
         let body = json!({ "permissions": permissions });
         let secret = self.secret(cookie, key, body).await;
-        let answer = self.use_link(&secret, PASSWORD).await;
+        let answer = self.accept(&secret, key).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         cookies(&answer)
-    }
-
-    pub async fn log_in_as(&self, key: &str, password: &str) -> StatusCode {
-        let body = json!({ "key": key, "password": password });
-        self.send("POST", "/v1/session", "", body).await.status
     }
 
     pub async fn session(&self, cookie: &str) -> StatusCode {
         let answer = self.send("GET", "/v1/session", cookie, Value::Null).await;
         answer.status
-    }
-
-    pub async fn change_password(&self, cookie: &str, current: &str, new: &str) -> Answer {
-        let body = json!({ "current_password": current, "new_password": new });
-        self.send("PUT", "/v1/session/password", cookie, body).await
     }
 
     pub async fn sign_in_of(&self, cookie: &str, key: &str) -> Value {

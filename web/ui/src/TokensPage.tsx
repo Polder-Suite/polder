@@ -61,7 +61,7 @@ export function TokensPage() {
         {(items) =>
           items.length === 0 ? (
             <EmptyState title="There are no tokens yet">
-              A token lets a script or an agent use the API and MCP without your password.
+              A token lets a script or an agent use the API and MCP without signing in.
             </EmptyState>
           ) : (
             <div className="pl-scroll">

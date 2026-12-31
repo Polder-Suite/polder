@@ -1,12 +1,14 @@
 //! Hub is down, moved or replaced.
 
-use polder_core::server::make_sign_in_link;
+use axum::http::StatusCode;
+use polder_core::{auth::ActorKind, server::make_sign_in_link};
+use polder_testing::token;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
     product::WORK,
-    world::{Browser, PASSWORD, Server, assert_code},
+    world::{Browser, Server, assert_code},
 };
 
 async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
@@ -117,19 +119,41 @@ async fn whoever_runs_the_server_gets_in_without_hub(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn in_hub_the_command_gives_a_new_password(pool: PgPool) {
+async fn hub_has_no_such_command_and_a_token_is_the_way_back(pool: PgPool) {
     let hub = Server::hub(&pool).await;
     let noor = Browser::default();
     noor.set_up(&hub, "noor").await;
-    let url = link(&hub, &polder_hub::PRODUCT, "noor").await;
-    let (page, secret) = url.split_once('#').unwrap();
-    assert_eq!(page, format!("{}/set-password", hub.address()));
-    let body = json!({ "secret": secret, "password": "another fine password" });
+    let error = make_sign_in_link(&polder_hub::PRODUCT, &hub.pool, &hub.address(), "noor")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("token"), "{error}");
+
+    // Noor lost the GitHub account. Whoever runs the server makes a token for Noor, and
+    // invites Noor as a new person with it.
+    let workspace = hub.text("SELECT id FROM workspaces").await;
+    let token = token(
+        &hub.pool,
+        &workspace,
+        ActorKind::Person,
+        Some("noor"),
+        polder_hub::PRODUCT.permissions,
+    )
+    .await;
+    let body = json!({ "name": "Noor" });
+    let answer = hub.call("PUT", "/v1/people/noor-2", &token, body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let path = "/v1/people/noor-2/sign-in-link";
+    let body = json!({ "permissions": ["all"] });
+    let link = hub.call("PUT", path, &token, body).await;
+    let secret = link.body["secret"].as_str().unwrap();
     let other = Browser::default();
-    other.ok(&hub, "POST", "/v1/sign-in-links/use", body).await;
-    assert!(!noor.is_in(&hub).await);
-    let answer = noor.log_in(&hub, "noor", PASSWORD).await;
-    assert_code(&answer, "wrong_login");
+    let answer = other.join(&hub, secret, "noor-new").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["person"]["key"], "noor-2");
+    assert_eq!(
+        answer.body["permissions"],
+        json!(polder_hub::PRODUCT.permissions)
+    );
 }
 
 #[sqlx::test(migrations = false)]

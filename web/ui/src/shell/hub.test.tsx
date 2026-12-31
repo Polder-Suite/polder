@@ -32,12 +32,11 @@ function show(address: string, routes: Record<string, Reply | ((call: Call) => R
 const last = (calls: Call[], method: string) => calls.filter((call) => call.method === method).at(-1);
 
 describe('signing in with Hub', () => {
-  it('goes to Hub and remembers the page, with no password option', async () => {
+  it('goes to Hub and remembers the page', async () => {
     const user = userEvent.setup();
     const calls = show('/schedules?day=1', { 'POST /v1/hub/sign-in': NEXT });
     const button = await screen.findByRole('button', { name: 'Sign in' });
     expect(document.activeElement).toBe(button);
-    expect(screen.queryByLabelText('Password')).toBeNull();
     await user.click(button);
     await waitFor(() => expect(go).toHaveBeenCalledWith(NEXT.body.redirect));
     expect(last(calls, 'POST')!.body).toEqual({ return_to: '/schedules?day=1' });

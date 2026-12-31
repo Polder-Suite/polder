@@ -1,7 +1,7 @@
 //! Browser sessions, and what guards the way to one.
 //!
-//! People sign in with Polder Hub, see [`crate::hub`]. Only Hub itself has passwords and
-//! a first account.
+//! People sign in with Polder Hub, see [`crate::hub`]. Hub itself signs them in with an
+//! outside account and makes the first one.
 
 use std::{
     sync::{
@@ -18,7 +18,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
@@ -28,7 +27,6 @@ use crate::{
     config::{self, GitHubApp, SuiteSecret},
     error::ApiError,
     limiter::Limiter,
-    password,
     server::Product,
     suite::{self, InstalledProduct},
 };
@@ -36,7 +34,6 @@ use crate::{
 /// The page of a product that Polder Hub sends people back to.
 pub const RETURN_PATH: &str = "/signed-in";
 const SESSION_DAYS: i32 = 30;
-const KNOWN_BROWSER_DAYS: i32 = 365;
 const DAY: i64 = 24 * 60 * 60;
 
 /// What sign-in keeps in memory while the server runs.
@@ -181,14 +178,28 @@ impl SignIn {
         format!("{prefix}{}", self.product.command)
     }
 
-    /// Holds the last session, also after it ended. See [`SignIn::guess_key`].
-    fn known_browser_cookie(&self) -> String {
-        format!("{}-known", self.session_cookie())
-    }
-
     /// The secret of the session in the cookie, which may have ended.
     pub(crate) fn session<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
         cookie(headers, &self.session_cookie())
+    }
+
+    /// Ends the session of this browser, if it has one, because a new one takes its place.
+    pub async fn end_session(
+        &self,
+        connection: &mut PgConnection,
+        headers: &HeaderMap,
+    ) -> Result<(), sqlx::Error> {
+        let Some(secret) = self.session(headers) else {
+            return Ok(());
+        };
+        sqlx::query(
+            "UPDATE tokens SET revoked_at = now()
+             WHERE hash = $1 AND is_session AND revoked_at IS NULL",
+        )
+        .bind(auth::hash(secret))
+        .execute(connection)
+        .await?;
+        Ok(())
     }
 
     /// Belongs to what this browser is doing at Hub.
@@ -231,18 +242,14 @@ impl SignIn {
         }
     }
 
-    pub fn add_session_cookies(
+    pub fn add_session_cookie(
         &self,
         response: &mut Response,
         secret: &str,
     ) -> Result<(), ApiError> {
-        for (name, days) in [
-            (self.session_cookie(), SESSION_DAYS),
-            (self.known_browser_cookie(), KNOWN_BROWSER_DAYS),
-        ] {
-            let cookie = self.set_cookie(&name, secret, i64::from(days) * DAY)?;
-            response.headers_mut().append(header::SET_COOKIE, cookie);
-        }
+        let seconds = i64::from(SESSION_DAYS) * DAY;
+        let cookie = self.set_cookie(&self.session_cookie(), secret, seconds)?;
+        response.headers_mut().append(header::SET_COOKIE, cookie);
         Ok(())
     }
 
@@ -252,60 +259,10 @@ impl SignIn {
             .try_into()
             .map_err(ApiError::internal)
     }
-
-    /// What the wrong passwords are counted for. That is the person, but someone
-    /// else can use up those tries. So a browser where this person signed in
-    /// before has its own count, which nobody else can use up.
-    async fn guess_key(
-        &self,
-        pool: &PgPool,
-        headers: &HeaderMap,
-        login: &Login,
-        found: Option<&Checked>,
-    ) -> Result<Vec<u8>, sqlx::Error> {
-        let secret = cookie(headers, &self.known_browser_cookie()).unwrap_or_default();
-        let known: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM tokens
-             WHERE hash = $1 AND is_session AND workspace_id = $2 AND person_key = $3",
-        )
-        .bind(auth::hash(secret))
-        .bind(found.map(|found| &found.account.workspace_id))
-        .bind(&login.key)
-        .fetch_optional(pool)
-        .await?;
-        Ok(match known {
-            Some(session) => browser_guess_key(&session),
-            None => auth::hash(&format!("person {}", login.key)),
-        })
-    }
-}
-
-/// See [`SignIn::guess_key`].
-pub fn browser_guess_key(session_id: &str) -> Vec<u8> {
-    auth::hash(&format!("browser {session_id}"))
 }
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new().route("/session", get(get_session).delete(log_out))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Login {
-    /// The name. Only needed when this person exists in several workspaces.
-    workspace: Option<String>,
-    key: String,
-    password: String,
-}
-
-impl Login {
-    pub fn new(key: &str, password: String) -> Self {
-        Self {
-            workspace: None,
-            key: key.to_owned(),
-            password,
-        }
-    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -313,52 +270,6 @@ pub struct Account {
     pub person_id: String,
     pub workspace_id: String,
     pub permissions: Option<Vec<String>>,
-}
-
-/// An account of which someone knows the password.
-#[derive(sqlx::FromRow)]
-pub struct Checked {
-    #[sqlx(flatten)]
-    pub account: Account,
-    pub key: String,
-    pub password_hash: String,
-}
-
-/// The inner error is the answer after too many tries.
-pub async fn check_password(
-    pool: &PgPool,
-    sign_in: &SignIn,
-    headers: &HeaderMap,
-    login: Login,
-) -> Result<Result<Checked, Response>, ApiError> {
-    let workspace = login.workspace.as_deref().map(str::trim);
-    let mut found: Vec<Checked> = sqlx::query_as(
-        "SELECT a.person_id, p.workspace_id, a.permissions, p.key, a.password_hash
-         FROM local_accounts a
-         JOIN people p ON p.id = a.person_id
-         JOIN workspaces w ON w.id = p.workspace_id
-         WHERE p.key = $1 AND ($2::text IS NULL OR lower(w.name) = lower($2))
-           AND a.password_hash IS NOT NULL LIMIT 2",
-    )
-    .bind(&login.key)
-    .bind(workspace.filter(|name| !name.is_empty()))
-    .fetch_all(pool)
-    .await?;
-    // With two accounts we cannot know which one is meant.
-    let found = found.pop().filter(|_| found.is_empty());
-
-    let guess_key = sign_in
-        .guess_key(pool, headers, &login, found.as_ref())
-        .await?;
-    // Counted before the check, so that guesses at the same time count too.
-    if let Err(wait) = sign_in.limiter.try_now(&guess_key, Instant::now()) {
-        return Ok(Err(too_many_tries(wait)));
-    }
-    let hash = found.as_ref().map(|found| found.password_hash.clone());
-    let is_right = password::matches(login.password, hash).await?;
-    let found = found.filter(|_| is_right).ok_or_else(wrong_login)?;
-    sign_in.limiter.give_back(&guess_key);
-    Ok(Ok(found))
 }
 
 /// The caller holds a lock on the account.
@@ -401,7 +312,7 @@ pub async fn signed_in(
 ) -> Result<Response, ApiError> {
     let body = session_body(pool, sign_in, actor).await?;
     let mut response = (status, Json(body)).into_response();
-    sign_in.add_session_cookies(&mut response, secret)?;
+    sign_in.add_session_cookie(&mut response, secret)?;
     Ok(response)
 }
 
@@ -421,27 +332,13 @@ pub async fn session_body(
     .await?;
     // The token of a service has no person.
     let person = name.map(|name| json!({ "key": actor.person_key, "name": name }));
-    let mut body = json!({
+    Ok(json!({
         "product": sign_in.product.name,
         "workspace": { "name": workspace },
         "person": person,
         "permissions": actor.permissions,
         "products": sign_in.products,
-    });
-    // Only Hub has passwords, and not for someone who came with GitHub.
-    if sign_in.product.is_hub() {
-        let has_password: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM local_accounts a
-             JOIN people p ON p.id = a.person_id
-             WHERE p.workspace_id = $1 AND p.key = $2 AND a.password_hash IS NOT NULL)",
-        )
-        .bind(&actor.workspace_id)
-        .bind(&actor.person_key)
-        .fetch_one(pool)
-        .await?;
-        body["has_password"] = json!(has_password);
-    }
-    Ok(body)
+    }))
 }
 
 async fn get_session(
@@ -505,15 +402,6 @@ fn plain_code(code: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|letter| letter.to_ascii_uppercase())
         .collect()
-}
-
-pub fn wrong_login() -> ApiError {
-    ApiError::new(
-        StatusCode::UNAUTHORIZED,
-        "wrong_login",
-        "The name or the password is not right",
-        "Check both. When there are several workspaces, also send the workspace.",
-    )
 }
 
 pub fn too_many_tries(wait: std::time::Duration) -> Response {

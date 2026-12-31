@@ -68,7 +68,7 @@ async fn another_workspace_is_out_of_reach(pool: PgPool) {
         "INSERT INTO workspaces (id, name) VALUES ('wsp_2', 'other');
          INSERT INTO people (id, workspace_id, key, name) VALUES
             ('per_2', 'wsp_2', 'ada', 'Ada'), ('per_3', 'wsp_2', 'eva', 'Other Eva');
-         INSERT INTO local_accounts (person_id, password_hash) VALUES ('per_2', 'x'), ('per_3', 'x');",
+         INSERT INTO local_accounts (person_id) VALUES ('per_2'), ('per_3');",
     )
     .await;
     let answer = site.remove(&noor, "ada").await;

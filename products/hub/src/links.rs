@@ -1,4 +1,5 @@
-//! Links to choose a password: an invitation, or a new password for someone who lost theirs.
+//! Invitations: a link that lets whoever opens it continue with GitHub as a person who has
+//! no account yet. It never changes an account that exists.
 //!
 //! Whoever makes a link for someone can also use it, and so become that person.
 //! That is why it has its own permission, never goes to someone with more
@@ -16,15 +17,13 @@ use axum::{
 use chrono::{DateTime, Utc};
 use polder_core::{
     accounts::{
-        Manager, Permissions, begin_managing, covers, end_sessions, from_names, lock,
-        more_than_you_have, to_names,
+        Manager, Permissions, begin_managing, covers, from_names, more_than_you_have, to_names,
     },
     audit,
     auth::{self, Actor},
     error::ApiError,
     http::Body,
-    password,
-    sign_in::{self, Account, SignIn},
+    sign_in::SignIn,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -45,22 +44,19 @@ pub(crate) fn routes() -> Router<PgPool> {
 
 /// For someone who cannot sign in yet. Here an `Idempotency-Key` does nothing.
 pub(crate) fn public_routes() -> Router<PgPool> {
-    Router::new()
-        .route("/sign-in-links/look-up", post(look_up))
-        .route("/sign-in-links/use", post(use_link))
+    Router::new().route("/sign-in-links/look-up", post(look_up))
 }
 
-/// The person whose sign-in changes.
+/// The person an invitation is for.
 #[derive(sqlx::FromRow)]
 struct Target {
     person_id: String,
     has_account: bool,
-    permissions: Permissions,
     has_link: bool,
     link_permissions: Permissions,
 }
 
-/// Refuses a person who has, or is invited with, more permissions than the manager.
+/// Refuses a person who is invited with more permissions than the manager.
 async fn find_target(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -68,7 +64,7 @@ async fn find_target(
     key: &str,
 ) -> Result<Target, ApiError> {
     let target: Option<Target> = sqlx::query_as(
-        "SELECT p.id AS person_id, a.person_id IS NOT NULL AS has_account, a.permissions,
+        "SELECT p.id AS person_id, a.person_id IS NOT NULL AS has_account,
             l.person_id IS NOT NULL AS has_link, l.permissions AS link_permissions
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
@@ -85,12 +81,7 @@ async fn find_target(
             "Look up the key with GET /v1/people",
         )
     })?;
-    let is_allowed = if target.has_account {
-        covers(&manager.permissions, &target.permissions)
-    } else {
-        !target.has_link || covers(&manager.permissions, &target.link_permissions)
-    };
-    if is_allowed {
+    if !target.has_link || covers(&manager.permissions, &target.link_permissions) {
         Ok(target)
     } else {
         Err(more_than_you_have())
@@ -100,8 +91,8 @@ async fn find_target(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewLink {
-    /// Needed for a new account, and refused for one that exists.
-    permissions: Option<Vec<String>>,
+    /// What the new account may do.
+    permissions: Vec<String>,
 }
 
 async fn make_link(
@@ -120,63 +111,34 @@ async fn make_link(
             "Unblock them first before making a link",
         ));
     }
-    let permissions = match (new.permissions, target.has_account) {
-        (Some(names), false) => {
-            let permissions = from_names(names, sign_in.product)?;
-            manager.require_covers(&permissions)?;
-            permissions
-        }
-        (None, true) => None,
-        (None, false) => {
-            return Err(ApiError::invalid(
-                "This person has no account yet, so the link needs permissions",
-                "Send permissions, for example [\"people:read\"] or [\"all\"]",
-            ));
-        }
-        (Some(_), true) => {
-            return Err(ApiError::conflict(
-                "has_account",
-                "This person can already sign in, and keeps the same permissions",
-                "Leave out permissions to make a link for a new password",
-            ));
-        }
-    };
-    // Otherwise a stolen session could get around the current password. A token
-    // may, because that is the way back in for whoever runs the server.
-    if actor.is_session && target.person_id == manager.person_id {
-        return Err(ApiError::invalid(
-            "You cannot make a link for yourself",
-            "Change your password with PUT /v1/session/password",
+    if target.has_account {
+        return Err(ApiError::conflict(
+            "has_account",
+            "This person has an account already",
+            "An invitation is only for someone without one. Add a new person to invite.",
         ));
     }
+    let permissions = from_names(new.permissions, sign_in.product)?;
+    manager.require_covers(&permissions)?;
     let secret = auth::new_secret()?;
     let expires_at: DateTime<Utc> = sqlx::query_scalar(
-        "INSERT INTO sign_in_links (person_id, hash, is_reset, permissions, made_by, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6))
+        "INSERT INTO sign_in_links (person_id, hash, permissions, made_by, expires_at)
+         VALUES ($1, $2, $3, $4, now() + make_interval(days => $5))
          ON CONFLICT (person_id) DO UPDATE
-         SET hash = excluded.hash, is_reset = excluded.is_reset,
+         SET hash = excluded.hash,
              permissions = excluded.permissions, made_by = excluded.made_by,
              expires_at = excluded.expires_at
          RETURNING expires_at",
     )
     .bind(&target.person_id)
     .bind(auth::hash(&secret))
-    .bind(target.has_account)
     .bind(&permissions)
     .bind(&manager.person_id)
     .bind(LINK_DAYS)
     .fetch_one(&mut *transaction)
     .await?;
-    let (action, details) = if target.has_account {
-        ("password_link.made", json!({ "expires_at": expires_at }))
-    } else {
-        let permissions = to_names(&permissions);
-        (
-            "invitation.made",
-            json!({ "expires_at": expires_at, "permissions": permissions }),
-        )
-    };
-    audit::record(&mut transaction, &actor, action, &key, details).await?;
+    let details = json!({ "expires_at": expires_at, "permissions": to_names(&permissions) });
+    audit::record(&mut transaction, &actor, "invitation.made", &key, details).await?;
     transaction.commit().await?;
     Ok(Json(json!({ "secret": secret, "expires_at": expires_at })))
 }
@@ -220,17 +182,15 @@ struct Secret {
 
 #[derive(sqlx::FromRow)]
 struct Link {
-    workspace_id: String,
     workspace: String,
     key: String,
     name: String,
-    is_reset: bool,
     expires_at: DateTime<Utc>,
 }
 
 async fn find_link(pool: &PgPool, hash: &[u8]) -> Result<Option<Link>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT w.id AS workspace_id, w.name AS workspace, p.key, p.name, l.is_reset, l.expires_at
+        "SELECT w.name AS workspace, p.key, p.name, l.expires_at
          FROM sign_in_links l
          JOIN people p ON p.id = l.person_id
          JOIN workspaces w ON w.id = p.workspace_id
@@ -268,89 +228,7 @@ async fn look_up(
     Ok(Json(json!({
         "workspace": { "name": link.workspace },
         "person": { "key": link.key, "name": link.name },
-        "is_reset": link.is_reset,
         "expires_at": link.expires_at,
     }))
     .into_response())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UseLink {
-    secret: String,
-    password: String,
-}
-
-async fn use_link(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    headers: HeaderMap,
-    Body(new): Body<UseLink>,
-) -> Result<Response, ApiError> {
-    sign_in.check_same_origin(&headers)?;
-    let hash = auth::hash(&new.secret);
-    // Checked before the password is hashed, which is a lot of work.
-    let Some(link) = find_link(&pool, &hash).await? else {
-        return not_valid(&sign_in);
-    };
-    password::check_length(&new.password)?;
-    let password_hash = password::hash(new.password).await?;
-
-    let mut transaction = pool.begin().await?;
-    lock(&mut transaction, &link.workspace_id).await?;
-    // Of two uses at once, only one finds the link to delete.
-    let used: Option<(String, Permissions)> = sqlx::query_as(
-        "DELETE FROM sign_in_links WHERE hash = $1 AND expires_at > now()
-         RETURNING person_id, permissions",
-    )
-    .bind(&hash)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some((person_id, permissions)) = used else {
-        return not_valid(&sign_in);
-    };
-    if blocking::is_blocked(&mut transaction, &person_id).await? {
-        return not_valid(&sign_in);
-    }
-    // Each only does its own part. A link for a new password can never make an
-    // account, and an invitation never changes one that exists.
-    let saved: Option<Permissions> = if link.is_reset {
-        sqlx::query_scalar(
-            "UPDATE local_accounts SET password_hash = $2 WHERE person_id = $1
-             RETURNING permissions",
-        )
-        .bind(&person_id)
-        .bind(&password_hash)
-        .fetch_optional(&mut *transaction)
-        .await?
-    } else {
-        sqlx::query_scalar(
-            "INSERT INTO local_accounts (person_id, password_hash, permissions)
-             VALUES ($1, $2, $3) ON CONFLICT (person_id) DO NOTHING RETURNING permissions",
-        )
-        .bind(&person_id)
-        .bind(&password_hash)
-        .bind(&permissions)
-        .fetch_optional(&mut *transaction)
-        .await?
-    };
-    let Some(permissions) = saved else {
-        return not_valid(&sign_in);
-    };
-    end_sessions(&mut transaction, &link.workspace_id, &link.key, None).await?;
-    let account = Account {
-        person_id,
-        workspace_id: link.workspace_id,
-        permissions,
-    };
-    let (actor, secret) =
-        sign_in::start_session(&mut transaction, &sign_in, account, &link.key).await?;
-    let action = if link.is_reset {
-        "password.reset"
-    } else {
-        "account.made"
-    };
-    audit::record(&mut transaction, &actor, action, &link.key, json!({})).await?;
-    transaction.commit().await?;
-    sign_in::signed_in(&pool, &sign_in, StatusCode::OK, &actor, &secret).await
 }

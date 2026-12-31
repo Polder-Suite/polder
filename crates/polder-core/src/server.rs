@@ -135,6 +135,9 @@ where
         bail!("{}", usage(product));
     }
     let config = Config::from_env()?;
+    if product.is_hub() && matches!(arguments.as_slice(), ["sign-in", _]) {
+        bail!("{NO_HUB_LINK}");
+    }
     let pool = database::pool(config.database.clone());
     let address = match &config.public_url {
         Some(url) => url.clone(),
@@ -154,6 +157,9 @@ where
         return Ok(());
     }
 
+    if product.is_hub() && config.github.is_none() {
+        bail!("{}", github_missing(&address));
+    }
     let products = suite::from_env(product.command)?;
     let secret = SuiteSecret::from_env()?;
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
@@ -201,11 +207,25 @@ where
     }
 }
 
+/// Hub cannot sign anybody in without it. Only the names of the settings, never a value.
+fn github_missing(address: &str) -> String {
+    format!(
+        "GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are not set. People sign in to Polder Hub \
+         with GitHub. Make an OAuth app at https://github.com/settings/developers with the \
+         homepage URL {address} and the authorization callback URL {address}/github, and set \
+         both. Set PUBLIC_URL when the address in the browser is another one."
+    )
+}
+
+const NO_HUB_LINK: &str = "Polder Hub has no sign-in links. Make a token with the command \
+    token for someone who has all permissions, and invite yourself as a new person with it. \
+    See README.md.";
+
 /// Long enough to open it, and it opens everything.
 const LINK_MINUTES: i32 = 10;
 
 fn usage(product: &Product) -> String {
-    format!(
+    let mut usage = format!(
         "usage:
   {command}                 start the server
   {command} token <workspace> <kind> <name> <permissions>
@@ -213,14 +233,21 @@ fn usage(product: &Product) -> String {
       kind         person, agent or service
       name         the key of a person, or a name for the service
       permissions  all, or some of these separated by commas:
-                   {permissions}
-  {command} sign-in <person>
-      Prints a link that signs in someone with all permissions, once and within
-      {LINK_MINUTES} minutes. For when that is not possible in another way.
-      person       the key of the person",
+                   {permissions}",
         command = product.command,
         permissions = product.permissions.join(",")
-    )
+    );
+    if !product.is_hub() {
+        usage.push_str(&format!(
+            "
+  {command} sign-in <person>
+      Prints a link that signs in someone with all permissions, once and within
+      {LINK_MINUTES} minutes. For when Polder Hub is lost.
+      person       the key of the person",
+            command = product.command
+        ));
+    }
+    usage
 }
 
 async fn make_token(
@@ -272,14 +299,16 @@ async fn make_token(
     Ok(token)
 }
 
-/// The way in for whoever runs the server, for when Hub is lost. In Hub itself it is a link
-/// to choose a new password.
+/// The way into a product for whoever runs the server, for when Hub is lost.
 pub async fn make_sign_in_link(
     product: &Product,
     pool: &PgPool,
     address: &str,
     key: &str,
 ) -> anyhow::Result<String> {
+    if product.is_hub() {
+        bail!("{NO_HUB_LINK}");
+    }
     let mut transaction = pool.begin().await?;
     let administrators: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT p.key, p.id, p.workspace_id FROM people p
@@ -301,10 +330,10 @@ pub async fn make_sign_in_link(
     };
     let secret = auth::new_secret()?;
     sqlx::query(
-        "INSERT INTO sign_in_links (person_id, hash, is_reset, expires_at)
-         VALUES ($1, $2, true, now() + make_interval(mins => $3))
+        "INSERT INTO sign_in_links (person_id, hash, expires_at)
+         VALUES ($1, $2, now() + make_interval(mins => $3))
          ON CONFLICT (person_id) DO UPDATE
-         SET hash = excluded.hash, is_reset = true, permissions = NULL, made_by = NULL,
+         SET hash = excluded.hash, permissions = NULL, made_by = NULL,
              expires_at = excluded.expires_at",
     )
     .bind(person_id)
@@ -321,11 +350,23 @@ pub async fn make_sign_in_link(
     )
     .await?;
     transaction.commit().await?;
-    let page = if product.is_hub() {
-        "set-password"
-    } else {
-        "sign-in-link"
-    };
     // After the # it never reaches the log of a server or a proxy.
-    Ok(format!("{address}/{page}#{secret}"))
+    Ok(format!("{address}/sign-in-link#{secret}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_says_what_to_set_and_where_github_comes_back() {
+        let message = github_missing("https://hub.acme.example");
+        for part in [
+            "GITHUB_CLIENT_ID",
+            "GITHUB_CLIENT_SECRET",
+            "https://hub.acme.example/github",
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
+    }
 }

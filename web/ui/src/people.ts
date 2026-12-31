@@ -8,7 +8,7 @@ export interface Person {
   email: string | null;
   /** `active` has an account here, and `invited` has an open invitation of Hub. */
   sign_in: 'active' | 'invited' | 'none';
-  /** The end of an open invitation, or of an open link for a new password. */
+  /** The end of an open invitation. */
   link_expires_at: string | null;
   /** Is known in Polder Hub. */
   linked: boolean;

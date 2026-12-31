@@ -224,7 +224,7 @@ async fn finish(
     let body = json!({ "result": "signed_in", "return_to": flow.return_to, "session": session });
     let mut response = Json(body).into_response();
     // Always a new session, so that nobody can prepare one for someone else.
-    sign_in.add_session_cookies(&mut response, &secret)?;
+    sign_in.add_session_cookie(&mut response, &secret)?;
     Ok(response)
 }
 

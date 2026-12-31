@@ -13,7 +13,6 @@ pub mod idempotency;
 pub mod limiter;
 pub mod logging;
 pub mod mcp;
-pub mod password;
 pub mod people;
 pub mod server;
 pub mod sign_in;

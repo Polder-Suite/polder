@@ -4,14 +4,15 @@
 
 mod access;
 mod blocking;
+mod fake_github;
 mod forged;
 mod github;
 mod links;
-mod login;
 mod lost;
 mod product;
 mod proxy;
 mod secret;
+mod setup;
 mod sign_in;
 mod site;
 mod workspaces;

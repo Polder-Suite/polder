@@ -38,7 +38,7 @@ struct ListedPerson {
     person: Person,
     /// `active` has an account here, `invited` has an open invitation of Hub, or `none`.
     sign_in: String,
-    /// Of an open invitation, or an open link for a new password.
+    /// Of an open invitation.
     link_expires_at: Option<DateTime<Utc>>,
     /// Is known in Polder Hub.
     linked: bool,

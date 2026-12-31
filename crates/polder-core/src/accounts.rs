@@ -247,9 +247,9 @@ pub(crate) async fn check_someone_stays(
         "SELECT EXISTS (
             SELECT 1 FROM local_accounts a
             JOIN people p ON p.id = a.person_id
-            LEFT JOIN linked_people l ON l.person_id = p.id
+            -- Only who is known in Polder Hub can sign in.
+            JOIN linked_people l ON l.person_id = p.id
             WHERE p.workspace_id = $1 AND p.id <> $2
-              AND (a.password_hash IS NOT NULL OR l.person_id IS NOT NULL)
               AND (a.permissions IS NULL OR ($3 AND $4 = ANY (a.permissions))))",
     )
     .bind(workspace_id)

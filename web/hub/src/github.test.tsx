@@ -8,22 +8,21 @@ import { account, entrances, gates, nav, routes } from './routes';
 
 const REDIRECT = 'https://github.example/authorize?state=s';
 const ON = { body: { needed: false, sign_up: true, github: true } };
+const CLOSED = { body: { needed: false, sign_up: false, github: true } };
+const NEEDED = { body: { needed: true, sign_up: false, github: true } };
 const BACK = '/github?code=c&state=s';
-const finished = (return_to = '/') => ({
-  body: { ...TEST_SESSION, has_password: false, return_to, is_new: true },
-});
+const finished = (return_to = '/') => ({ body: { ...TEST_SESSION, return_to, is_new: true } });
 const refusal = (status: number, code: string) => ({ status, body: { code, title: 'Refused', fix: 'Ask' } });
 const go = vi.fn();
 
 beforeEach(() => {
   go.mockReset();
   browser.go = go;
-  window.localStorage.clear();
   window.sessionStorage.clear();
 });
 
-function show(address: string, others: Record<string, Reply> = {}, state: unknown = null) {
-  window.history.replaceState(state, '', address);
+function show(address: string, others: Record<string, Reply | (() => Reply)> = {}) {
+  window.history.replaceState(null, '', address);
   const calls = mockApi({
     'GET /v1/setup': ON,
     'GET /v1/session': { status: 401 },
@@ -31,7 +30,7 @@ function show(address: string, others: Record<string, Reply> = {}, state: unknow
     'POST /v1/github/start': { body: { redirect: REDIRECT } },
     ...others,
   });
-  const view = render(
+  render(
     <PolderApp
       product="hub"
       productName="Hub"
@@ -44,76 +43,103 @@ function show(address: string, others: Record<string, Reply> = {}, state: unknow
     />,
   );
   const starts = () => calls.filter((call) => call.path === '/v1/github/start').map((call) => call.body);
-  return { calls, starts, view };
+  return { calls, starts };
 }
 
-const button = (name = 'Continue with GitHub') => screen.findByRole('button', { name });
+const button = () => screen.findByRole('button', { name: 'Log in with GitHub' });
 
-describe('signing up with GitHub', () => {
-  it('goes to GitHub at once, and only once per visit', async () => {
-    const first = show('/sign-up');
-    await screen.findByRole('heading', { name: 'Taking you to GitHub' });
-    await waitFor(() => expect(go).toHaveBeenCalledWith(REDIRECT));
-    expect(first.starts()).toEqual([{ return_to: '/' }]);
-
-    // The back button: the same entry in the history.
-    first.view.unmount();
-    const again = show('/sign-up', {}, window.history.state);
+describe('the pages with the button', () => {
+  it.each([
+    ['/sign-in', 'Sign in to Polder Hub'],
+    ['/sign-up', 'Create a workspace'],
+    ['/', 'Sign in to Polder Hub'],
+  ])('%s does not go to GitHub until the button is pressed', async (address, title) => {
+    const user = userEvent.setup();
+    const { starts } = show(address);
+    await screen.findByRole('heading', { name: title });
     await button();
-    expect(again.starts()).toEqual([]);
+    expect(starts()).toEqual([]);
+    expect(go).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    await user.click(await button());
+    await waitFor(() => expect(go).toHaveBeenCalledWith(REDIRECT));
+    expect(starts()).toEqual([{ return_to: '/' }]);
   });
 
-  it('offers a button after an error, without trying by itself again', async () => {
+  it.each(['/sign-in', '/sign-up'])('%s shows the button to someone who is signed in too', async (address) => {
     const user = userEvent.setup();
-    const { starts } = show('/sign-up', { 'POST /v1/github/start': refusal(500, 'internal') });
+    const { starts } = show(address, { 'GET /v1/session': { body: TEST_SESSION } });
+    await button();
+    expect(screen.queryByRole('heading', { name: 'Products' })).toBeNull();
+    expect(window.location.pathname).toBe(address);
+    expect(starts()).toEqual([]);
+    await user.click(await button());
+    await waitFor(() => expect(starts()).toEqual([{ return_to: '/' }]));
+  });
+
+  it('says that there are no new workspaces, and still has the button', async () => {
+    show('/sign-up', { 'GET /v1/setup': CLOSED });
+    await screen.findByText(/does not take new workspaces/);
+    await button();
+  });
+
+  it('keeps the other pages for someone who is signed in', async () => {
+    show('/', { 'GET /v1/session': { body: TEST_SESSION } });
+    await screen.findByRole('heading', { name: 'Products' });
+    expect(screen.queryByRole('button', { name: 'Log in with GitHub' })).toBeNull();
+  });
+
+  it('shows a mistake and offers the button again', async () => {
+    const user = userEvent.setup();
+    const { starts } = show('/sign-in', { 'POST /v1/github/start': refusal(500, 'internal') });
+    await user.click(await button());
     await screen.findByRole('alert');
-    expect(starts()).toHaveLength(1);
     await user.click(await button());
     await waitFor(() => expect(starts()).toHaveLength(2));
     expect(go).not.toHaveBeenCalled();
   });
-
-  it('shows the form when GitHub turns out to be off', async () => {
-    show('/sign-up', { 'POST /v1/github/start': refusal(404, 'github_off') });
-    await screen.findByLabelText('Workspace name');
-    expect(screen.queryByRole('button', { name: 'Continue with GitHub' })).toBeNull();
-  });
-
-  it('does not go to GitHub when sign-up is closed', async () => {
-    const { starts } = show('/sign-up', { 'GET /v1/setup': { body: { needed: false, sign_up: false, github: true } } });
-    await screen.findByRole('heading', { name: 'Sign-up is closed' });
-    expect(starts()).toEqual([]);
-  });
 });
 
-describe('the sign-in page with GitHub', () => {
-  it('keeps the password form behind a button', async () => {
-    const user = userEvent.setup();
-    show('/');
-    await button();
-    expect(screen.queryByLabelText('Password')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Sign in with a password' }));
-    screen.getByLabelText('Password');
-  });
+describe('first-time setup', () => {
+  async function fillIn(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(await screen.findByLabelText('Setup code'), 'abc');
+    await user.type(screen.getByLabelText('Workspace name'), 'Acme');
+    await user.click(await button());
+  }
 
-  it('returns to /authorize', async () => {
+  it('sends the code and the workspace name before going to GitHub', async () => {
     const user = userEvent.setup();
-    const { starts } = show('/authorize?client_id=work&state=s');
+    let wrong = true;
+    const { starts } = show('/sign-up', {
+      'GET /v1/setup': NEEDED,
+      'POST /v1/github/start': () => (wrong ? refusal(403, 'wrong_code') : { body: { redirect: REDIRECT } }),
+    });
+    await fillIn(user);
+    await screen.findByRole('alert');
+    expect(go).not.toHaveBeenCalled();
+
+    wrong = false;
     await user.click(await button());
     await waitFor(() => expect(go).toHaveBeenCalledWith(REDIRECT));
-    expect(starts()).toEqual([{ return_to: '/authorize?client_id=work&state=s' }]);
+    expect(starts().at(-1)).toEqual({ return_to: '/', setup: { code: 'abc', workspace: 'Acme' } });
+    expect(window.sessionStorage.getItem('polder.hub.github')).not.toContain('abc');
+  });
+
+  it('goes to logging in when someone else was first', async () => {
+    const user = userEvent.setup();
+    show('/', { 'GET /v1/setup': NEEDED, 'POST /v1/github/start': refusal(409, 'already_set_up') });
+    await fillIn(user);
+    await screen.findByText('This server is already set up. Log in.');
+    expect(screen.queryByLabelText('Setup code')).toBeNull();
   });
 });
 
 describe('coming back from GitHub', () => {
-  it('signs in, takes the code out of the address and offers no password change', async () => {
-    const user = userEvent.setup();
+  it('signs in and takes the code out of the address', async () => {
     const { calls } = show(BACK, { 'POST /v1/github/finish': finished() });
     await screen.findByRole('heading', { name: 'Products' });
     expect(window.location.href).not.toContain('code=');
     expect(calls.find((call) => call.path === '/v1/github/finish')!.body).toEqual({ state: 's', code: 'c' });
-    await user.click(screen.getByRole('button', { name: /Your account/ }));
-    expect(screen.queryByRole('link', { name: 'Change password' })).toBeNull();
   });
 
   it('goes on to /authorize', async () => {
@@ -127,31 +153,38 @@ describe('coming back from GitHub', () => {
 
   it('says that access was denied, and tries again with the same page', async () => {
     const user = userEvent.setup();
-    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/people', invited: false }));
+    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/people', from: 'page' }));
     const { calls, starts } = show('/github?error=access_denied&state=s');
     await screen.findByText(/did not allow access/);
     expect(calls.some((call) => call.path === '/v1/github/finish')).toBe(false);
     expect(starts()).toEqual([]);
-    await user.click(await button('Try again with GitHub'));
+    await user.click(await button());
     await waitFor(() => expect(starts()).toEqual([{ return_to: '/people' }]));
   });
 
   it('does not try again without the invitation', async () => {
-    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/', invited: true }));
+    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/', from: 'invitation' }));
     show('/github?error=access_denied');
     await screen.findByText(/Open your invitation link again/);
+    expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull();
+  });
+
+  it('does not try again without the setup code', async () => {
+    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/', from: 'setup' }));
+    show('/github?error=access_denied');
+    await screen.findByRole('link', { name: 'Go to Polder Hub' });
     expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull();
   });
 
   it('shows a failure with a button to try again', async () => {
     show(BACK, { 'POST /v1/github/finish': refusal(502, 'github_failed') });
     await screen.findByRole('alert');
-    await button('Try again with GitHub');
+    await button();
   });
 
   it.each([
     ['no_access', 403, 'You cannot sign in'],
-    ['has_workspace', 409, 'You already have a workspace'],
+    ['already_set_up', 409, 'This server is already set up'],
     ['sign_up_closed', 403, 'Sign-up is closed'],
   ])('explains %s', async (code, status, title) => {
     show(BACK, { 'POST /v1/github/finish': refusal(status, code) });
@@ -161,25 +194,64 @@ describe('coming back from GitHub', () => {
 });
 
 describe('an invitation', () => {
-  const link = (is_reset: boolean) => ({
+  const LINK = {
     'POST /v1/sign-in-links/look-up': {
-      body: { workspace: { name: 'Acme' }, person: { key: 'eva', name: 'Eva Smit' }, is_reset },
+      body: { workspace: { name: 'Acme' }, person: { key: 'eva', name: 'Eva Smit' } },
     },
-  });
+  };
 
-  it('can be joined with GitHub, with the secret only in the body', async () => {
+  it('is accepted with GitHub, with the secret only in the body', async () => {
     const user = userEvent.setup();
-    const { starts, calls } = show('/set-password#secret', link(false));
-    await user.click(await button('Join with GitHub'));
+    const { starts, calls } = show('/invitation#polder_abc', LINK);
+    await screen.findByText(/For Eva Smit in the workspace Acme/);
+    expect(window.location.href).not.toContain('polder_abc');
+    expect(starts()).toEqual([]);
+    await user.click(await button());
     await waitFor(() => expect(go).toHaveBeenCalledWith(REDIRECT));
-    expect(starts()).toEqual([{ return_to: '/', invitation: 'secret' }]);
-    expect(calls.every((call) => !call.path.includes('secret'))).toBe(true);
-    expect(window.sessionStorage.getItem('polder.hub.github')).not.toContain('secret');
+    expect(starts()).toEqual([{ return_to: '/', invitation: 'polder_abc' }]);
+    expect(calls.every((call) => !call.path.includes('polder_abc'))).toBe(true);
+    expect(window.sessionStorage.getItem('polder.hub.github')).not.toContain('polder_abc');
   });
 
-  it('keeps only the password for a reset link', async () => {
-    show('/set-password#secret', link(true));
-    await screen.findByLabelText('Password');
-    expect(screen.queryByRole('button', { name: 'Join with GitHub' })).toBeNull();
+  it('can be accepted by someone who is signed in', async () => {
+    show('/invitation#polder_abc', { ...LINK, 'GET /v1/session': { body: TEST_SESSION } });
+    await screen.findByText(/now signed in as Noor Bakker/);
+    await button();
+  });
+
+  it('says so when the link does not work', async () => {
+    const user = userEvent.setup();
+    const reply = { status: 404, body: { code: 'not_found', title: 'This link does not work', fix: 'Ask' } };
+    show('/invitation#polder_old', { 'POST /v1/sign-in-links/look-up': reply });
+    expect((await screen.findByRole('alert')).textContent).toContain('This link does not work');
+    await user.click(screen.getByRole('link', { name: 'Go to sign in' }));
+    await screen.findByRole('heading', { name: 'Sign in to Polder Hub' });
+  });
+
+  it('asks for the link again after a reload', async () => {
+    const { calls } = show('/invitation');
+    await screen.findByText(/Open the link that you got again/);
+    expect(calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+});
+
+describe('your workspaces', () => {
+  it('switches to another one and starts again there', async () => {
+    const user = userEvent.setup();
+    const items = [
+      { name: 'Acme', current: true },
+      { name: 'Globex', current: false },
+    ];
+    const { calls } = show('/', {
+      'GET /v1/session': { body: TEST_SESSION },
+      'GET /v1/session/workspaces': { body: { items, next_cursor: null } },
+      'PUT /v1/session/workspace': { body: TEST_SESSION },
+    });
+    await user.click(await screen.findByRole('button', { name: /Your account/ }));
+    await user.click(screen.getByRole('link', { name: 'Workspaces' }));
+    await screen.findByRole('row', { name: /Acme.*You are here/ });
+    await user.click(screen.getByRole('button', { name: 'Switch to Globex' }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/'));
+    expect(calls.at(-1)!.body).toEqual({ workspace: 'Globex' });
   });
 });

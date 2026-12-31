@@ -16,7 +16,8 @@ use polder_testing::{Answer, send};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
-pub const PASSWORD: &str = "correct horse battery";
+use crate::fake_github::{GitHub, id_of};
+
 pub const SAME_SITE: (&str, &str) = ("sec-fetch-site", "same-origin");
 // Without spaces, as a real one.
 pub const SECRET: &str = "a-secret-of-the-suite-for-tests-only";
@@ -34,7 +35,9 @@ pub struct Server {
     work_url: String,
     secret: &'static str,
     open_sign_up: bool,
-    github: Option<GitHubApp>,
+    /// The GitHub of this Hub. Unused in a product.
+    pub github: GitHub,
+    app: Option<GitHubApp>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -48,6 +51,13 @@ impl Server {
         open_sign_up: bool,
         work_url: &str,
     ) -> Self {
+        let (github, app) = match product.is_hub() {
+            true => {
+                let (github, app) = GitHub::start().await;
+                (github, Some(app))
+            }
+            false => (GitHub::default(), None),
+        };
         let schema = product.command.replace('-', "_");
         sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
             .execute(database)
@@ -70,7 +80,8 @@ impl Server {
             work_url: work_url.to_owned(),
             secret: SECRET,
             open_sign_up,
-            github: None,
+            github,
+            app,
             task: None,
         };
         let sign_in = server.sign_in(product);
@@ -97,7 +108,7 @@ impl Server {
         if self.open_sign_up {
             sign_in.allow_sign_up();
         }
-        if let (true, Some(app)) = (product.is_hub(), &self.github) {
+        if let Some(app) = &self.app {
             sign_in.use_github(app.clone());
         }
         sign_in
@@ -112,12 +123,6 @@ impl Server {
     /// Hub starts again without `OPEN_SIGN_UP`.
     pub async fn close_sign_up(&mut self) {
         self.open_sign_up = false;
-        self.restart(&polder_hub::PRODUCT).await;
-    }
-
-    /// Hub starts again with these GitHub settings.
-    pub async fn use_github(&mut self, app: GitHubApp) {
-        self.github = Some(app);
         self.restart(&polder_hub::PRODUCT).await;
     }
 
@@ -320,40 +325,47 @@ impl Browser {
         session.status == StatusCode::OK
     }
 
-    pub async fn log_in(&self, server: &Server, key: &str, password: &str) -> Answer {
-        let body = json!({ "key": key, "password": password });
-        self.send(server, "POST", "/v1/session", body).await
-    }
-
     pub async fn log_out(&self, server: &Server) {
         self.ok(server, "DELETE", "/v1/session", Value::Null).await;
     }
 
-    /// The first account.
-    pub async fn set_up(&self, server: &Server, key: &str) {
-        let body = json!({
-            "code": server.code, "workspace": "acme", "key": key, "name": key,
-            "password": PASSWORD,
-        });
-        self.ok(server, "POST", "/v1/setup", body).await;
+    /// Goes to GitHub and back, as the account there with this number. The answer is the
+    /// one to `/v1/github/start` when that is refused.
+    pub async fn github(&self, hub: &Server, id: i64, login: &str, start: Value) -> Answer {
+        let start = self.send(hub, "POST", "/v1/github/start", start).await;
+        if !start.status.is_success() {
+            return start;
+        }
+        let back = hub.github.approve(&start.body, id, login);
+        self.send(hub, "POST", "/v1/github/finish", back).await
     }
 
-    /// A new person with a workspace of their own, where Hub allows that.
-    pub async fn sign_up(&self, hub: &Server, workspace: &str, key: &str) -> Answer {
-        let body = json!({
-            "workspace": workspace, "key": key, "name": key, "password": PASSWORD,
-        });
-        self.send(hub, "POST", "/v1/sign-up", body).await
+    /// The first account, in the workspace "acme".
+    pub async fn set_up(&self, server: &Server, login: &str) {
+        let start = json!({ "setup": { "code": server.code, "workspace": "acme" } });
+        let answer = self.github(server, id_of(login), login, start).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     }
 
-    /// Makes an account for someone else and signs them in, in their own browser.
+    /// Continues with GitHub. Someone new gets a workspace with their login as its name,
+    /// where Hub allows that.
+    pub async fn sign_up(&self, hub: &Server, login: &str) -> Answer {
+        self.github(hub, id_of(login), login, json!({})).await
+    }
+
+    /// Accepts an invitation.
+    pub async fn join(&self, hub: &Server, secret: &str, login: &str) -> Answer {
+        let start = json!({ "invitation": secret });
+        self.github(hub, id_of(login), login, start).await
+    }
+
+    /// Makes an account for someone else and signs them in, in their own browser. Their
+    /// login at GitHub is the key.
     pub async fn invite(&self, server: &Server, key: &str, permissions: &[&str]) -> Browser {
         let secret = self.invitation(server, key, permissions).await;
         let theirs = Browser::default();
-        let body = json!({ "secret": secret, "password": PASSWORD });
-        theirs
-            .ok(server, "POST", "/v1/sign-in-links/use", body)
-            .await;
+        let answer = theirs.join(server, &secret, key).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         theirs
     }
 

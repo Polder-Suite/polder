@@ -28,7 +28,7 @@ async fn before_the_tables_exist_the_server_is_not_ready(pool: PgPool) {
 
 /// Only Hub has these.
 #[sqlx::test(migrations = false)]
-async fn a_product_has_no_passwords_setup_or_invitations(pool: PgPool) {
+async fn a_product_has_no_setup_or_invitations(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
     for (method, path) in [
         ("GET", "/v1/setup"),

@@ -61,11 +61,11 @@ describe('api', () => {
     await expect(api.all('/v1/alerts?status=triggered')).resolves.toEqual([1, 2]);
   });
 
-  it('reports a lost session, but not a wrong password', async () => {
+  it('reports a lost session, but not the answer to who is signed in', async () => {
     const listener = vi.fn();
     const stop = onUnauthorized(listener);
-    mockApi({ 'POST /v1/session': { status: 401 }, 'GET /v1/alerts': { status: 401 } });
-    await expect(api.post('/v1/session', {})).rejects.toMatchObject({ status: 401 });
+    mockApi({ 'GET /v1/session': { status: 401 }, 'GET /v1/alerts': { status: 401 } });
+    await expect(api.get('/v1/session')).rejects.toMatchObject({ status: 401 });
     expect(listener).not.toHaveBeenCalled();
     await expect(api.get('/v1/alerts')).rejects.toMatchObject({ status: 401 });
     expect(listener).toHaveBeenCalledOnce();

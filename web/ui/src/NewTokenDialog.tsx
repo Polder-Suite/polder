@@ -68,7 +68,7 @@ export function NewTokenDialog({ onClose, onChanged }: { onClose: () => void; on
           hint={`${expires_at ? `Works until ${formatDateTime(expires_at)}.` : 'Never expires.'} You cannot see it again after this.`}
           onDone={onClose}
         >
-          Copy it now and keep it like a password. Send it as <span className="pl-key">Authorization: Bearer</span>{' '}
+          Copy it now and keep it secret. Send it as <span className="pl-key">Authorization: Bearer</span>{' '}
           followed by the token.
         </ShownOnce>
       </Dialog>

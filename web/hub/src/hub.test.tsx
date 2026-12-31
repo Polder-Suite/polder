@@ -37,18 +37,25 @@ function show(address: string, session: Reply, others: Record<string, Reply> = {
 
 describe('signing in to a product', () => {
   const asked = '/authorize?client_id=work&state=s';
-  it('asks for a password only when there is no session, and then goes on', async () => {
-    const user = userEvent.setup();
+  it('goes straight back with a live session, without a button', async () => {
     const redirect = 'https://work.acme.example/signed-in?code=x&state=s';
-    const calls = show(asked, { status: 401 }, {
-      'POST /v1/session': { body: PERSON },
-      'PUT /v1/oauth/authorize': { body: { redirect } },
-    });
-    await user.type(await screen.findByLabelText('Your key'), 'noor');
-    await user.type(screen.getByLabelText('Password'), 'correct horse battery');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    const calls = show(asked, { body: PERSON }, { 'PUT /v1/oauth/authorize': { body: { redirect } } });
     await waitFor(() => expect(go).toHaveBeenCalledWith(redirect));
+    expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull();
+    expect(calls.some((call) => call.path === '/v1/github/start')).toBe(false);
     expect(calls.at(-1)!.body).toEqual({ client_id: 'work', state: 's' });
+  });
+
+  it('shows the button without a session, and comes back to the same request', async () => {
+    const user = userEvent.setup();
+    const calls = show(asked, { status: 401 }, {
+      'POST /v1/github/start': { body: { redirect: 'https://github.example/authorize' } },
+    });
+    const button = await screen.findByRole('button', { name: 'Log in with GitHub' });
+    expect(go).not.toHaveBeenCalled();
+    await user.click(button);
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://github.example/authorize'));
+    expect(calls.at(-1)!.body).toEqual({ return_to: asked });
   });
 
   it('shows a mistake here and sends nobody anywhere', async () => {

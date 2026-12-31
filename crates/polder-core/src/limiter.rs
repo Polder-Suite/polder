@@ -51,13 +51,6 @@ impl Limiter {
         Ok(())
     }
 
-    /// A try that turned out to be right does not count.
-    pub fn give_back(&self, key: &[u8]) {
-        if let Some(count) = self.counts().get_mut(key) {
-            count.tries = count.tries.saturating_sub(1);
-        }
-    }
-
     fn counts(&self) -> MutexGuard<'_, HashMap<Vec<u8>, Count>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -81,16 +74,6 @@ mod tests {
         }
         assert_eq!(limiter.try_now(b"eva", later), Ok(()));
         assert_eq!(limiter.try_now(b"noor", start + WINDOW), Ok(()));
-    }
-
-    #[test]
-    fn a_right_try_does_not_count() {
-        let limiter = Limiter::default();
-        let now = Instant::now();
-        for _ in 0..3 * TRIES {
-            assert_eq!(limiter.try_now(b"noor", now), Ok(()));
-            limiter.give_back(b"noor");
-        }
     }
 
     #[test]

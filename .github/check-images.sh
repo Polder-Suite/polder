@@ -34,8 +34,10 @@ secret="check-images-0123456789abcdef0123456789"
 
 for product in "${products[@]}"; do
   database="polder_${product//-/_}"
-  # Hub is checked with sign-up closed, so that the setup code is covered.
-  extra=(--env OPEN_SIGN_UP=false)
+  # Hub is checked with sign-up closed, so that the setup code is covered. It needs a GitHub
+  # app to start, and nothing here logs in, so fake values do.
+  extra=(--env OPEN_SIGN_UP=false --env GITHUB_CLIENT_ID=fake-client-id
+    --env GITHUB_CLIENT_SECRET=fake-client-secret)
   if [ "$product" != hub ]; then
     extra=(--env HUB_URL="http://$run-hub:4100")
   fi

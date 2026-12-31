@@ -78,8 +78,8 @@ async function send<T>(
 
   if (!response.ok) {
     const problem = (data ?? {}) as Partial<Record<'code' | 'title' | 'fix', unknown>>;
-    // A wrong password is also a 401, but says nothing about the session.
-    if (response.status === 401 && path !== '/v1/session' && problem.code !== 'wrong_login') {
+    // Asking who is signed in finds out by itself.
+    if (response.status === 401 && path !== '/v1/session') {
       listeners.forEach((listener) => listener());
     }
     const read = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback);

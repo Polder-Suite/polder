@@ -44,7 +44,7 @@ describe('Sign-in of people in Hub', () => {
       person('tom', 'Tom Vos', 'none'),
     ];
     show(() => people, {}, { ...MANAGER, permissions: ['products:use', 'people:read', 'people:write'] });
-    await screen.findByRole('row', { name: /Noor Bakker.*Can sign in/ });
+    await screen.findByRole('row', { name: /Noor Bakker.*Has an account/ });
     screen.getByRole('row', { name: /Eva Smit.*Invited/ });
     screen.getByRole('row', { name: /Tom Vos.*No sign-in/ });
     expect(screen.queryByRole('button', { name: /Invite|Manage/ })).toBeNull();
@@ -61,7 +61,7 @@ describe('Sign-in of people in Hub', () => {
     await user.selectOptions(screen.getByLabelText('What can Eva Smit do?'), 'Sign in to products');
     await user.click(screen.getByRole('button', { name: 'Make invitation link' }));
     const link = await screen.findByLabelText<HTMLInputElement>('Link');
-    expect(link.value).toBe(`${window.location.origin}/set-password#polder_abc`);
+    expect(link.value).toBe(`${window.location.origin}/invitation#polder_abc`);
     expect(document.activeElement).toBe(link);
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ permissions: ['products:use'] });
 
@@ -93,14 +93,13 @@ describe('Sign-in of people in Hub', () => {
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
   });
 
-  it('makes a link for a new password without permissions', async () => {
+  it('makes no link for someone who has an account', async () => {
     const user = userEvent.setup();
-    const calls = show(() => [person('eva', 'Eva Smit', 'active')], { 'PUT /v1/people/eva/sign-in-link': LINK });
+    show(() => [person('eva', 'Eva Smit', 'active')], {});
     await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
     expect(screen.queryByLabelText('What can Eva Smit do?')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Make password link' }));
-    await screen.findByLabelText('Link');
-    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({});
+    expect(screen.queryByRole('button', { name: /link/i })).toBeNull();
+    screen.getByRole('button', { name: 'Block' });
   });
 
   it('blocks and unblocks someone after confirmation', async () => {

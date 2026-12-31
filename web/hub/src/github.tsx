@@ -1,27 +1,38 @@
-/** Signing in with GitHub. Hub asks GitHub; the screens only send people there and back. */
+/**
+ * Signing in with GitHub. Hub asks GitHub; the screens only send people there and back.
+ * Nothing goes to GitHub until someone presses the button.
+ */
 import { useEffect, useState } from 'react';
 import { api, ApiError, browser, Button, type ButtonProps, type Redirect } from '@polder/ui';
 
 export const GITHUB_PATH = '/github';
 const STORED = 'polder.hub.github';
 
-/** What was started, to try again after coming back. The invitation itself is not kept. */
+/** What was started, to try again after coming back. Invitations and setup codes are not kept. */
 interface Started {
   return_to: string;
-  invited: boolean;
+  from: 'page' | 'invitation' | 'setup';
 }
 
 export function started(): Started {
   try {
     const found = JSON.parse(window.sessionStorage.getItem(STORED) ?? '') as Started;
-    return { return_to: String(found.return_to), invited: found.invited === true };
+    const from = found.from === 'invitation' || found.from === 'setup' ? found.from : 'page';
+    return { return_to: String(found.return_to), from };
   } catch {
-    return { return_to: '/', invited: false };
+    return { return_to: '/', from: 'page' };
   }
 }
 
-export function useGitHub(options: { returnTo: string; invitation?: string; onOff: () => void; starting?: boolean }) {
-  const [busy, setBusy] = useState(options.starting ?? false);
+export function useGitHub(options: {
+  returnTo: string;
+  invitation?: string;
+  /** For the first account on the server. */
+  setup?: { code: string; workspace: string };
+  /** When the server turns out to have an account already. */
+  onAlreadySetUp?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
 
   // The back button can bring this page back as it was left, with the button still busy.
@@ -34,16 +45,20 @@ export function useGitHub(options: { returnTo: string; invitation?: string; onOf
   async function start() {
     setBusy(true);
     setError(undefined);
-    const { returnTo: return_to, invitation } = options;
+    const { returnTo: return_to, invitation, setup } = options;
+    const from: Started['from'] = invitation !== undefined ? 'invitation' : setup ? 'setup' : 'page';
     try {
-      window.sessionStorage.setItem(STORED, JSON.stringify({ return_to, invited: invitation !== undefined }));
+      window.sessionStorage.setItem(STORED, JSON.stringify({ return_to, from }));
     } catch {
       // Trying again then starts at the products.
     }
     try {
-      browser.go((await api.post<Redirect>('/v1/github/start', { return_to, invitation })).redirect);
+      browser.go((await api.post<Redirect>('/v1/github/start', { return_to, invitation, setup })).redirect);
     } catch (caught) {
-      if (caught instanceof ApiError && caught.code === 'github_off') return options.onOff();
+      if (caught instanceof ApiError && caught.code === 'already_set_up' && options.onAlreadySetUp) {
+        setBusy(false);
+        return options.onAlreadySetUp();
+      }
       setError(caught);
       setBusy(false);
     }
@@ -51,7 +66,7 @@ export function useGitHub(options: { returnTo: string; invitation?: string; onOf
   return { busy, error, start };
 }
 
-export function GitHubButton({ children = 'Continue with GitHub', ...props }: ButtonProps) {
+export function GitHubButton({ children = 'Log in with GitHub', ...props }: ButtonProps) {
   return (
     <Button size="large" {...props}>
       <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

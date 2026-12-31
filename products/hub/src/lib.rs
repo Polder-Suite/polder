@@ -1,15 +1,15 @@
 //! Polder Hub: where people sign in to every product.
 //!
 //! It knows who people are and whether they may sign in, and nothing about what they
-//! may do in a product. Only Hub has passwords and invitations.
+//! may do in a product. They sign in with GitHub, and only Hub has invitations.
 
 mod blocking;
 mod github;
 mod keys;
 mod links;
-mod login;
 mod oauth;
 mod products;
+mod workspaces;
 
 use std::sync::Arc;
 
@@ -48,14 +48,13 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .route("/products", get(products::list))
         .route("/oauth/authorize", put(oauth::authorize))
         .merge(blocking::routes())
-        .merge(login::routes())
+        .merge(workspaces::routes())
         .merge(links::routes());
     // The servers of the products call these. Each checks the secret itself.
     let public = Router::new()
         .route("/suite/people", get(products::people))
         .route("/oauth/token", post(oauth::token))
         .route("/oauth/keys", get(oauth::keys))
-        .merge(login::public_routes())
         .merge(links::public_routes())
         .merge(github::public_routes());
     let outside = Router::new().route("/.well-known/openid-configuration", get(oauth::discover));

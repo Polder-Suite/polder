@@ -56,8 +56,8 @@ Polder Hub holds the logins for the whole installation. It is our own small Rust
 
 | Setup | How people log in |
 | --- | --- |
-| Every installation | Polder Hub (required), using OpenID Connect code flow with PKCE |
-| Later | Outside identity managers (GitHub, Google, Microsoft) configured once in Polder Hub |
+| Every installation | Polder Hub (required), using OpenID Connect code flow with PKCE. People log in to Hub with GitHub; there are no passwords. |
+| Later | Other outside identity managers (Google, Microsoft) configured once in Polder Hub |
 
 - **One secret joins the suite.** Hub and every product get the same `SUITE_SECRET`. Products have `HUB_URL`, and Hub has the address of each product. There is nothing to approve or connect.
 - **The products are fixed.** Their client ids are `on-call`, `catalog`, `work` and `docs`. The only redirect URI is the configured address with `/signed-in`.
@@ -88,17 +88,14 @@ Calls on Polder Hub:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), whether anybody can sign up (`sign_up`), and whether GitHub is set up (`github`) |
-| `POST /v1/setup` | Makes Hub's first account, with a code from the server log, and signs in |
-| `POST /v1/sign-up` | Makes a new workspace and its first person (`workspace`, `key`, `name`, `password`), and signs in. `use_github` when GitHub is set up, `sign_up_closed` when sign-up is off, `workspace_taken` when the name exists in any case. Needs no token and is rate limited. |
-| `POST /v1/github/start` | Starts signing in with GitHub (`return_to`, a path in Hub, and `invitation`, the secret of an invitation; both optional). Returns `redirect` and sets a cookie for this browser. `github_off` when not set up. |
-| `POST /v1/github/finish` | Takes `state` and `code` and signs in. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. |
-| `POST /v1/session` | Signs in to Hub with a password. Send `workspace` when the key exists in several. |
-| `PUT /v1/session/password` | Changes your own password in Hub. Needs the current one, and ends your other sessions. |
-| `PUT /v1/people/{key}/sign-in-link` | Makes a link to choose a password, and returns its secret once |
-| `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open link |
-| `POST /v1/sign-in-links/look-up` | Shows which person and workspace a link is for. Needs no token. |
-| `POST /v1/sign-in-links/use` | Saves the password and signs in. Needs no token. |
+| `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), whether anybody can sign up (`sign_up`), and that Hub signs in with GitHub (`github`) |
+| `POST /v1/github/start` | Starts logging in with GitHub. All fields are optional: `return_to`, a path in Hub; `invitation`, the secret of an invitation; or `setup` with `code` (from the server log) and `workspace`, for the first account. Returns `redirect` and sets a cookie for this browser. `wrong_code` and `already_set_up` for setup. |
+| `POST /v1/github/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. |
+| `GET /v1/session/workspaces` | The workspaces of your GitHub account, with `name` and `current`. Needs a browser session. |
+| `PUT /v1/session/workspace` | Ends this session and starts one in the workspace with the name in `workspace`. Needs a browser session. |
+| `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no account, with `permissions`, and returns the secret of the link once. `has_account` otherwise. |
+| `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open invitation |
+| `POST /v1/sign-in-links/look-up` | Shows which person and workspace an invitation is for. Needs no token. |
 | `GET /v1/people/blocked` | Lists blocked people in Hub |
 | `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens |
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
@@ -109,17 +106,19 @@ Calls on Polder Hub:
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
 | `GET /v1/oauth/keys` | Returns Hub's public signing keys (JWKS) |
 
-- **GitHub says who someone is by its numeric id only,** never by login, name or email. Hub asks for no scopes and does not keep the token. A new id joins the workspace of its invitation, or gets a new workspace named after the login when sign-up is open (`sign_up_closed` otherwise). A known id signs in; `no_access` when blocked, and `has_workspace` with an invitation to another workspace. Such an account has no password, and `GET /v1/session` of Hub says so with `has_password`.
+- **GitHub says who someone is by its numeric id only,** never by login, name or email. Hub asks for no scopes and does not keep the token.
+- **One GitHub account can be a person in several workspaces,** one in each. Logging in goes to the one used last. A new id gets a new workspace named after the login when sign-up is open (`sign_up_closed` otherwise). With an invitation it joins that workspace, also when it has an account elsewhere; someone who is in that workspace already keeps the account they have. `no_access` when blocked.
+- **The screens of Hub never go to GitHub by themselves.** `/sign-in` and `/sign-up` show the button to everybody, also with a live session, so link to those from outside. A product that sends a signed-in person to Hub gets them straight back.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
-- **Only Hub has passwords and invitations.** Whoever makes a link passes on `/set-password#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
+- **Only Hub has invitations.** Whoever makes one passes on `/invitation#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
 - **Managing Hub accounts needs `accounts:write`.** Nobody can give permissions they do not have, or make a link for someone who has more. `people:write` is not enough, and agents and services are refused.
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
+- **If nobody can log in to Hub,** an operator can run `polder-hub token` for a person with all permissions, and invite a new person with that token. Hub itself has no `sign-in` command.
 - **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
 - **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` belongs to the workspace. A personal or agent token never does more than the account of its person. Taking away someone's access revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
-- **`GET /v1/people` shows `sign_in`:** `active`, `invited` or `none`, with `linked` on products and `link_expires_at` when an invitation or reset link is open.
-- **Ten wrong passwords for one person** stop new tries for up to 15 minutes. A browser where that person signed in before has its own count, so someone else cannot lock them out there.
+- **`GET /v1/people` shows `sign_in`:** `active` (has an account), `invited` or `none`, with `linked` on products and `link_expires_at` when an invitation is open.
 - **`PUBLIC_URL` holds the address in the browser** when it is not `LISTEN_ADDR`, for example `https://on-call.acme.example`. The cookie is then marked secure.
 - **`products` in the session is for links in the product switcher.** Each has a `key`, `name`, `description` and `url`, which is `null` for the product that answers. Polder Hub uses `HUB_URL`; the products use `ON_CALL_URL`, `CATALOG_URL`, `WORK_URL` and `DOCS_URL`.
 - **`not_ready` with a 503** means the server is starting or cannot reach Postgres. Every call can answer this.
@@ -130,7 +129,7 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 
 | Data | Kept in |
 | --- | --- |
-| Password, invitations | Polder Hub |
+| GitHub account, invitations | Polder Hub |
 | Name, key | Polder Hub, copied into each product at the first sign-in or when access is given |
 | Email | Each product (optional) |
 | Roles and permissions | Each product, for itself |
@@ -148,7 +147,7 @@ Polder Hub is our own small, required program written in Rust. It does not inclu
 
 - **Hub signs OpenID Connect ID tokens** with Ed25519 keys stored in Postgres so keys survive container restarts.
 - **Products speak OpenID Connect (authorization code flow with PKCE)** and check ID tokens against the public keys that Hub publishes.
-- **Outside identity managers** (GitHub first, later Google and Microsoft) are planned as sign-in methods inside Hub, so teams configure them once instead of per product.
+- **Outside identity managers** are sign-in methods inside Hub, so teams configure them once instead of per product. GitHub is the only one now; Google and Microsoft are planned.
 
 ### Asking and telling
 

@@ -1,5 +1,7 @@
 //! Signing up and signing in with GitHub, over OAuth with PKCE. No scopes: Hub only asks
 //! who someone is. The token of GitHub is used for that one question and then forgotten.
+//!
+//! This is the only way into Hub, also for the first account and for an invitation.
 
 use std::sync::Arc;
 
@@ -8,7 +10,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, Method, Request, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use openidconnect::{PkceCodeChallenge, PkceCodeVerifier, url::form_urlencoded};
 use polder_core::{
@@ -17,19 +19,16 @@ use polder_core::{
     auth::{self, Actor},
     config::GitHubApp,
     error::ApiError,
-    http::Body,
+    http::{Body, check_name},
     hub::{Flow, call},
     people,
     sign_in::{self, Account, SignIn},
 };
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{
-    blocking,
-    login::{First, add_administrator},
-};
+use crate::{blocking, workspaces};
 
 /// Keeps these flows apart from signing in to a product.
 const PURPOSE: &str = "github";
@@ -37,21 +36,31 @@ const PURPOSE: &str = "github";
 const RETURN_PATH: &str = "/github";
 const USER_AGENT: &str = "polder-hub";
 
+/// Signing in needs no token.
 pub(crate) fn public_routes() -> Router<PgPool> {
     Router::new()
+        .route("/setup", get(get_setup))
         .route("/github/start", post(start))
         .route("/github/finish", post(finish))
 }
 
+async fn get_setup(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+) -> Result<Json<Value>, ApiError> {
+    let needed = sign_in.setup_needed(&pool).await?;
+    let sign_up = sign_in.is_sign_up_allowed();
+    let github = sign_in.github().is_some();
+    Ok(Json(
+        json!({ "needed": needed, "sign_up": sign_up, "github": github }),
+    ))
+}
+
+/// The server does not start without it.
 fn app(sign_in: &SignIn) -> Result<&GitHubApp, ApiError> {
-    sign_in.github().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::NOT_FOUND,
-            "github_off",
-            "This Hub does not sign in with GitHub",
-            "Sign in with a password",
-        )
-    })
+    sign_in
+        .github()
+        .ok_or_else(|| ApiError::internal("GitHub is not set up"))
 }
 
 #[derive(Deserialize)]
@@ -61,6 +70,36 @@ struct Start {
     return_to: Option<String>,
     /// The secret of an invitation link.
     invitation: Option<String>,
+    /// For the first account on this server.
+    setup: Option<Setup>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setup {
+    /// From the log of the server.
+    code: String,
+    /// The name of the first workspace.
+    workspace: String,
+}
+
+/// What a flow is for, kept with it on the server while the browser is at GitHub.
+enum Wanted<'a> {
+    SignIn,
+    /// The hash of the secret, because the secret is not kept, like with the link itself.
+    Invitation(&'a str),
+    /// The first account, with the name of its workspace. The setup code was right.
+    Setup(&'a str),
+}
+
+impl<'a> Wanted<'a> {
+    fn read(stored: &'a str) -> Self {
+        match stored.split_once(':') {
+            Some(("invitation", hash)) => Self::Invitation(hash),
+            Some(("setup", workspace)) => Self::Setup(workspace),
+            _ => Self::SignIn,
+        }
+    }
 }
 
 async fn start(
@@ -71,14 +110,38 @@ async fn start(
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
     let app = app(&sign_in)?;
+    let wanted = match (asked.setup, asked.invitation) {
+        (None, None) => String::new(),
+        (None, Some(secret)) => format!("invitation:{}", hex(&auth::hash(&secret))),
+        (Some(setup), None) => {
+            if !sign_in.setup_needed(&pool).await? {
+                return Err(already_set_up());
+            }
+            // The right code always works, so nobody can block setup with wrong ones.
+            let is_right = sign_in.is_setup_code(&setup.code);
+            if !is_right.ok_or_else(ApiError::not_ready)? {
+                return match sign_in.count_wrong(b"setup") {
+                    Some(refusal) => Ok(refusal),
+                    None => Err(ApiError::forbidden(
+                        "wrong_code",
+                        "The setup code is not right",
+                        "Copy the code from the log of the server. Every start makes a new one.",
+                    )),
+                };
+            }
+            format!("setup:{}", check_name("workspace", &setup.workspace)?)
+        }
+        (Some(_), Some(_)) => {
+            return Err(ApiError::invalid(
+                "Setup and an invitation do not go together",
+                "Send only one of them",
+            ));
+        }
+    };
     let flow = Flow {
         return_to: Flow::check_page(asked.return_to)?,
         verifier: auth::new_secret()?,
-        // Only the hash of the invitation is kept, like with the link itself.
-        nonce: asked
-            .invitation
-            .map(|secret| hex(&auth::hash(&secret)))
-            .unwrap_or_default(),
+        nonce: wanted,
     };
     let state = auth::new_secret()?;
     let challenge =
@@ -128,13 +191,17 @@ async fn finish(
     let redirect_uri = format!("{}{RETURN_PATH}", sign_in.address(&headers)?);
     // Before the database is locked, because GitHub can be slow.
     let who = who_is(app, &redirect_uri, &flow.verifier, &asked.code).await?;
-    let invitation = Some(flow.nonce).filter(|hash| !hash.is_empty());
-    let (actor, secret, is_new) = sign_in_as(&pool, &sign_in, &who, invitation.as_deref()).await?;
+    let wanted = Wanted::read(&flow.nonce);
+    let (actor, secret, is_new) = sign_in_as(&pool, &sign_in, &who, wanted).await?;
+    // Only now, so that a sign-in that is refused leaves the session alone.
+    sign_in
+        .end_session(&mut *pool.acquire().await?, &headers)
+        .await?;
     let mut body = sign_in::session_body(&pool, &sign_in, &actor).await?;
     body["return_to"] = json!(flow.return_to);
     body["is_new"] = json!(is_new);
     let mut response = Json(body).into_response();
-    sign_in.add_session_cookies(&mut response, &secret)?;
+    sign_in.add_session_cookie(&mut response, &secret)?;
     Ok(response)
 }
 
@@ -222,7 +289,7 @@ async fn who_is(
     Ok(who)
 }
 
-/// An open invitation to make a new account. A link for a new password is not one.
+/// An open invitation to make a new account.
 #[derive(sqlx::FromRow)]
 struct Invitation {
     workspace_id: String,
@@ -237,7 +304,7 @@ async fn find_invitation(
     sqlx::query_as(
         "SELECT p.workspace_id, p.id AS person_id, p.key FROM sign_in_links l
          JOIN people p ON p.id = l.person_id
-         WHERE encode(l.hash, 'hex') = $1 AND NOT l.is_reset AND l.expires_at > now()",
+         WHERE encode(l.hash, 'hex') = $1 AND l.expires_at > now()",
     )
     .bind(hash)
     .fetch_optional(connection)
@@ -251,11 +318,11 @@ fn not_valid() -> ApiError {
     )
 }
 
-fn no_access() -> ApiError {
-    ApiError::forbidden(
-        "no_access",
-        "You have no access to this Hub",
-        "Ask someone who manages accounts here to give you access",
+fn already_set_up() -> ApiError {
+    ApiError::conflict(
+        "already_set_up",
+        "There is nothing to set up",
+        "Sign in, or sign up when this Hub allows that",
     )
 }
 
@@ -264,67 +331,58 @@ async fn sign_in_as(
     pool: &PgPool,
     sign_in: &SignIn,
     who: &Who,
-    invitation: Option<&str>,
+    wanted: Wanted<'_>,
 ) -> Result<(Actor, String, bool), ApiError> {
     let mut transaction = pool.begin().await?;
     // Of two sign-ins of one new person, the second waits here and finds them.
-    sqlx::query("LOCK TABLE github_accounts IN SHARE ROW EXCLUSIVE MODE")
+    workspaces::lock_accounts(&mut transaction).await?;
+    sqlx::query("UPDATE github_accounts SET login = $2 WHERE github_id = $1")
+        .bind(who.id)
+        .bind(&who.login)
         .execute(&mut *transaction)
         .await?;
-    let known: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT p.id, p.workspace_id, p.key FROM github_accounts g
-         JOIN people p ON p.id = g.person_id WHERE g.github_id = $1",
-    )
-    .bind(who.id)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let invited = match invitation {
-        Some(hash) => find_invitation(&mut transaction, hash).await?,
-        None => None,
-    };
-    let (actor, secret, is_new) = match known {
-        Some((person_id, workspace_id, key)) => {
-            // So that nobody blocks them in the meantime.
-            accounts::lock(&mut transaction, &workspace_id).await?;
-            let permissions: Option<Permissions> =
-                sqlx::query_scalar("SELECT permissions FROM local_accounts WHERE person_id = $1")
-                    .bind(&person_id)
-                    .fetch_optional(&mut *transaction)
-                    .await?;
-            let permissions = match permissions {
-                Some(found) if !blocking::is_blocked(&mut transaction, &person_id).await? => found,
-                _ => return Err(no_access()),
-            };
-            if invited.is_some_and(|invited| invited.workspace_id != workspace_id) {
-                return Err(ApiError::conflict(
-                    "has_workspace",
-                    "Your GitHub account already has a workspace on this Hub",
-                    "Sign in without the invitation",
-                ));
-            }
-            sqlx::query("UPDATE github_accounts SET login = $2 WHERE github_id = $1")
-                .bind(who.id)
-                .bind(&who.login)
-                .execute(&mut *transaction)
-                .await?;
-            let account = Account {
-                person_id,
-                workspace_id,
-                permissions,
-            };
-            let (actor, secret) =
-                sign_in::start_session(&mut transaction, sign_in, account, &key).await?;
-            (actor, secret, false)
-        }
-        None => {
-            let (actor, secret) = match (invitation, invited) {
-                (Some(_), Some(invited)) => join(&mut transaction, sign_in, who, invited).await?,
-                // Not a workspace of their own, which they did not ask for.
-                (Some(_), None) => return Err(not_valid()),
-                (None, _) => new_workspace(&mut transaction, sign_in, who).await?,
-            };
+    let (actor, secret, is_new) = match wanted {
+        Wanted::Setup(workspace) => {
+            let (actor, secret) = set_up(&mut transaction, sign_in, who, workspace).await?;
             (actor, secret, true)
         }
+        Wanted::Invitation(hash) => {
+            let invited = find_invitation(&mut transaction, hash)
+                .await?
+                .ok_or_else(not_valid)?;
+            // Someone who is in this workspace already gets no second account there, also
+            // not when they are blocked. The invitation then stays.
+            let here: Option<String> = sqlx::query_scalar(
+                "SELECT p.id FROM github_accounts g JOIN people p ON p.id = g.person_id
+                 WHERE g.github_id = $1 AND p.workspace_id = $2",
+            )
+            .bind(who.id)
+            .bind(&invited.workspace_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+            match here {
+                Some(person_id) => {
+                    let (actor, secret) =
+                        workspaces::enter(&mut transaction, sign_in, &person_id).await?;
+                    (actor, secret, false)
+                }
+                None => {
+                    let (actor, secret) = join(&mut transaction, sign_in, who, invited).await?;
+                    (actor, secret, true)
+                }
+            }
+        }
+        Wanted::SignIn => match workspaces::last_used(&mut transaction, who.id).await? {
+            Some(person_id) => {
+                let (actor, secret) =
+                    workspaces::enter(&mut transaction, sign_in, &person_id).await?;
+                (actor, secret, false)
+            }
+            None => {
+                let (actor, secret) = new_workspace(&mut transaction, sign_in, who).await?;
+                (actor, secret, true)
+            }
+        },
     };
     transaction.commit().await?;
     Ok((actor, secret, is_new))
@@ -344,7 +402,7 @@ async fn link(connection: &mut PgConnection, who: &Who, actor: &Actor) -> Result
     Ok(())
 }
 
-/// Uses up the invitation and makes the invited account, without a password.
+/// Uses up the invitation and makes the invited account.
 async fn join(
     connection: &mut PgConnection,
     sign_in: &SignIn,
@@ -354,7 +412,7 @@ async fn join(
     accounts::lock(connection, &invited.workspace_id).await?;
     // Of two uses at once, only one finds the link to delete.
     let permissions: Option<Permissions> = sqlx::query_scalar(
-        "DELETE FROM sign_in_links WHERE person_id = $1 AND NOT is_reset AND expires_at > now()
+        "DELETE FROM sign_in_links WHERE person_id = $1 AND expires_at > now()
          RETURNING permissions",
     )
     .bind(&invited.person_id)
@@ -397,7 +455,7 @@ async fn new_workspace(
     sign_in: &SignIn,
     who: &Who,
 ) -> Result<(Actor, String), ApiError> {
-    // Not counted with the sign-ups by password: GitHub already limits who gets this far.
+    // Not limited here: GitHub already limits who gets this far.
     if !sign_in.is_sign_up_allowed() {
         return Err(ApiError::forbidden(
             "sign_up_closed",
@@ -412,20 +470,85 @@ async fn new_workspace(
     let login: String = who.login.trim().chars().take(90).collect();
     let workspace = free_name(connection, &login).await?;
     let workspace_id = people::ensure_workspace(connection, &workspace).await?;
+    add_administrator(
+        connection,
+        sign_in,
+        who,
+        &workspace_id,
+        &workspace,
+        "signup.done",
+    )
+    .await
+}
+
+/// The first account on this server, in a workspace with the chosen name.
+async fn set_up(
+    connection: &mut PgConnection,
+    sign_in: &SignIn,
+    who: &Who,
+    workspace: &str,
+) -> Result<(Actor, String), ApiError> {
+    // Of two people who do this at once, the second waits here and is refused.
+    sqlx::query("LOCK TABLE local_accounts IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *connection)
+        .await?;
+    let done: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM local_accounts)")
+        .fetch_one(&mut *connection)
+        .await?;
+    if done {
+        return Err(already_set_up());
+    }
+    // It can exist already, because the `token` command makes it too.
+    let workspace_id = people::ensure_workspace(connection, workspace).await?;
+    add_administrator(
+        connection,
+        sign_in,
+        who,
+        &workspace_id,
+        workspace,
+        "setup.done",
+    )
+    .await
+}
+
+/// Makes the first account of a workspace, with all permissions, and signs them in.
+async fn add_administrator(
+    connection: &mut PgConnection,
+    sign_in: &SignIn,
+    who: &Who,
+    workspace_id: &str,
+    workspace: &str,
+    action: &str,
+) -> Result<(Actor, String), ApiError> {
+    let login: String = who.login.trim().chars().take(90).collect();
     let name = who.name.as_deref().map(str::trim).unwrap_or_default();
     let name: String = if name.is_empty() { &login } else { name }
         .chars()
         .take(100)
         .collect();
     let key = key_from(&login);
-    let first = First {
-        workspace_id,
-        workspace: &workspace,
-        key: &key,
-        name: &name,
-        password_hash: None,
+    // The person can exist already, because the `token` command makes people too.
+    people::ensure_person(connection, workspace_id, &key).await?;
+    let person_id: String = sqlx::query_scalar(
+        "UPDATE people SET name = $3 WHERE workspace_id = $1 AND key = $2 RETURNING id",
+    )
+    .bind(workspace_id)
+    .bind(&key)
+    .bind(&name)
+    .fetch_one(&mut *connection)
+    .await?;
+    sqlx::query("INSERT INTO local_accounts (person_id) VALUES ($1)")
+        .bind(&person_id)
+        .execute(&mut *connection)
+        .await?;
+    let account = Account {
+        person_id,
+        workspace_id: workspace_id.to_owned(),
+        permissions: None,
     };
-    let (actor, secret) = add_administrator(connection, sign_in, first, "signup.done").await?;
+    let (actor, secret) = sign_in::start_session(connection, sign_in, account, &key).await?;
+    let details = json!({ "workspace": workspace, "name": name });
+    audit::record(connection, &actor, action, &key, details).await?;
     link(connection, who, &actor).await?;
     Ok((actor, secret))
 }
