@@ -1,0 +1,13 @@
+# Only what the images need. This also keeps .env out.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!assets
+!crates
+!products
+!xtask
+!web
+**/node_modules
+**/dist
+**/.env*
