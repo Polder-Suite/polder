@@ -1801,6 +1801,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "polder-suite"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "openidconnect",
+ "polder-catalog",
+ "polder-core",
+ "polder-docs",
+ "polder-hub",
+ "polder-on-call",
+ "polder-testing",
+ "polder-work",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+]
+
+[[package]]
 name = "polder-testing"
 version = "0.1.0"
 dependencies = [

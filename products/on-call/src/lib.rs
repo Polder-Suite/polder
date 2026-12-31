@@ -50,6 +50,12 @@ pub const PRODUCT: Product = Product {
     web: Web::get,
 };
 
+/// The background work: escalating. Never returns.
+pub async fn work(pool: PgPool) {
+    tracing::warn!("Pages are only stored for now: nobody gets a message or a call yet");
+    worker::run(pool).await;
+}
+
 pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     let api = Router::new()
         .route("/events", post(events::receive))

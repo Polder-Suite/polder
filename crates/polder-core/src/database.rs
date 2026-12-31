@@ -69,10 +69,22 @@ fn has_code(error: &Error, codes: &[&str]) -> bool {
 
 /// Creates or updates the tables: first the shared ones, then the product's own.
 pub async fn migrate(pool: &PgPool, mut product: Migrator) -> Result<(), MigrateError> {
+    // On a connection of its own that is closed afterwards. A migration that fails keeps
+    // its lock, and another try on another connection would wait for it forever.
+    let own = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(CONNECT_TIMEOUT)
+        .connect_lazy_with((*pool.connect_options()).clone());
     let mut core = sqlx::migrate!();
     // Both sets are recorded in one table, so each must accept the other's versions.
-    core.set_ignore_missing(true).run(pool).await?;
-    product.set_ignore_missing(true).run(pool).await
+    core.set_ignore_missing(true);
+    product.set_ignore_missing(true);
+    let result = match core.run(&own).await {
+        Ok(()) => product.run(&own).await,
+        Err(error) => Err(error),
+    };
+    own.close().await;
+    result
 }
 
 /// Whether Postgres answers a query within two seconds.

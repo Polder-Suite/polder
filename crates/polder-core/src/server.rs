@@ -261,7 +261,7 @@ pub async fn command(
 }
 
 /// Hub cannot sign anybody in without it. Only the names of the settings, never a value.
-fn github_missing(address: &str) -> String {
+pub fn github_missing(address: &str) -> String {
     format!(
         "GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are not set. People sign in to Polder Hub \
          with GitHub. Make an OAuth app at https://github.com/settings/developers with the \
