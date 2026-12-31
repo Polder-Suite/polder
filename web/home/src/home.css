@@ -31,7 +31,6 @@
   min-width: 0;
 }
 html {
-  scroll-behavior: smooth;
 }
 body {
   margin: 0;
@@ -102,9 +101,6 @@ a {
   text-underline-offset: 4px;
 }
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
   *,
   *::before,
   *::after {
@@ -227,6 +223,87 @@ a {
   --b1: light-dark(#e2edff, #1c2f5c);
   --b3: light-dark(#0b0b45, #eeeefa);
 }
+/* Shows where you are, once the top is out of view. */
+.bar {
+  position: fixed;
+  z-index: 3;
+  top: 10px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 16px 16px 16px 0;
+  background: var(--card);
+  box-shadow: 0 10px 30px rgba(11, 11, 69, 0.2);
+  transition:
+    transform 0.25s,
+    visibility 0.25s;
+  view-transition-name: bar;
+}
+.bar[inert] {
+  transform: translateY(-90px);
+  visibility: hidden;
+}
+.bar a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 11px 11px 11px 0;
+  color: var(--mute);
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.bar a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.bar a[aria-current] {
+  background: var(--b1);
+  color: var(--b3);
+}
+.bar svg {
+  width: 28px;
+}
+@media (max-width: 760px) {
+  .bar a {
+    justify-content: center;
+    min-width: 44px;
+    padding: 0 8px;
+  }
+  .bar .page {
+    display: none;
+  }
+  /* Only the name of where you are fits. The others keep theirs for screen readers. */
+  .bar a:not([aria-current]) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* Leaves room for the bar. */
+.pr,
+.pr article,
+#hosting,
+#questions {
+  scroll-margin-top: 28px;
+}
+[tabindex="-1"]:focus {
+  outline: 0;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.35s;
+}
+
 /* Every product is a scene: a big shape, its screenshot and the text. */
 .pr {
   position: relative;
@@ -886,6 +963,10 @@ symbol {
    * which starts a screen early, slides over it.
    */
   @media (min-width: 901px) and (min-height: 700px) {
+    .pr,
+    .pr article {
+      scroll-margin-top: 0;
+    }
     .pr article {
       height: 225vh;
     }

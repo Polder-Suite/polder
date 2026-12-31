@@ -22,8 +22,12 @@ function ease(t: number): number {
   return t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
 }
 
-/** One scroll at the top or between the products glides to the next one. Touch screens and the rest of the page scroll as usual. */
-export function startGlide() {
+/**
+ * One scroll at the top or between the products glides to the next one. Touch screens and the rest of the page scroll as usual.
+ *
+ * Returns a function that glides to a place if that is the next or the previous stop, and says whether it does.
+ */
+export function startGlide(): (to: number) => boolean {
   const scenes = window.matchMedia(SCENES);
   let frame = 0;
   let lastTime = -Infinity;
@@ -88,4 +92,12 @@ export function startGlide() {
   // Whoever takes hold of the page, or follows a link, goes first.
   window.addEventListener('pointerdown', stop);
   window.addEventListener('click', stop);
+
+  return (to) => {
+    const y = window.scrollY;
+    const isNear = ([1, -1] as const).some((direction) => Math.abs((nextStop(stops(), y, direction) ?? Infinity) - to) < 2);
+    if (!scenes.matches || !isNear) return false;
+    glide(to);
+    return true;
+  };
 }
