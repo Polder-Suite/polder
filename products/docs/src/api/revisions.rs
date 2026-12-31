@@ -1,0 +1,158 @@
+//! What a page was after every change, and going back to it.
+
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::HeaderMap,
+    response::IntoResponse,
+};
+use chrono::{DateTime, Utc};
+use polder_core::{auth::Actor, error::ApiError, http::Query};
+use serde::Serialize;
+use sqlx::{PgConnection, PgPool};
+
+use super::{
+    List, ListQuery, check_revision, cursor, cut, lock_workspace,
+    pages::{self, Full, Why},
+    revision_etag,
+};
+
+macro_rules! entry_columns {
+    () => {
+        "revision, action, changed, title, parent, position, kind, services, note, suggestion,
+         restored_from, person_key AS person, actor, at"
+    };
+}
+
+/// A revision without its text, as in lists.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Entry {
+    pub revision: i32,
+    /// `created`, `changed`, `suggestion_accepted`, `restored`, `archived` or
+    /// `unarchived`.
+    pub action: String,
+    /// The fields that are not the same as in the revision before.
+    pub changed: Vec<String>,
+    pub title: String,
+    pub parent: Option<String>,
+    pub position: i32,
+    pub kind: String,
+    pub services: Vec<String>,
+    pub note: Option<String>,
+    pub suggestion: Option<String>,
+    pub restored_from: Option<i32>,
+    /// Who made it, or whom an agent made it for. Empty for a service.
+    pub person: Option<String>,
+    pub actor: String,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Revision {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub entry: Entry,
+    pub body: String,
+}
+
+/// Newest first.
+pub async fn list(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path(id): Path<String>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<List<Entry>>, ApiError> {
+    actor.require("pages:read")?;
+    let mut connection = pool.acquire().await?;
+    pages::read(&mut connection, &actor.workspace_id, &id).await?;
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let entries: Vec<Entry> = sqlx::query_as(concat!(
+        "SELECT ",
+        entry_columns!(),
+        " FROM revisions
+          WHERE workspace_id = $1 AND page = $2 AND ($3::bigint IS NULL OR revision < $3)
+          ORDER BY revision DESC LIMIT $4"
+    ))
+    .bind(&actor.workspace_id)
+    .bind(&id)
+    .bind(cursor(query.cursor.as_deref())?)
+    .bind(limit + 1)
+    .fetch_all(&mut *connection)
+    .await?;
+    Ok(Json(cut(entries, limit, |entry| {
+        entry.revision.to_string()
+    })))
+}
+
+/// `revision` is the number, such as `41`.
+pub(crate) async fn read(
+    connection: &mut PgConnection,
+    workspace_id: &str,
+    page: &str,
+    revision: &str,
+) -> Result<Revision, ApiError> {
+    let found: Option<Revision> = match revision.parse::<i32>() {
+        Ok(number) => {
+            sqlx::query_as(concat!(
+                "SELECT body, ",
+                entry_columns!(),
+                " FROM revisions WHERE workspace_id = $1 AND page = $2 AND revision = $3"
+            ))
+            .bind(workspace_id)
+            .bind(page)
+            .bind(number)
+            .fetch_optional(connection)
+            .await?
+        }
+        Err(_) => None,
+    };
+    found.ok_or_else(|| {
+        ApiError::not_found(
+            format!("The page {page} has no revision {revision}"),
+            format!("Read the numbers with GET /v1/pages/{page}/revisions"),
+        )
+    })
+}
+
+pub async fn get(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path((id, revision)): Path<(String, String)>,
+) -> Result<Json<Revision>, ApiError> {
+    actor.require("pages:read")?;
+    let mut connection = pool.acquire().await?;
+    read(&mut connection, &actor.workspace_id, &id, &revision)
+        .await
+        .map(Json)
+}
+
+/// Makes a new revision with the title, text, kind and services of an old one.
+/// The page stays where it is, because its old parent may be gone.
+pub async fn restore(
+    State(pool): State<PgPool>,
+    actor: Actor,
+    Path((id, revision)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    actor.require("pages:write")?;
+    let workspace = &actor.workspace_id;
+    let mut transaction = pool.begin().await?;
+    lock_workspace(&mut transaction, workspace).await?;
+    let old = pages::read(&mut transaction, workspace, &id).await?;
+    pages::check_editor(&mut transaction, &actor, &old).await?;
+    pages::check_not_archived(&old)?;
+    check_revision(&headers, old.summary.revision)?;
+    let wanted = read(&mut transaction, workspace, &id, &revision).await?;
+    let mut new = old.clone();
+    new.body = wanted.body;
+    new.summary.title = wanted.entry.title;
+    new.summary.kind = wanted.entry.kind;
+    new.summary.services = wanted.entry.services;
+    let why = Why {
+        restored_from: Some(wanted.entry.revision),
+        ..Why::new("restored", None)
+    };
+    let page = pages::save(&mut transaction, &actor, &old, new, why).await?;
+    transaction.commit().await?;
+    Ok((revision_etag(page.summary.revision), Json(Full::from(page))))
+}

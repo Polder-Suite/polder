@@ -14,7 +14,7 @@ struct Known {
 }
 
 /// In the order of the menu.
-const KNOWN: [Known; 3] = [
+const KNOWN: [Known; 4] = [
     Known {
         key: "on-call",
         name: "On-call",
@@ -32,6 +32,12 @@ const KNOWN: [Known; 3] = [
         name: "Work",
         description: "Tasks, bugs and stories",
         variable: "WORK_URL",
+    },
+    Known {
+        key: "docs",
+        name: "Docs",
+        description: "Pages and runbooks",
+        variable: "DOCS_URL",
     },
 ];
 
@@ -109,6 +115,7 @@ mod tests {
     #[test]
     fn lists_the_products_with_an_address() {
         let set = [
+            ("DOCS_URL", "http://127.0.0.1:4103/"),
             ("WORK_URL", "http://127.0.0.1:4102"),
             ("CATALOG_URL", "https://Catalog.acme.example/"),
         ];
@@ -118,8 +125,10 @@ mod tests {
                 listed("on-call", ""),
                 listed("catalog", "https://catalog.acme.example"),
                 listed("work", "http://127.0.0.1:4102"),
+                listed("docs", "http://127.0.0.1:4103"),
             ])
         );
+        assert_eq!(load("polder-docs", &set).map(|all| all.len()), Ok(3));
     }
 
     #[test]

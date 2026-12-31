@@ -573,6 +573,47 @@ If-Match: "rev-41"
 
 Agents suggest changes to existing pages and don’t edit them directly. A person accepts with one click. Teams can allow direct edits per space.
 
+Added while building:
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/spaces` and `GET /v1/spaces/{key}` | Reads the spaces |
+| `PUT /v1/spaces/{key}` | Creates or changes a space |
+| `GET /v1/pages?space=&kind=&service=&archived=` | Lists pages without their text, newest first |
+| `POST /v1/pages/{id}/archive` and `POST /v1/pages/{id}/unarchive` | Hides a page, and brings it back |
+| `GET /v1/pages/{id}/revisions/{number}` | Shows one revision with its text |
+| `POST /v1/pages/{id}/revisions/{number}/restore` | Makes a new revision from an old one |
+| `GET /v1/pages/{id}/suggestions?state=` | Lists the suggestions for a page, newest first |
+| `GET /v1/suggestions?state=&space=` and `GET /v1/suggestions/{id}` | Lists the suggestions of all pages, and reads one |
+| `POST /v1/suggestions/{id}/accept` and `POST /v1/suggestions/{id}/reject` | Decides on a suggestion |
+| `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the workspace |
+
+- **A space** has a `key` like that of a service, a `name`, a `description` and `agents_edit_directly`, which is `false` at first. In a `PUT`, what is left out stays as it is.
+- **A new page** needs `space` and `title`. It can have `body`, `parent`, `position`, `kind`, `services` and `note`. A page stays in its space.
+- **The tree** comes at once, with `children` in order and without archived pages. `position` counts from 0 among the pages with the same parent, and leaving it out means last. A page can be 20 deep. A page that shifts because another one moved gets no new revision.
+- **`PATCH` changes `edits`, `title`, `parent`, `position`, `kind` and `services`,** all in one revision with the `note`. `If-Match` is required: without it the answer is 428. A change without a difference makes no revision.
+- **An edit** has a `find` that must occur exactly once. Edits apply in order, each on the result of the one before. `edit_does_not_apply` says which edit failed, and then nothing is saved. An empty `find` only works on an empty page. To replace a whole page, send its whole text as `find`.
+- **Text is stored as it was sent,** except that line endings become `\n`. Docs never makes or stores HTML. Who shows a page must make its Markdown safe.
+- **Archiving** counts as a revision. It is refused with `page_has_children` while there are pages under it. A page comes back as the last one under its old parent, or at the top of the space when that parent is archived.
+- **A revision** holds the whole page. `action` is `created`, `changed`, `suggestion_accepted`, `restored`, `archived` or `unarchived`, and `changed` names the fields that differ from the one before. Postgres refuses to change or remove a revision. Restoring takes the title, text, kind and services, and not the place in the tree.
+- **A suggestion** has `edits`, a `note` and the `revision` it was written for, which is the current one when it is left out. The edits must fit that revision. `applies` says if they fit the page as it is now.
+- **Accepting applies the edits to the current text.** When they no longer fit, the answer is `suggestion_does_not_apply` and the suggestion stays open. A second decision gets `suggestion_already_decided`. The new revision names the suggestion and the person who accepted it.
+- **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page or change a space. The tool `suggest_edit` always makes a suggestion.
+- **A service token** can create pages and suggest changes, and nothing else that changes.
+- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read` and `spaces:read`. There are no private spaces: who has `pages:read` can read every page in the workspace.
+- **Sizes:** title 200 characters, body 100,000, note 500, 50 edits, 20 services. A request is at most 2 MB.
+
+How search works:
+
+- **A passage is a heading with the text up to the next heading,** read as CommonMark with tables. A `#` in code, a list or a quote does not start one. The passages are replaced in the same transaction as the page.
+- **All words must occur in one passage,** together with its headings and the title of the page. `"quotes"`, `OR` and `-word` work. Pages with all words in the title come first. A page gives at most 3 passages.
+- **Every answer** has `page`, `title`, `space`, `kind`, `heading`, `anchor`, `excerpt` and `link`. The excerpt is plain text and must be shown as text. The link is a path in the screens of Docs, such as `/pages/pag_01K7#roll-back`. The text before the first heading has no `heading` and no `anchor`.
+- **An anchor** is the heading in lowercase without punctuation and with hyphens for spaces. A second one gets `-1`. A page lists its headings with their anchors in `sections`. A link breaks when its heading changes.
+- **The text search configuration is `english`,** for every page. It finds `deploying` with `deploy` and skips words such as `the` and `how`, so a question in a sentence still works. Text in another language is found too, because the page and the question are treated alike, but only without help for its word forms. A question with only skipped words finds nothing. The configuration `simple` would treat all languages the same, but then every form and every small word has to match. A choice per space can come later: it only needs the passages to be made again.
+- **Words joined by a dot, slash, colon, hyphen or underscore are also found apart,** so `deploy` finds `deploy.sh`.
+
+**Not built yet:** the screens, a rich editor, comments, attachments, private spaces, moving a page to another space, deleting a page for good, suggestions for a title or place, and links with the other products.
+
 ## One outage from start to finish
 
 This is the test for the whole design: a failing checkout, from the first alert to the fix on the board.

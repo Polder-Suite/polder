@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["ui/src", "on-call/src", "catalog/src", "work/src", "*.ts", "*/vite.config.ts"]
+  "include": ["ui/src", "on-call/src", "catalog/src", "work/src", "docs/src", "*.ts", "*/vite.config.ts"]
 }

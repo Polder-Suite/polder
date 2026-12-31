@@ -17,7 +17,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 | <img src="assets/on-call.svg" width="20" height="20" alt=""> **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
 | <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, who owns them, what depends on them and what changed | Runs |
 | <img src="assets/work.svg" width="20" height="20" alt=""> **Work** | Tasks, bugs and sprints | Runs |
-| <img src="assets/docs.svg" width="20" height="20" alt=""> **Docs** | Pages and runbooks | Planned |
+| <img src="assets/docs.svg" width="20" height="20" alt=""> **Docs** | Pages and runbooks | API and MCP tools run, screens are being built |
 | <img src="assets/chat.svg" width="20" height="20" alt=""> **Chat** | Team rooms, and a room for every incident | Planned |
 
 ## How it works
@@ -89,6 +89,7 @@ The name at the top left opens a menu with your products, and what comes later. 
 ON_CALL_URL=https://on-call.acme.example
 CATALOG_URL=https://catalog.acme.example
 WORK_URL=https://work.acme.example
+DOCS_URL=https://docs.acme.example
 ```
 
 All are optional and have the same form as `PUBLIC_URL`. A program ignores its own address, so you can give the same list to each. They are only for links: the servers do not contact each other, and you sign in to each product separately. With an address for Catalog, On-call also links the services in alerts and incidents to it.
