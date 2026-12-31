@@ -25,7 +25,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::{
     audit,
     auth::{self, Actor, ActorKind, NewToken},
-    config::{self, SuiteSecret},
+    config::{self, GitHubApp, SuiteSecret},
     error::ApiError,
     limiter::Limiter,
     password,
@@ -49,6 +49,7 @@ pub struct SignIn {
     suite_secret: OnceLock<SuiteSecret>,
     setup_code: OnceLock<String>,
     open_sign_up: AtomicBool,
+    github: OnceLock<GitHubApp>,
     pub limiter: Limiter,
 }
 
@@ -70,6 +71,7 @@ impl SignIn {
             suite_secret: OnceLock::new(),
             setup_code: OnceLock::new(),
             open_sign_up: AtomicBool::new(false),
+            github: OnceLock::new(),
             limiter: Limiter::default(),
         })
     }
@@ -81,6 +83,16 @@ impl SignIn {
 
     pub fn is_sign_up_allowed(&self) -> bool {
         self.open_sign_up.load(Ordering::Relaxed)
+    }
+
+    /// Only for Hub: people sign up and in with GitHub. Set it before the server answers.
+    pub fn use_github(&self, app: GitHubApp) {
+        // Set once, so a second call changes nothing.
+        let _ = self.github.set(app);
+    }
+
+    pub fn github(&self) -> Option<&GitHubApp> {
+        self.github.get()
     }
 
     /// `SUITE_SECRET`. Set it before the server answers.
@@ -219,7 +231,7 @@ impl SignIn {
         }
     }
 
-    pub(crate) fn add_session_cookies(
+    pub fn add_session_cookies(
         &self,
         response: &mut Response,
         secret: &str,
@@ -393,7 +405,7 @@ pub async fn signed_in(
     Ok(response)
 }
 
-pub(crate) async fn session_body(
+pub async fn session_body(
     pool: &PgPool,
     sign_in: &SignIn,
     actor: &Actor,
@@ -409,13 +421,27 @@ pub(crate) async fn session_body(
     .await?;
     // The token of a service has no person.
     let person = name.map(|name| json!({ "key": actor.person_key, "name": name }));
-    Ok(json!({
+    let mut body = json!({
         "product": sign_in.product.name,
         "workspace": { "name": workspace },
         "person": person,
         "permissions": actor.permissions,
         "products": sign_in.products,
-    }))
+    });
+    // Only Hub has passwords, and not for someone who came with GitHub.
+    if sign_in.product.is_hub() {
+        let has_password: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM local_accounts a
+             JOIN people p ON p.id = a.person_id
+             WHERE p.workspace_id = $1 AND p.key = $2 AND a.password_hash IS NOT NULL)",
+        )
+        .bind(&actor.workspace_id)
+        .bind(&actor.person_key)
+        .fetch_one(pool)
+        .await?;
+        body["has_password"] = json!(has_password);
+    }
+    Ok(body)
 }
 
 async fn get_session(

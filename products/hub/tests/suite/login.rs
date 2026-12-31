@@ -25,7 +25,10 @@ impl Site {
 async fn setup_works_once(pool: PgPool) {
     let site = Site::new(pool).await;
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
-    assert_eq!(needed.body, json!({ "needed": true, "sign_up": false }));
+    assert_eq!(
+        needed.body,
+        json!({ "needed": true, "sign_up": false, "github": false })
+    );
 
     let answer = site.set_up().await;
     let session = json!({
@@ -34,6 +37,7 @@ async fn setup_works_once(pool: PgPool) {
         "person": { "key": "noor", "name": "Noor de Vries" },
         "permissions": PRODUCT.permissions,
         "products": [],
+        "has_password": true,
     });
     assert_eq!(answer.body, session);
     for cookie in answer.headers.get_all("set-cookie") {
@@ -47,7 +51,10 @@ async fn setup_works_once(pool: PgPool) {
     assert_eq!(again.body, session);
 
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
-    assert_eq!(needed.body, json!({ "needed": false, "sign_up": false }));
+    assert_eq!(
+        needed.body,
+        json!({ "needed": false, "sign_up": false, "github": false })
+    );
     let answer = site.send("POST", "/v1/setup", "", site.account()).await;
     assert_eq!(answer.status, StatusCode::CONFLICT);
     assert_eq!(answer.body["code"], "already_set_up");

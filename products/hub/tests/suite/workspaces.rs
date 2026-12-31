@@ -42,7 +42,10 @@ async fn sign_up_is_closed_unless_the_server_opens_it(pool: PgPool) {
     let eva = Browser::default();
     assert_code(&eva.sign_up(&hub, "globex", "eva").await, "sign_up_closed");
     let setup = eva.get(&hub, "/v1/setup").await;
-    assert_eq!(setup, json!({ "needed": true, "sign_up": false }));
+    assert_eq!(
+        setup,
+        json!({ "needed": true, "sign_up": false, "github": false })
+    );
     assert!(!hub.code.is_empty());
     assert_eq!(hub.text("SELECT count(*)::text FROM workspaces").await, "0");
 }
@@ -52,7 +55,10 @@ async fn the_very_first_person_signs_up_and_opens_every_product(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let eva = Browser::default();
     let setup = eva.get(&hub, "/v1/setup").await;
-    assert_eq!(setup, json!({ "needed": false, "sign_up": true }));
+    assert_eq!(
+        setup,
+        json!({ "needed": false, "sign_up": true, "github": false })
+    );
     assert_eq!(hub.code, "");
     let body = json!({ "code": "x", "workspace": "a", "key": "a", "name": "a",
         "password": PASSWORD });

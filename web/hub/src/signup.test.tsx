@@ -6,8 +6,8 @@ import { mockApi, TEST_SESSION, type Reply } from '@polder/ui/testing';
 import { HubDoor } from './pages/HubDoor';
 import { account, entrances, gates, nav, routes } from './routes';
 
-const OPEN = { body: { needed: false, sign_up: true } };
-const CLOSED = { body: { needed: false, sign_up: false } };
+const OPEN = { body: { needed: false, sign_up: true, github: false } };
+const CLOSED = { body: { needed: false, sign_up: false, github: false } };
 const PRODUCTS = { body: { items: [], next_cursor: null } };
 const go = vi.fn();
 

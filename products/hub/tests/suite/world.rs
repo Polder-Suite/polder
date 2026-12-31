@@ -6,7 +6,12 @@ use std::{
 };
 
 use axum::{Router, extract::Request, http::StatusCode};
-use polder_core::{config::SuiteSecret, server::Product, sign_in::SignIn, suite};
+use polder_core::{
+    config::{GitHubApp, SuiteSecret},
+    server::Product,
+    sign_in::SignIn,
+    suite,
+};
 use polder_testing::{Answer, send};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -29,6 +34,7 @@ pub struct Server {
     work_url: String,
     secret: &'static str,
     open_sign_up: bool,
+    github: Option<GitHubApp>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -64,6 +70,7 @@ impl Server {
             work_url: work_url.to_owned(),
             secret: SECRET,
             open_sign_up,
+            github: None,
             task: None,
         };
         let sign_in = server.sign_in(product);
@@ -90,12 +97,27 @@ impl Server {
         if self.open_sign_up {
             sign_in.allow_sign_up();
         }
+        if let (true, Some(app)) = (product.is_hub(), &self.github) {
+            sign_in.use_github(app.clone());
+        }
         sign_in
     }
 
     /// Hub starts again with `OPEN_SIGN_UP`.
     pub async fn open_sign_up(&mut self) {
         self.open_sign_up = true;
+        self.restart(&polder_hub::PRODUCT).await;
+    }
+
+    /// Hub starts again without `OPEN_SIGN_UP`.
+    pub async fn close_sign_up(&mut self) {
+        self.open_sign_up = false;
+        self.restart(&polder_hub::PRODUCT).await;
+    }
+
+    /// Hub starts again with these GitHub settings.
+    pub async fn use_github(&mut self, app: GitHubApp) {
+        self.github = Some(app);
         self.restart(&polder_hub::PRODUCT).await;
     }
 

@@ -88,9 +88,11 @@ Calls on Polder Hub:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), and whether anybody can sign up (`sign_up`) |
+| `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), whether anybody can sign up (`sign_up`), and whether GitHub is set up (`github`) |
 | `POST /v1/setup` | Makes Hub's first account, with a code from the server log, and signs in |
-| `POST /v1/sign-up` | Makes a new workspace and its first person (`workspace`, `key`, `name`, `password`), and signs in. `sign_up_closed` when that is off, `workspace_taken` when the name exists in any case. Needs no token and is rate limited. |
+| `POST /v1/sign-up` | Makes a new workspace and its first person (`workspace`, `key`, `name`, `password`), and signs in. `use_github` when GitHub is set up, `sign_up_closed` when sign-up is off, `workspace_taken` when the name exists in any case. Needs no token and is rate limited. |
+| `POST /v1/github/start` | Starts signing in with GitHub (`return_to`, a path in Hub, and `invitation`, the secret of an invitation; both optional). Returns `redirect` and sets a cookie for this browser. `github_off` when not set up. |
+| `POST /v1/github/finish` | Takes `state` and `code` and signs in. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. |
 | `POST /v1/session` | Signs in to Hub with a password. Send `workspace` when the key exists in several. |
 | `PUT /v1/session/password` | Changes your own password in Hub. Needs the current one, and ends your other sessions. |
 | `PUT /v1/people/{key}/sign-in-link` | Makes a link to choose a password, and returns its secret once |
@@ -107,6 +109,7 @@ Calls on Polder Hub:
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
 | `GET /v1/oauth/keys` | Returns Hub's public signing keys (JWKS) |
 
+- **GitHub says who someone is by its numeric id only,** never by login, name or email. Hub asks for no scopes and does not keep the token. A new id joins the workspace of its invitation, or gets a new workspace named after the login when sign-up is open (`sign_up_closed` otherwise). A known id signs in; `no_access` when blocked, and `has_workspace` with an invitation to another workspace. Such an account has no password, and `GET /v1/session` of Hub says so with `has_password`.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
 - **Only Hub has passwords and invitations.** Whoever makes a link passes on `/set-password#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.

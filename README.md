@@ -81,6 +81,8 @@ Every product needs `HUB_URL`, the address where people open Hub. Hub needs the 
 
 To let anybody make a workspace, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`). It is off by default, and then Hub prints a setup code in its log for the first account. Workspaces do not see each other.
 
+To let people sign up and sign in with GitHub, make an OAuth app at GitHub (Settings, Developer settings, OAuth Apps, New OAuth App). The homepage URL is the address of Hub, and the authorization callback URL is that address with `/github`, such as `https://hub.acme.example/github`. Give Hub the client ID in `GITHUB_CLIENT_ID` and a client secret in `GITHUB_CLIENT_SECRET` (`HUB_GITHUB_CLIENT_ID` and `HUB_GITHUB_CLIENT_SECRET` in `.env`). Set both or neither. New accounts are then made with GitHub and no longer with a password. Invitation links and existing passwords keep working.
+
 In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). Running Hub directly or as an image, use `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`.
 
 If Hub is lost, whoever runs a server can print a link that signs in someone with all permissions once:

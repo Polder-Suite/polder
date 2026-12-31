@@ -163,6 +163,9 @@ where
     if config.open_sign_up {
         sign_in.allow_sign_up();
     }
+    if let Some(app) = config.github {
+        sign_in.use_github(app);
+    }
     let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
     let worker = worker(pool.clone());
     let work = tokio::spawn(async move {

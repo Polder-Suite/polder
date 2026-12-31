@@ -5,7 +5,7 @@ export const PASSWORD_PATH = '/password';
 
 /** Changes your own password in Polder Hub. */
 export function PasswordPage() {
-  const { person } = useSession();
+  const { person, has_password } = useSession();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [done, setDone] = useState(false);
@@ -16,6 +16,11 @@ export function PasswordPage() {
     setDone(true);
   });
 
+  if (has_password === false) {
+    return (
+      <PageHeader title="Change password">You sign in with GitHub, so there is no password to change.</PageHeader>
+    );
+  }
   return (
     <>
       <PageHeader title="Change password">Used for signing in to Polder Hub and every product.</PageHeader>

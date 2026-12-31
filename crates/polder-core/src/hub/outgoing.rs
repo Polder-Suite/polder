@@ -1,7 +1,8 @@
-//! Calls to Hub.
+//! Calls to other servers: from a product to Hub, and from Hub to GitHub.
 //!
-//! A call only goes to the address in `HUB_URL`, follows no redirects and stops after a few
-//! seconds. Every failure gets the same message, so that it tells nothing about what is there.
+//! A call only goes to the address it was made for, follows no redirects and stops after a
+//! few seconds. Every failed call to Hub gets the same message, so that it tells nothing
+//! about what is there.
 
 use std::{pin::Pin, sync::OnceLock, time::Duration};
 
@@ -68,7 +69,14 @@ fn client() -> Result<&'static reqwest::Client, Failure> {
         .ok_or_else(|| Failure::unexpected("this server cannot make calls"))
 }
 
-/// Calls to one Hub, and to nothing else.
+/// One call to `address`, and to nothing else. The error says what went wrong, for the
+/// log. It does not repeat the headers or the body.
+pub async fn call(address: &str, request: Request<Vec<u8>>) -> Result<Response<Vec<u8>>, String> {
+    let answer = async { Caller::new(address)?.send(request).await };
+    answer.await.map_err(|failure| format!("{failure:?}"))
+}
+
+/// Calls to one server, and to nothing else.
 pub(super) struct Caller {
     address: Url,
 }

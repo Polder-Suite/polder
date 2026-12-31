@@ -43,21 +43,33 @@ pub(super) fn public_routes() -> Router<PgPool> {
         .route("/sign-in-links/use", post(use_link))
 }
 
+/// What one browser is in the middle of while it is at another site: at Hub for a
+/// product, or at GitHub for Hub. The `purpose` keeps those apart.
 #[derive(sqlx::FromRow)]
-struct Flow {
-    verifier: String,
-    nonce: String,
-    return_to: String,
+pub struct Flow {
+    /// For PKCE.
+    pub verifier: String,
+    /// What the purpose needs when the browser is back: the nonce for Hub.
+    pub nonce: String,
+    pub return_to: String,
+}
+
+/// The purpose of signing in to a product.
+const AT_HUB: &str = "hub";
+
+fn flow_hash(purpose: &str, state: &str) -> Vec<u8> {
+    auth::hash(&format!("{purpose} {state}"))
 }
 
 impl Flow {
     /// Returns the cookie for this browser. Another tab of the same browser keeps
     /// working, so an existing cookie stays.
-    async fn save(
+    pub async fn save(
         &self,
         pool: &PgPool,
         sign_in: &SignIn,
         headers: &HeaderMap,
+        purpose: &str,
         state: &str,
     ) -> Result<HeaderValue, ApiError> {
         let browser = match sign_in.flow(headers) {
@@ -76,7 +88,7 @@ impl Flow {
             "INSERT INTO sign_in_flows (hash, browser_hash, verifier, nonce, return_to, expires_at)
              VALUES ($1, $2, $3, $4, $5, now() + make_interval(mins => $6))",
         )
-        .bind(auth::hash(state))
+        .bind(flow_hash(purpose, state))
         .bind(auth::hash(&browser))
         .bind(&self.verifier)
         .bind(&self.nonce)
@@ -89,54 +101,56 @@ impl Flow {
 
     /// Only the browser that started it finds it, and only with the state. It works
     /// once, also when the rest fails.
-    async fn take(
+    /// The inner error is the answer when there is nothing to finish.
+    pub async fn take(
         pool: &PgPool,
         sign_in: &SignIn,
         headers: &HeaderMap,
+        purpose: &str,
         state: &str,
-    ) -> Result<Option<Self>, sqlx::Error> {
+    ) -> Result<Result<Self, Response>, ApiError> {
         let browser = sign_in.flow(headers).unwrap_or_default();
-        sqlx::query_as(
+        let found = sqlx::query_as(
             "DELETE FROM sign_in_flows
              WHERE hash = $1 AND browser_hash = $2 AND expires_at > now()
              RETURNING verifier, nonce, return_to",
         )
-        .bind(auth::hash(state))
+        .bind(flow_hash(purpose, state))
         .bind(auth::hash(browser))
         .fetch_optional(pool)
-        .await
+        .await?;
+        match found {
+            Some(flow) => Ok(Ok(flow)),
+            None => sign_in.count_wrong(b"flow").map(Err).ok_or_else(|| {
+                ApiError::invalid(
+                    "This took too long, or it started in another browser",
+                    "Start again",
+                )
+            }),
+        }
     }
 }
 
-/// Only a page of this product, so that signing in never sends someone elsewhere.
-/// Browsers read a backslash as a slash, and skip tabs and new lines.
-fn check_page(page: Option<String>) -> Result<String, ApiError> {
-    let Some(page) = page else {
-        return Ok(START_PAGE.to_owned());
-    };
-    let is_own = page.len() <= 2000
-        && page.starts_with('/')
-        && !page.starts_with("//")
-        && !page.contains(|c: char| c == '\\' || c.is_control());
-    if is_own {
-        Ok(page)
-    } else {
-        Err(ApiError::invalid(
-            "The page to go back to is not a page of this product",
-            "Send a path that starts with one slash, or leave out return_to",
-        ))
+impl Flow {
+    /// Only a page of this product, so that signing in never sends someone elsewhere.
+    /// Browsers read a backslash as a slash, and skip tabs and new lines.
+    pub fn check_page(page: Option<String>) -> Result<String, ApiError> {
+        let Some(page) = page else {
+            return Ok(START_PAGE.to_owned());
+        };
+        let is_own = page.len() <= 2000
+            && page.starts_with('/')
+            && !page.starts_with("//")
+            && !page.contains(|c: char| c == '\\' || c.is_control());
+        if is_own {
+            Ok(page)
+        } else {
+            Err(ApiError::invalid(
+                "The page to go back to is not a page of this product",
+                "Send a path that starts with one slash, or leave out return_to",
+            ))
+        }
     }
-}
-
-fn flow_over(sign_in: &SignIn) -> Response {
-    if let Some(refusal) = sign_in.count_wrong(b"flow") {
-        return refusal;
-    }
-    ApiError::invalid(
-        "This took too long, or it started in another browser",
-        "Start again",
-    )
-    .into_response()
 }
 
 fn redirect(url: &str, cookie: HeaderValue) -> Response {
@@ -159,7 +173,7 @@ async fn start(
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
     let flow = Flow {
-        return_to: check_page(asked.return_to)?,
+        return_to: Flow::check_page(asked.return_to)?,
         verifier: auth::new_secret()?,
         nonce: auth::new_secret()?,
     };
@@ -174,7 +188,7 @@ async fn start(
     let url = openid::sign_in_url(Hub::of(&sign_in)?, redirect_uri, secrets)
         .await
         .map_err(Failure::into_error)?;
-    let cookie = flow.save(&pool, &sign_in, &headers, &state).await?;
+    let cookie = flow.save(&pool, &sign_in, &headers, AT_HUB, &state).await?;
     Ok(redirect(&url, cookie))
 }
 
@@ -195,8 +209,9 @@ async fn finish(
     Body(asked): Body<Finish>,
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
-    let Some(flow) = Flow::take(&pool, &sign_in, &headers, &asked.state).await? else {
-        return Ok(flow_over(&sign_in));
+    let flow = match Flow::take(&pool, &sign_in, &headers, AT_HUB, &asked.state).await? {
+        Ok(flow) => flow,
+        Err(refusal) => return Ok(refusal),
     };
     let redirect_uri = format!("{}{RETURN_PATH}", sign_in.address(&headers)?);
     let (nonce, verifier) = (&flow.nonce, &flow.verifier);
@@ -437,7 +452,7 @@ mod tests {
 
     #[test]
     fn goes_back_only_to_a_page_of_this_product() {
-        let check = |page: &str| check_page(Some(page.to_owned()));
+        let check = |page: &str| Flow::check_page(Some(page.to_owned()));
         for page in ["/", "/projects/PAY?cycle=1", "/a//b"] {
             assert_eq!(check(page).unwrap(), page);
         }
@@ -452,6 +467,6 @@ mod tests {
         ] {
             assert!(check(page).is_err(), "{page:?}");
         }
-        assert_eq!(check_page(None).unwrap(), "/");
+        assert_eq!(Flow::check_page(None).unwrap(), "/");
     }
 }

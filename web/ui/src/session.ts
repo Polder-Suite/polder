@@ -7,6 +7,8 @@ export interface Session {
   workspace: { name: string };
   person: { key: string; name: string };
   permissions: string[];
+  /** Only Hub says this. */
+  has_password?: boolean;
   /** The products of this installation, with this one. */
   products: InstalledProduct[];
 }

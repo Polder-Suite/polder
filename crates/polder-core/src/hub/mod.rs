@@ -9,7 +9,9 @@ mod flow;
 mod openid;
 mod outgoing;
 
+pub use flow::Flow;
 pub use openid::HubClaims;
+pub use outgoing::call;
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 

@@ -4,6 +4,7 @@
 //! may do in a product. Only Hub has passwords and invitations.
 
 mod blocking;
+mod github;
 mod keys;
 mod links;
 mod login;
@@ -55,7 +56,8 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .route("/oauth/token", post(oauth::token))
         .route("/oauth/keys", get(oauth::keys))
         .merge(login::public_routes())
-        .merge(links::public_routes());
+        .merge(links::public_routes())
+        .merge(github::public_routes());
     let outside = Router::new().route("/.well-known/openid-configuration", get(oauth::discover));
     server::base(pool, sign_in, api, public, outside)
 }

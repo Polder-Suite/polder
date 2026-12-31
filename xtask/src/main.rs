@@ -167,10 +167,12 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
             .map_err(|_| format!("{source} is not set, run `just setup` first"))?;
         command.env(variable, value);
     }
-    if name == "hub"
-        && let Ok(value) = std::env::var("HUB_OPEN_SIGN_UP")
-    {
-        command.env("OPEN_SIGN_UP", value);
+    if name == "hub" {
+        for variable in ["OPEN_SIGN_UP", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] {
+            if let Ok(value) = std::env::var(format!("HUB_{variable}")) {
+                command.env(variable, value);
+            }
+        }
     }
     for (variable, address) in other_addresses(name, |name| std::env::var(name).ok()) {
         command.env(variable, address);

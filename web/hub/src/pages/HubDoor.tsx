@@ -1,5 +1,5 @@
 /** First-time setup, sign-up and password sign-in. Only Polder Hub has these. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   api,
   ApiError,
@@ -19,12 +19,14 @@ import {
   type DoorProps,
   type Session,
 } from '@polder/ui';
+import { GitHubButton, useGitHub } from '../github';
 import { pageAfter, rememberedWorkspace, rememberWorkspace, SIGN_UP_PATH, signUpLink } from '../signUp';
 
 /** The body of `GET /v1/setup`. */
 interface Setup {
   needed: boolean;
   sign_up: boolean;
+  github: boolean;
 }
 
 export function HubDoor(props: DoorProps) {
@@ -61,25 +63,38 @@ export function HubDoor(props: DoorProps) {
         onDone={props.onDone}
         onAlreadyDone={() => {
           setNotice('This server is already set up. Sign in.');
-          setSetup({ needed: false, sign_up: false });
+          setSetup({ needed: false, sign_up: false, github: false });
           void api.get<Setup>('/v1/setup').then((found) => setSetup({ ...found, needed: false }), () => {});
         }}
       />
     );
   }
+  const withoutGitHub = () => setSetup({ ...setup, github: false });
   if (path === SIGN_UP_PATH) {
+    if (setup.sign_up && setup.github) {
+      return <GitHubSignUp product={product} onOff={withoutGitHub} />;
+    }
     return (
       <SignUpScreen
         product={product}
         name={name}
         isOpen={setup.sign_up}
         onDone={props.onDone}
-        onClosed={() => setSetup({ needed: false, sign_up: false })}
+        onClosed={() => setSetup({ ...setup, sign_up: false })}
+        onUseGitHub={() => setSetup({ ...setup, github: true })}
       />
     );
   }
   return (
-    <SignInScreen product={product} name={name} notice={notice} canSignUp={setup.sign_up} onDone={props.onDone} />
+    <SignInScreen
+      product={product}
+      name={name}
+      notice={notice}
+      canSignUp={setup.sign_up}
+      github={setup.github}
+      onGitHubOff={withoutGitHub}
+      onDone={props.onDone}
+    />
   );
 }
 
@@ -146,6 +161,7 @@ function SignUpScreen(props: {
   isOpen: boolean;
   onDone: (session: Session) => void;
   onClosed: () => void;
+  onUseGitHub: () => void;
 }) {
   const next = pageAfter(useSearch());
   const account = useAccountFields();
@@ -157,6 +173,7 @@ function SignUpScreen(props: {
       props.onDone(session);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'sign_up_closed') return props.onClosed();
+      if (caught instanceof ApiError && caught.code === 'use_github') return props.onUseGitHub();
       throw caught;
     }
   });
@@ -184,6 +201,38 @@ function SignUpScreen(props: {
       <p>
         Already have an account? <Link href={next}>Sign in</Link>
       </p>
+    </Gate>
+  );
+}
+
+/** Goes to GitHub by itself, once. Coming back to this page shows a button instead. */
+function GitHubSignUp(props: { product: DoorProps['product']; onOff: () => void }) {
+  const next = pageAfter(useSearch());
+  // Kept with this page in the history, so that the back button does not start it again.
+  const [first] = useState(() => !window.history.state?.toGitHub);
+  const github = useGitHub({ returnTo: next, onOff: props.onOff, starting: first });
+  const once = useRef(false);
+  useEffect(() => {
+    if (!first || once.current) return;
+    once.current = true;
+    window.history.replaceState({ toGitHub: true }, '');
+    void github.start();
+  }, []);
+
+  return (
+    <Gate product={props.product} title={github.busy ? 'Taking you to GitHub' : 'Create a workspace'}>
+      {github.error !== undefined && <ErrorState error={github.error} />}
+      <Wait error={github.error} />
+      {github.busy ? (
+        <LoadingState label="One moment…" />
+      ) : (
+        <>
+          <GitHubButton onClick={() => void github.start()} />
+          <p>
+            Already have an account? <Link href={next}>Sign in</Link>
+          </p>
+        </>
+      )}
     </Gate>
   );
 }
@@ -234,6 +283,8 @@ function SignInScreen(props: {
   name: string;
   notice?: string;
   canSignUp: boolean;
+  github: boolean;
+  onGitHubOff: () => void;
   onDone: (session: Session) => void;
 }) {
   const path = usePath();
@@ -247,45 +298,61 @@ function SignInScreen(props: {
     rememberWorkspace(workspace.trim());
     props.onDone(session);
   });
+  const [withPassword, setWithPassword] = useState(false);
+  const github = useGitHub({
+    returnTo: path === SIGN_UP_PATH ? pageAfter(search) : `${path}${search.size ? `?${search}` : ''}`,
+    onOff: props.onGitHubOff,
+  });
+  const showForm = !props.github || withPassword;
 
   return (
     <Gate product={props.product} title={`Sign in to ${props.name}`}>
       {props.notice && error === undefined && <Banner>{props.notice}</Banner>}
       {error !== undefined && <ErrorState error={error} />}
       <Wait error={error} />
-      <form onSubmit={onSubmit}>
-        <TextField
-          label="Your key"
-          value={key}
-          onChange={(event) => setKey(event.target.value)}
-          autoComplete="username"
-          autoCapitalize="none"
-          autoFocus
-          required
-        />
-        <TextField
-          label="Password"
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          autoComplete="current-password"
-          required
-        />
-        <TextField
-          label={props.canSignUp ? 'Workspace' : 'Workspace name (optional)'}
-          hint={
-            props.canSignUp
-              ? 'The name of your company or team.'
-              : 'Only needed when this server has more than one workspace.'
-          }
-          value={workspace}
-          onChange={(event) => setWorkspace(event.target.value)}
-          autoComplete="organization"
-        />
-        <Button type="submit" size="large" busy={busy}>
-          Sign in
+      {github.error !== undefined && <ErrorState error={github.error} />}
+      <Wait error={github.error} />
+      {props.github && <GitHubButton busy={github.busy} onClick={() => void github.start()} />}
+      {!showForm && (
+        <Button variant="secondary" onClick={() => setWithPassword(true)}>
+          Sign in with a password
         </Button>
-      </form>
+      )}
+      {showForm && (
+        <form onSubmit={onSubmit}>
+          <TextField
+            label="Your key"
+            value={key}
+            onChange={(event) => setKey(event.target.value)}
+            autoComplete="username"
+            autoCapitalize="none"
+            autoFocus
+            required
+          />
+          <TextField
+            label="Password"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="current-password"
+            required
+          />
+          <TextField
+            label={props.canSignUp ? 'Workspace' : 'Workspace name (optional)'}
+            hint={
+              props.canSignUp
+                ? 'The name of your company or team.'
+                : 'Only needed when this server has more than one workspace.'
+            }
+            value={workspace}
+            onChange={(event) => setWorkspace(event.target.value)}
+            autoComplete="organization"
+          />
+          <Button type="submit" size="large" variant={props.github ? 'secondary' : 'primary'} busy={busy}>
+            Sign in
+          </Button>
+        </form>
+      )}
       {props.canSignUp && (
         <p>
           New here? <Link href={signUpLink(path, search)}>Create a workspace</Link>

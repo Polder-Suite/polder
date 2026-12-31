@@ -44,7 +44,10 @@ async fn get_setup(
 ) -> Result<Json<Value>, ApiError> {
     let needed = sign_in.setup_needed(&pool).await?;
     let sign_up = sign_in.is_sign_up_allowed();
-    Ok(Json(json!({ "needed": needed, "sign_up": sign_up })))
+    let github = sign_in.github().is_some();
+    Ok(Json(
+        json!({ "needed": needed, "sign_up": sign_up, "github": github }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -103,7 +106,7 @@ async fn set_up(
         workspace,
         key: &new.key,
         name,
-        password_hash,
+        password_hash: Some(password_hash),
     };
     let (actor, secret) =
         add_administrator(&mut transaction, &sign_in, first, "setup.done").await?;
@@ -112,16 +115,17 @@ async fn set_up(
 }
 
 /// The first account of a workspace, with all permissions.
-struct First<'a> {
-    workspace_id: String,
-    workspace: &'a str,
-    key: &'a str,
-    name: &'a str,
-    password_hash: String,
+pub(crate) struct First<'a> {
+    pub workspace_id: String,
+    pub workspace: &'a str,
+    pub key: &'a str,
+    pub name: &'a str,
+    /// Empty for someone who signs in with GitHub.
+    pub password_hash: Option<String>,
 }
 
 /// Makes the account and signs them in.
-async fn add_administrator(
+pub(crate) async fn add_administrator(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     first: First<'_>,
@@ -170,6 +174,13 @@ async fn sign_up(
     Body(new): Body<SignUp>,
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
+    if sign_in.github().is_some() {
+        return Err(ApiError::forbidden(
+            "use_github",
+            "This Hub makes new accounts with GitHub",
+            "Use Continue with GitHub",
+        ));
+    }
     if !sign_in.is_sign_up_allowed() {
         return Err(ApiError::forbidden(
             "sign_up_closed",
@@ -204,7 +215,7 @@ async fn sign_up(
         workspace,
         key: &new.key,
         name,
-        password_hash,
+        password_hash: Some(password_hash),
     };
     let (actor, secret) =
         add_administrator(&mut transaction, &sign_in, first, "signup.done").await?;

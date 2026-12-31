@@ -13,7 +13,9 @@ import {
   type Route,
 } from '@polder/ui';
 import type { ComponentType } from 'react';
+import { GITHUB_PATH } from './github';
 import { AuthorizePage } from './pages/AuthorizePage';
+import { GitHubPage } from './pages/GitHubPage';
 import { InviteDialog } from './pages/InviteDialog';
 import { LeaveSignUp } from './pages/LeaveSignUp';
 import { PASSWORD_PATH, PasswordPage } from './pages/PasswordPage';
@@ -87,7 +89,12 @@ export const routes: Route[] = [
 ];
 
 export const account: AccountPage[] = [
-  { label: 'Change password', path: PASSWORD_PATH, render: () => <PasswordPage /> },
+  {
+    label: 'Change password',
+    path: PASSWORD_PATH,
+    shown: (session) => session.has_password !== false,
+    render: () => <PasswordPage />,
+  },
 ];
 
 /** Products send people to these. */
@@ -99,4 +106,5 @@ export const gates: Route[] = [
 /** Links that sign someone in, whoever is signed in now. */
 export const entrances: Record<string, ComponentType<DoorProps>> = {
   [SET_PASSWORD_PATH]: SetPasswordScreen,
+  [GITHUB_PATH]: GitHubPage,
 };

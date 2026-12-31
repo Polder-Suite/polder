@@ -32,14 +32,14 @@ test('GitHub links appear with an address', () => {
 
 test('sign-up stays hidden without a Hub', () => {
   showHubLinks('');
-  expect(screen.queryByRole('link', { name: 'Create a workspace' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Sign up' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();
   expect(screen.getByRole('link', { name: 'See what you get' }).classList.contains('main')).toBe(true);
 });
 
 test('sign-up and sign-in go to the Hub', () => {
   showHubLinks('https://hub.example/');
-  const links = screen.getAllByRole('link', { name: 'Create a workspace' });
+  const links = screen.getAllByRole('link', { name: 'Sign up' });
   expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(3).fill('https://hub.example/sign-up'));
   expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('https://hub.example/');
   expect(screen.getByRole('link', { name: 'See what you get' }).classList.contains('main')).toBe(false);

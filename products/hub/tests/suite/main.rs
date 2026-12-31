@@ -5,6 +5,7 @@
 mod access;
 mod blocking;
 mod forged;
+mod github;
 mod links;
 mod login;
 mod lost;

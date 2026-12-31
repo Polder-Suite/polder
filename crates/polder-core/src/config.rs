@@ -19,6 +19,49 @@ pub struct Config {
     /// `OPEN_SIGN_UP`, only for Hub: whether anybody can make a workspace. Off unless it
     /// is `true`.
     pub open_sign_up: bool,
+    /// `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, only for Hub: signing up and in
+    /// with GitHub.
+    pub github: Option<GitHubApp>,
+}
+
+/// The OAuth app at GitHub. Its secret is never shown, also not by `Debug`.
+#[derive(Clone)]
+pub struct GitHubApp {
+    pub client_id: String,
+    client_secret: String,
+    /// Where people sign in and codes are exchanged.
+    pub site: String,
+    /// Where GitHub says who someone is.
+    pub api: String,
+}
+
+impl GitHubApp {
+    pub fn new(client_id: String, client_secret: String) -> Self {
+        Self {
+            client_id,
+            client_secret,
+            site: "https://github.com".to_owned(),
+            api: "https://api.github.com".to_owned(),
+        }
+    }
+
+    /// For tests, which have a GitHub of their own.
+    pub fn at(mut self, address: &str) -> Self {
+        self.site = address.to_owned();
+        self.api = address.to_owned();
+        self
+    }
+
+    /// Only to send it.
+    pub fn secret(&self) -> &str {
+        &self.client_secret
+    }
+}
+
+impl std::fmt::Debug for GitHubApp {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("GitHubApp(..)")
+    }
 }
 
 const SUITE_SECRET_LENGTH: usize = 32;
@@ -77,6 +120,8 @@ pub enum ConfigError {
          https://hub.acme.example"
     )]
     MissingHub,
+    #[error("Set both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or neither")]
+    HalfGitHubApp,
     #[error(
         "SUITE_SECRET is not set or not valid. Use at least 32 characters without spaces, the \
          same for Polder Hub and every product. Make one with: openssl rand -hex 32"
@@ -91,7 +136,14 @@ impl Config {
 
     fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let get = |name| lookup(name).ok_or(ConfigError::Missing(name));
+        let set = |name| lookup(name).filter(|value: &String| !value.is_empty());
+        let github = match (set("GITHUB_CLIENT_ID"), set("GITHUB_CLIENT_SECRET")) {
+            (Some(id), Some(secret)) => Some(GitHubApp::new(id, secret)),
+            (None, None) => None,
+            _ => return Err(ConfigError::HalfGitHubApp),
+        };
         Ok(Self {
+            github,
             database: get("DATABASE_URL")?
                 .parse()
                 .map_err(|_| ConfigError::Invalid("DATABASE_URL"))?,
@@ -206,6 +258,30 @@ mod tests {
         assert!(secret.matches(text));
         assert!(!secret.matches(&text[1..]));
         assert!(!format!("{secret:?}").contains(text));
+    }
+
+    #[test]
+    fn github_needs_both_settings_and_never_shows_the_secret() {
+        let load = |id: &str, secret: &str| {
+            Config::from_lookup(|name| {
+                Some(match name {
+                    "DATABASE_URL" => DATABASE?.to_owned(),
+                    "LISTEN_ADDR" => "127.0.0.1:4100".to_owned(),
+                    "GITHUB_CLIENT_ID" => id.to_owned(),
+                    "GITHUB_CLIENT_SECRET" => secret.to_owned(),
+                    _ => return None,
+                })
+            })
+        };
+        assert!(load("", "").unwrap().github.is_none());
+        for (id, secret) in [("an-id", ""), ("", "a-github-secret")] {
+            let error = load(id, secret).unwrap_err();
+            assert_eq!(error, ConfigError::HalfGitHubApp);
+            assert!(!format!("{error} {error:?}").contains("a-github-secret"));
+        }
+        let config = load("an-id", "a-github-secret").unwrap();
+        assert!(!format!("{config:?}").contains("a-github-secret"));
+        assert_eq!(config.github.unwrap().site, "https://github.com");
     }
 
     #[test]
