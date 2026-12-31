@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Polder Suite</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Open source tools for software teams: on-call, service catalog, incidents, chat, work and docs. One login, one low price, and your data stays yours. Free on your own servers, or hosted in Europe."
+    />
+    <link rel="icon" type="image/svg+xml" href="../../assets/icon.svg" />
+  </head>
+  <body>
+    <!-- The product icons, used below. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="icon-on-call" viewBox="0 0 264 224">
+        <linearGradient id="fold-on-call" gradientUnits="userSpaceOnUse" x1="88" y1="160" x2="150" y2="118">
+          <stop stop-color="#c44a00" />
+          <stop offset="1" stop-color="#c44a00" stop-opacity="0" />
+        </linearGradient>
+        <path fill="#ffab4a" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
+        <path fill="#e8620a" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
+        <path fill="url(#fold-on-call)" d="M88 88H176V176H88Z" />
+        <path d="M176 50V90L204 106" fill="none" stroke="#fff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="icon-catalog" viewBox="0 0 264 224">
+        <linearGradient id="fold-catalog" gradientUnits="userSpaceOnUse" x1="88" y1="160" x2="150" y2="118">
+          <stop stop-color="#6230d6" />
+          <stop offset="1" stop-color="#6230d6" stop-opacity="0" />
+        </linearGradient>
+        <path fill="#c08bff" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
+        <path fill="#8652f8" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
+        <path fill="url(#fold-catalog)" d="M88 88H176V176H88Z" />
+        <path
+          d="M146 58H158V70H146ZM194 58H206V70H194ZM146 106H158V118H146ZM194 106H206V118H194Z"
+          fill="none"
+          stroke="#fff"
+          stroke-width="15"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="icon-chat" viewBox="0 0 264 224">
+        <linearGradient id="fold-chat" gradientUnits="userSpaceOnUse" x1="88" y1="160" x2="150" y2="118">
+          <stop stop-color="#a81457" />
+          <stop offset="1" stop-color="#a81457" stop-opacity="0" />
+        </linearGradient>
+        <path fill="#ff86ac" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
+        <path fill="#d0286f" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
+        <path fill="url(#fold-chat)" d="M88 88H176V176H88Z" />
+        <path
+          d="M138 52H214V108H178L154 130V108H138Z"
+          fill="none"
+          stroke="#fff"
+          stroke-width="15"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="icon-work" viewBox="0 0 264 224">
+        <linearGradient id="fold-work" gradientUnits="userSpaceOnUse" x1="88" y1="160" x2="150" y2="118">
+          <stop stop-color="#057544" />
+          <stop offset="1" stop-color="#057544" stop-opacity="0" />
+        </linearGradient>
+        <path fill="#5fd08a" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
+        <path fill="#0e9a59" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
+        <path fill="url(#fold-work)" d="M88 88H176V176H88Z" />
+        <path d="M140 90L166 116L214 62" fill="none" stroke="#fff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="icon-docs" viewBox="0 0 264 224">
+        <linearGradient id="fold-docs" gradientUnits="userSpaceOnUse" x1="88" y1="160" x2="150" y2="118">
+          <stop stop-color="#046f88" />
+          <stop offset="1" stop-color="#046f88" stop-opacity="0" />
+        </linearGradient>
+        <path fill="#4fcfdc" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
+        <path fill="#0592ac" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
+        <path fill="url(#fold-docs)" d="M88 88H176V176H88Z" />
+        <path
+          d="M144 56H208M144 88H208M144 120H182"
+          fill="none"
+          stroke="#fff"
+          stroke-width="15"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+    </svg>
+    <header class="band nav" style="padding-block: 18px">
+      <a class="logo" href="#top" aria-label="Polder Suite">
+        <svg width="38" height="32" viewBox="0 0 264 224" aria-hidden="true">
+          <path fill="var(--blue)" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
+          <path fill="var(--violet)" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
+          <path fill="var(--lap)" d="M88 88H176V176H88Z" />
+        </svg>
+        <span>
+          Polder
+          <i>Suite</i>
+        </span>
+      </a>
+      <a href="#products">Products</a>
+      <a href="#hosting">Pricing</a>
+      <a class="opt" href="#questions">Questions</a>
+      <a class="gh" hidden>GitHub</a>
+    </header>
+    <main id="top">
+      <section class="band hero">
+        <div class="say">
+          <h1>Everything your software team needs, in one suite you own</h1>
+          <p>
+            Planning, docs, chat, on-call, incidents and a map of your services. Open source, and free on your own servers. Or let us host
+            it for €2 per person a month.
+          </p>
+          <div class="go">
+            <a class="btn main" href="#products">See what you get</a>
+            <a class="btn gh" hidden>Get it on GitHub</a>
+            <a class="btn alt" href="#hosting">See the prices</a>
+          </div>
+        </div>
+        <div class="art">
+          <!-- Separate drawings, so that the browser can move each one without drawing it again. -->
+          <div class="shapes" aria-hidden="true">
+            <svg class="leaf" viewBox="0 0 640 700" preserveAspectRatio="xMinYMax slice">
+              <path fill="var(--violet)" d="M0 700V500A250 250 0 0 1 250 250H400V500H150A300 300 0 0 1 0 700Z" />
+              <path fill="var(--lap)" d="M150 270A250 250 0 0 1 250 250H400V500H150Z" />
+            </svg>
+            <svg class="sun" viewBox="0 0 640 700" preserveAspectRatio="xMinYMax slice">
+              <path fill="#e8620a" d="M640 500V1100H440V700A200 200 0 0 1 640 500Z" />
+            </svg>
+          </div>
+          <nav class="ring" aria-label="Products">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <line class="oncall catalog" x1="50" y1="14" x2="86" y2="41" />
+              <line class="oncall chat" x1="50" y1="14" x2="72" y2="84" />
+              <line class="oncall work" x1="50" y1="14" x2="28" y2="84" />
+              <line class="oncall docs" x1="50" y1="14" x2="14" y2="41" />
+              <line class="catalog chat" x1="86" y1="41" x2="72" y2="84" />
+              <line class="catalog work" x1="86" y1="41" x2="28" y2="84" />
+              <line class="catalog docs" x1="86" y1="41" x2="14" y2="41" />
+              <line class="chat work" x1="72" y1="84" x2="28" y2="84" />
+              <line class="chat docs" x1="72" y1="84" x2="14" y2="41" />
+              <line class="work docs" x1="28" y1="84" x2="14" y2="41" />
+            </svg>
+            <a href="#oncall" style="left: 50%; top: 14%">
+              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
+              <b>On-call</b>
+              <span>Alerts and incidents</span>
+            </a>
+            <a href="#catalog" style="left: 86%; top: 41%">
+              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-catalog" /></svg>
+              <b>Catalog</b>
+              <span>A map of your services</span>
+            </a>
+            <a href="#chat" style="left: 72%; top: 84%">
+              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-chat" /></svg>
+              <b>Chat</b>
+              <span>Team and incident chat</span>
+            </a>
+            <a href="#work" style="left: 28%; top: 84%">
+              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-work" /></svg>
+              <b>Work</b>
+              <span>Projects and issues</span>
+            </a>
+            <a href="#docs" style="left: 14%; top: 41%">
+              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-docs" /></svg>
+              <b>Docs</b>
+              <span>A wiki for your team</span>
+            </a>
+          </nav>
+        </div>
+      </section>
+
+      <section class="pr" id="products">
+        <article id="oncall" style="--c: #e8620a">
+          <div class="scene band">
+            <div class="tx">
+              <p class="nm">
+                <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
+                On-call
+              </p>
+              <h2>Duty schedules and alerts</h2>
+              <p>When something breaks, it calls the person who’s on duty. If they don’t answer, it calls the next one.</p>
+              <ul class="ft">
+                <li>Weekly schedules and easy swaps</li>
+                <li>Push, text message and phone call</li>
+                <li>Automatic escalation to a backup</li>
+              </ul>
+              <p class="also">
+                <b>You also get</b>
+                quiet hours for small alerts, a warning when a shift has no backup, test pages, and an overview of who gets woken up most.
+              </p>
+            </div>
+            <div class="fld">
+              <picture>
+                <source
+                  media="(max-width:600px) and (prefers-color-scheme:dark)"
+                  srcset="./src/screens/oncall-phone-dark.webp"
+                  width="400"
+                  height="440"
+                />
+                <source media="(max-width:600px)" srcset="./src/screens/oncall-phone-light.webp" width="400" height="440" />
+                <source media="(prefers-color-scheme:dark)" srcset="./src/screens/oncall-wide-dark.webp" />
+                <img
+                  src="./src/screens/oncall-wide-light.webp"
+                  width="880"
+                  height="620"
+                  alt="The On-call screen: Noor has the pager until Friday, with three open alerts below"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </div>
+        </article>
+        <article id="incidents" style="--c: #e8620a">
+          <div class="scene band">
+            <div class="tx">
+              <p class="nm">
+                <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
+                On-call
+              </p>
+              <h2>And when it’s big, solve it together</h2>
+              <p>Turn an alert into an incident with one tap. Everyone sees what’s happening, who does what and what’s been tried.</p>
+              <ul class="ft">
+                <li>One live timeline</li>
+                <li>Clear roles and updates</li>
+                <li>A postmortem when it’s over</li>
+              </ul>
+              <p class="also">
+                <b>You also get</b>
+                a status page for customers, follow-up tasks, and a list of what helped last time.
+              </p>
+            </div>
+            <div class="fld">
+              <picture>
+                <source
+                  media="(max-width:600px) and (prefers-color-scheme:dark)"
+                  srcset="./src/screens/incidents-phone-dark.webp"
+                  width="400"
+                  height="440"
+                />
+                <source media="(max-width:600px)" srcset="./src/screens/incidents-phone-light.webp" width="400" height="440" />
+                <source media="(prefers-color-scheme:dark)" srcset="./src/screens/incidents-wide-dark.webp" />
+                <img
+                  src="./src/screens/incidents-wide-light.webp"
+                  width="960"
+                  height="676"
+                  alt="The On-call screen for a live incident, with a timeline of what the team did"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </div>
+        </article>
+        <article id="catalog" style="--c: #8652f8">
+          <div class="scene band">
+            <div class="tx">
+              <p class="nm">
+                <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-catalog" /></svg>
+                Catalog
+              </p>
+              <h2>A map of everything you run</h2>
+              <p>Look up any service and see who owns it, what it depends on and what stops working if it goes down.</p>
+              <ul class="ft">
+                <li>An owner for every service</li>
+                <li>Dependencies in both directions</li>
+                <li>A history of recent changes</li>
+              </ul>
+              <p class="also">
+                <b>You also get</b>
+                the runbooks, open incidents and work for each service, and who is on duty for it right now.
+              </p>
+            </div>
+            <div class="fld">
+              <picture>
+                <source
+                  media="(max-width:600px) and (prefers-color-scheme:dark)"
+                  srcset="./src/screens/catalog-phone-dark.webp"
+                  width="400"
+                  height="440"
+                />
+                <source media="(max-width:600px)" srcset="./src/screens/catalog-phone-light.webp" width="400" height="440" />
+                <source media="(prefers-color-scheme:dark)" srcset="./src/screens/catalog-wide-dark.webp" />
+                <img
+                  src="./src/screens/catalog-wide-light.webp"
+                  width="960"
+                  height="676"
+                  alt="The Catalog screen for checkout-api, with the services that use it and the ones it depends on"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </div>
+        </article>
+        <article id="chat" style="--c: #d0286f">
+          <div class="scene band">
+            <div class="tx">
+              <p class="nm">
+                <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-chat" /></svg>
+                Chat
+              </p>
+              <h2>Team chat that finds the right person</h2>
+              <p>Every team and every outage gets a room. Mention a service, and whoever is on duty for it gets your message.</p>
+              <ul class="ft">
+                <li>Live alerts inside the conversation</li>
+                <li>Decisions you can find again</li>
+                <li>A summary when you’ve been away</li>
+              </ul>
+              <p class="also">
+                <b>You also get</b>
+                direct messages, threads, search, files, and paging someone from a room.
+              </p>
+            </div>
+            <div class="fld">
+              <picture>
+                <source
+                  media="(max-width:600px) and (prefers-color-scheme:dark)"
+                  srcset="./src/screens/chat-phone-dark.webp"
+                  width="400"
+                  height="440"
+                />
+                <source media="(max-width:600px)" srcset="./src/screens/chat-phone-light.webp" width="400" height="440" />
+                <source media="(prefers-color-scheme:dark)" srcset="./src/screens/chat-wide-dark.webp" />
+                <img
+                  src="./src/screens/chat-wide-light.webp"
+                  width="880"
+                  height="620"
+                  alt="A team room in Chat, where a question to a service reaches the person on duty"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </div>
+        </article>
+        <article id="work" style="--c: #0e9a59">
+          <div class="scene band">
+            <div class="tx">
+              <p class="nm">
+                <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-work" /></svg>
+                Work
+              </p>
+              <h2>Project and issue tracking</h2>
+              <p>Plan what your team builds, divide the work and see how far along it is.</p>
+              <ul class="ft">
+                <li>Boards and backlogs</li>
+                <li>Sprints and priorities</li>
+                <li>Links to the services you change</li>
+              </ul>
+              <p class="also">
+                <b>You also get</b>
+                timelines, filters, custom fields, and follow-ups from incidents on the same board.
+              </p>
+            </div>
+            <div class="fld">
+              <picture>
+                <source
+                  media="(max-width:600px) and (prefers-color-scheme:dark)"
+                  srcset="./src/screens/work-phone-dark.webp"
+                  width="400"
+                  height="440"
+                />
+                <source media="(max-width:600px)" srcset="./src/screens/work-phone-light.webp" width="400" height="440" />
+                <source media="(prefers-color-scheme:dark)" srcset="./src/screens/work-wide-dark.webp" />
+                <img
+                  src="./src/screens/work-wide-light.webp"
+                  width="936"
+                  height="659"
+                  alt="The Work board for Sprint 24, with tasks to do, in progress and in review"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </div>
+        </article>
+        <article id="docs" style="--c: #0592ac">
+          <div class="scene band">
+            <div class="tx">
+              <p class="nm">
+                <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-docs" /></svg>
+                Docs
+              </p>
+              <h2>A wiki for your team</h2>
+              <p>Write down how things work, what you decided and what to do when it goes wrong.</p>
+              <ul class="ft">
+                <li>Pages you edit together</li>
+                <li>Runbooks with clear steps</li>
+                <li>Decisions and postmortems</li>
+              </ul>
+              <p class="also">
+                <b>You also get</b>
+                templates, version history, comments, and a reminder when a page gets old.
+              </p>
+            </div>
+            <div class="fld">
+              <picture>
+                <source
+                  media="(max-width:600px) and (prefers-color-scheme:dark)"
+                  srcset="./src/screens/docs-phone-dark.webp"
+                  width="400"
+                  height="440"
+                />
+                <source media="(max-width:600px)" srcset="./src/screens/docs-phone-light.webp" width="400" height="440" />
+                <source media="(prefers-color-scheme:dark)" srcset="./src/screens/docs-wide-dark.webp" />
+                <img
+                  src="./src/screens/docs-wide-light.webp"
+                  width="880"
+                  height="620"
+                  alt="A runbook in Docs with clear steps for failing card payments"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="band con" id="connect">
+        <h2>What they do for each other</h2>
+        <p class="lead">Every product works on its own. Use two or more and they connect.</p>
+        <dl>
+          <div>
+            <dt>On-call + Catalog</dt>
+            <dd>You see who owns the service, and what else is about to break.</dd>
+          </div>
+          <div>
+            <dt>On-call + Chat</dt>
+            <dd>Alerts show up live, and every incident opens a room.</dd>
+          </div>
+          <div>
+            <dt>On-call + Work</dt>
+            <dd>Follow-ups land on the board and don’t get lost.</dd>
+          </div>
+          <div>
+            <dt>On-call + Docs</dt>
+            <dd>The runbook comes along with the page, and the timeline becomes a postmortem.</dd>
+          </div>
+          <div>
+            <dt>Catalog + Chat</dt>
+            <dd>Mention a service to reach its team.</dd>
+          </div>
+          <div>
+            <dt>Catalog + Work</dt>
+            <dd>Work is linked to the service it changes.</dd>
+          </div>
+          <div>
+            <dt>Catalog + Docs</dt>
+            <dd>Every service has its docs attached.</dd>
+          </div>
+          <div>
+            <dt>Chat + Work</dt>
+            <dd>Turn a message into a task.</dd>
+          </div>
+          <div>
+            <dt>Chat + Docs</dt>
+            <dd>Decisions from a room are kept as pages.</dd>
+          </div>
+          <div>
+            <dt>Work + Docs</dt>
+            <dd>Decisions sit next to the work they led to.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="band sw" id="why">
+        <h2>One suite instead of separate tools</h2>
+        <table class="vs">
+          <thead>
+            <tr>
+              <th scope="col"><span hidden>Topic</span></th>
+              <th scope="col">Separate tools</th>
+              <th scope="col">With Polder</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">During an outage</th>
+              <td>You jump between tabs to find the owner, the runbook and the right people</td>
+              <td>The alert already shows all three</td>
+            </tr>
+            <tr>
+              <th scope="row">Your bill</th>
+              <td>A price per person, for every tool</td>
+              <td>Free, or €2 per person for everything</td>
+            </tr>
+            <tr>
+              <th scope="row">Your people</th>
+              <td>Added and removed in every tool</td>
+              <td>Added and removed once</td>
+            </tr>
+            <tr>
+              <th scope="row">Your data</th>
+              <td>On someone else’s servers, in their format</td>
+              <td>On your servers, or ours in Europe</td>
+            </tr>
+            <tr>
+              <th scope="row">If you want to leave</th>
+              <td>A project of its own</td>
+              <td>Take your data and go</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="band ev" id="included">
+        <div>
+          <h2>Included with every product</h2>
+          <dl>
+            <div>
+              <dt>Mobile app</dt>
+              <dd>For iPhone and Android. It connects straight to your own server.</dd>
+            </div>
+            <div>
+              <dt>Company login</dt>
+              <dd>People sign in with the account they already have.</dd>
+            </div>
+            <div>
+              <dt>Permissions and history</dt>
+              <dd>Decide who can do what, and see who changed what.</dd>
+            </div>
+            <div>
+              <dt>An open API</dt>
+              <dd>Everything on the screen is also open to your scripts.</dd>
+            </div>
+            <div>
+              <dt>Ready for AI agents</dt>
+              <dd>Your agents work with the same data, within the limits you set.</dd>
+            </div>
+            <div>
+              <dt>Easy to run</dt>
+              <dd>One small program per product, and one database.</dd>
+            </div>
+          </dl>
+        </div>
+        <div class="ag" role="img" aria-label="Example: an AI agent answers who is on duty and creates a task">
+          <b>Ask your own AI agent</b>
+          <p class="q">Who is on duty for checkout-api, and is anything wrong?</p>
+          <p>Noor, until Friday 09:00. There’s one open alert: queue delay above 60 seconds.</p>
+          <p class="q">Make a task to look at it tomorrow.</p>
+          <p>Done. PAY-152 is on the Payments board, linked to the alert.</p>
+        </div>
+      </section>
+
+      <section class="host" id="hosting">
+        <div class="l">
+          <h2>Run it yourself</h2>
+          <strong class="p">Free</strong>
+          <ul>
+            <li>All five products, with every feature</li>
+            <li>As many people as you like</li>
+            <li>Your servers and your data</li>
+            <li>Open source, so you can read and change everything</li>
+          </ul>
+        </div>
+        <div class="r">
+          <h2>We host it for you</h2>
+          <strong class="p">
+            €2
+            <small>per person a month</small>
+          </strong>
+          <ul>
+            <li>All five products included</li>
+            <li>We handle updates, backups and security</li>
+            <li>Hosted in Europe</li>
+            <li>Move to your own servers whenever you like</li>
+          </ul>
+          <div class="calc">
+            <label for="n">How many people?</label>
+            <input type="range" id="n" min="5" max="300" step="5" value="40" />
+            <output for="n" id="sum">40 people: €80 a month</output>
+          </div>
+          <p class="fine">From €10 a month, excluding VAT. Phone calls and text messages are charged at cost.</p>
+        </div>
+      </section>
+      <section class="big band">
+        <p>
+          <b>Larger company?</b>
+          We offer a support contract with agreed response times, also when you run Polder yourself.
+        </p>
+      </section>
+
+      <section class="band fq" id="questions">
+        <h2>Common questions</h2>
+        <div>
+          <details open>
+            <summary>Is the free version really complete?</summary>
+            <p>Yes. It’s the same software we host. You pay us for running it, not for features.</p>
+          </details>
+          <details>
+            <summary>Do we have to use all five products?</summary>
+            <p>No. Use one, or any combination. A product you add later finds the others by itself.</p>
+          </details>
+          <details>
+            <summary>What if Polder itself goes down?</summary>
+            <p>
+              On-call has to work when everything else doesn’t. Our hosted version runs at two separate companies, and a watchdog checks it
+              all the time.
+            </p>
+          </details>
+          <details>
+            <summary>Does it work with the monitoring we have?</summary>
+            <p>Yes. On-call accepts alerts from any tool that can send a webhook.</p>
+          </details>
+          <details>
+            <summary>Can we leave again?</summary>
+            <p>Yes. Export everything whenever you like, or move from our hosting to your own servers with all your data.</p>
+          </details>
+          <details>
+            <summary>What do we need to run it ourselves?</summary>
+            <p>
+              One small Linux server and a PostgreSQL database. For phone calls and texts you connect your own account with a phone
+              provider.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section class="band why">
+        <h2>Why it’s called Polder</h2>
+        <div>
+          <p>
+            A polder is land that used to be under water. Everyone has their own field, and everyone helps look after the dikes that keep it
+            dry.
+          </p>
+          <p>Good open source works the same way. Come and pick your field.</p>
+          <div class="go" style="margin-top: 28px">
+            <a class="btn main" href="#products">Look at the products</a>
+            <a class="btn" href="#hosting">See the prices</a>
+          </div>
+        </div>
+      </section>
+    </main>
+    <svg class="land" viewBox="0 0 1440 280" preserveAspectRatio="none" aria-hidden="true">
+      <rect width="1440" height="280" fill="#0a6eff" />
+      <path fill="#0b0b45" d="M0 52H1440V72H0Z" />
+      <path fill="#8652f8" d="M0 78H262L130 280H0Z" />
+      <path fill="#2732d6" d="M270 78H468L390 280H138Z" />
+      <path fill="#0e9a59" d="M476 78H640L616 280H398Z" />
+      <path fill="#a8cf4f" d="M648 78H800L836 280H624Z" />
+      <path fill="#e8620a" d="M808 78H968L1050 280H844Z" />
+      <path fill="#0592ac" d="M976 78H1176L1306 280H1058Z" />
+      <path fill="#d0286f" d="M1184 78H1440V280H1314Z" />
+    </svg>
+    <footer class="band">
+      <b>Polder Suite</b>
+      <a href="#products">Products</a>
+      <a href="#hosting">Pricing</a>
+      <a href="#questions">Questions</a>
+      <a class="gh" hidden>GitHub</a>
+      <p>People, services and numbers in the examples are made up.</p>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

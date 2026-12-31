@@ -12,6 +12,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `products/work/src/rank.rs`, `status.rs` and `next.rs`: the pure logic for the order on a board, the status rules and what to pick up next. `api/` and `tools.rs` expose it.
 - `products/docs/src/edits.rs`, `passages.rs` and `tree.rs`: the pure logic for changing part of a text, splitting a page for search and the order of pages. `api/` and `tools.rs` expose it.
 - `web/<name>`: the screens of a product. What is built in `web/<name>/dist` is read from disk in a debug build and is part of the binary in a release build.
+- `web/home`: the public homepage, a static page that no product serves. `bun run --filter @polder/home dev` in `web` shows it on port 5180. `.github/workflows/homepage.yml` publishes it to GitHub Pages.
 - `web` uses Bun for packages, scripts and builds. Do not use Node or npm. Run the tests with `bun run test`, not `bun test`.
 - `xtask`: the logic behind the `just` commands.
 - `docs/api-design.md`: the API design for all products.

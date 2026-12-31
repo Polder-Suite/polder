@@ -32,6 +32,10 @@
         "@polder/ui": "0.0.0",
       },
     },
+    "home": {
+      "name": "@polder/home",
+      "version": "0.0.0",
+    },
     "on-call": {
       "name": "@polder/on-call",
       "version": "0.0.0",
@@ -173,6 +177,8 @@
     "@polder/catalog": ["@polder/catalog@workspace:catalog"],
 
     "@polder/docs": ["@polder/docs@workspace:docs"],
+
+    "@polder/home": ["@polder/home@workspace:home"],
 
     "@polder/on-call": ["@polder/on-call@workspace:on-call"],
 

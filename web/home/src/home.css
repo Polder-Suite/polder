@@ -1,0 +1,1108 @@
+@font-face {
+  font-family: Figtree;
+  src: url(../../ui/src/fonts/Figtree-Variable.woff2) format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #101022);
+  --soft: light-dark(#f4f5fa, #18182f);
+  --card: light-dark(#fff, #20203b);
+  --line: light-dark(#dddfea, #35355a);
+  --edge: light-dark(#75789a, #8387ae);
+  --ink: light-dark(#0b0b45, #eeeefa);
+  --mute: light-dark(#555879, #adb0ce);
+  --act: light-dark(#0863eb, #78adff);
+  --onact: light-dark(#fff, #0b0b2a);
+  --deep: light-dark(#0b0b45, #18182f);
+  --blue: #0a6eff;
+  --violet: #8652f8;
+  --lap: light-dark(#2732d6, #4a50f0);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html {
+  scroll-behavior: smooth;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    17px/1.55 Figtree,
+    system-ui,
+    sans-serif;
+  overflow-x: clip;
+}
+.band {
+  padding-block: clamp(56px, 8vw, 112px);
+  padding-inline: max(5vw, 16px, calc((100vw - 1240px) / 2));
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(36px, 4.5vw, 60px);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  text-wrap: balance;
+}
+h2 {
+  font-size: clamp(30px, 3.6vw, 46px);
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+  font-weight: 700;
+  text-wrap: balance;
+}
+h3 {
+  font-size: 22px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+[hidden] {
+  display: none !important;
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: 3px solid var(--act);
+  outline-offset: 3px;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  font-weight: 600;
+  text-decoration: none;
+}
+.btn.main {
+  background: var(--act);
+  color: var(--onact);
+  border-color: var(--act);
+}
+.btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding-block: 18px;
+  position: relative;
+  z-index: 2;
+}
+.nav .logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  text-decoration: none;
+  margin-right: auto;
+}
+.nav .logo i {
+  font-style: normal;
+  font-weight: 400;
+}
+.nav a:not(.logo) {
+  text-decoration: none;
+  font-weight: 500;
+  padding-block: 10px;
+}
+.nav a:not(.logo):hover {
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
+  gap: 32px;
+  padding-block: 0;
+  min-height: min(680px, 86vh);
+}
+.hero .say {
+  align-self: center;
+  padding-block: 40px 72px;
+  display: grid;
+  gap: 24px;
+  justify-items: start;
+}
+.hero .say p {
+  font-size: clamp(18px, 1.6vw, 21px);
+  max-width: 33em;
+  color: var(--mute);
+}
+.go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-right: calc(-1 * max(5vw, 16px, calc((100vw - 1240px) / 2)));
+  padding-block: 24px 40px;
+  min-height: 600px;
+}
+.shapes {
+  position: absolute;
+  inset: -110px 0 0;
+  overflow: clip;
+  background: #0863eb;
+}
+.shapes svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+@media (min-width: 1001px) {
+  .nav a:not(.logo) {
+    color: #fff;
+  }
+  .nav a:not(.logo):focus-visible {
+    outline-color: #fff;
+  }
+}
+@media (max-width: 1000px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hero .say {
+    padding-block: 28px 0;
+  }
+  .art {
+    margin-inline: calc(-1 * max(5vw, 16px));
+    padding: 32px 16px;
+    min-height: 0;
+    margin-top: 40px;
+  }
+  .shapes {
+    top: 0;
+  }
+}
+@media (max-width: 620px) {
+  .nav {
+    gap: 18px;
+  }
+  .nav .opt {
+    display: none;
+  }
+}
+
+:root {
+  --b1: light-dark(#e2edff, #1c2f5c);
+  --b3: light-dark(#0b0b45, #eeeefa);
+}
+/* Every product is a scene: a big shape, its screenshot and the text. */
+.pr {
+  position: relative;
+  z-index: 1;
+}
+.scene {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  gap: clamp(28px, 5vw, 80px);
+  align-items: center;
+  border-radius: 44px 44px 0 0;
+  box-shadow: 0 -16px 60px rgba(11, 11, 69, 0.16);
+  background: color-mix(in oklab, var(--c) 13%, var(--bg));
+}
+.pr article:nth-child(even) .scene {
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+}
+.pr article:nth-child(even) .fld {
+  order: -1;
+}
+.scene::before,
+.scene::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+}
+.scene::before {
+  inset: 14% -8% -30% 54%;
+  border-radius: 100% 0 0 0;
+  background: var(--c);
+}
+.scene::after {
+  left: 45%;
+  bottom: -14%;
+  width: 26%;
+  aspect-ratio: 1;
+  border-radius: 100% 0 100% 0;
+  background: color-mix(in oklab, var(--c) 45%, var(--bg));
+}
+.pr article:nth-child(even) .scene::before {
+  inset: 14% 54% -30% -8%;
+  border-radius: 0 100% 0 0;
+}
+.pr article:nth-child(even) .scene::after {
+  left: auto;
+  right: 45%;
+  border-radius: 0 100% 0 100%;
+}
+.pr .nm {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 20px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+.pr .nm svg {
+  width: 44px;
+}
+.pr h2 + p {
+  margin-top: 16px;
+  font-size: 19px;
+  color: var(--mute);
+  max-width: 32em;
+}
+.pr .also {
+  margin-top: 18px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--mute);
+  max-width: 34em;
+}
+.pr .also b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pr .ft {
+  list-style: none;
+  margin: 22px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  font-weight: 500;
+}
+.pr .ft li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+}
+.pr .ft li::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  margin-top: 8px;
+  border-radius: 3px 3px 3px 0;
+  background: var(--c);
+}
+.fld img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px 12px 12px 0;
+  box-shadow: 0 18px 40px rgba(11, 11, 69, 0.28);
+}
+@media (max-width: 900px) {
+  .scene,
+  .pr article:nth-child(even) .scene {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pr article:nth-child(even) .fld {
+    order: 0;
+  }
+  .scene::before,
+  .pr article:nth-child(even) .scene::before {
+    inset: 58% -10% -20% 18%;
+  }
+  .pr article:nth-child(even) .scene::before {
+    inset: 58% 18% -20% -10%;
+  }
+  .scene::after,
+  .pr article:nth-child(even) .scene::after {
+    display: none;
+  }
+}
+
+.sw {
+  display: grid;
+  gap: clamp(28px, 4vw, 56px);
+}
+.sw h2 {
+  max-width: 17em;
+}
+.vs {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.vs th,
+.vs td {
+  text-align: left;
+  vertical-align: top;
+  padding: 18px 24px 18px 0;
+  border-top: 1px solid var(--line);
+}
+.vs thead th {
+  border: 0;
+  font-size: 20px;
+  padding-bottom: 14px;
+}
+.vs tbody th {
+  width: 20%;
+  font-weight: 600;
+}
+.vs td {
+  width: 40%;
+}
+.vs td:nth-child(2) {
+  color: var(--mute);
+}
+.vs td:last-child,
+.vs th:last-child {
+  padding-left: 24px;
+  background: var(--b1);
+  color: var(--b3);
+  font-weight: 600;
+}
+.vs thead th:last-child {
+  border-radius: 28px 28px 0 0;
+  padding-top: 20px;
+}
+.vs tbody tr:last-child td:last-child {
+  border-radius: 0 0 28px 0;
+}
+@media (max-width: 700px) {
+  .vs thead {
+    display: none;
+  }
+  .vs,
+  .vs tbody,
+  .vs tr,
+  .vs th,
+  .vs td {
+    display: block;
+    width: auto !important;
+  }
+  .vs tr {
+    padding-bottom: 24px;
+  }
+  .vs th,
+  .vs td {
+    border: 0;
+    padding: 0 0 8px;
+  }
+  .vs td:nth-child(2)::before {
+    content: "Separate tools: ";
+  }
+  .vs td:last-child {
+    padding: 12px 16px;
+    border-radius: 14px 14px 14px 0 !important;
+  }
+  .vs td:last-child::before {
+    content: "Polder: ";
+  }
+}
+
+.con {
+  background: var(--deep);
+  color: #fff;
+}
+.con .lead {
+  color: #cfd1e6;
+  margin-top: 16px;
+  font-size: 20px;
+}
+.con dl {
+  margin: clamp(28px, 4vw, 48px) 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(32px, 5vw, 80px);
+}
+.con dl div {
+  padding: 16px 0;
+  border-top: 1px solid #35356e;
+  display: grid;
+  grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr);
+  gap: 16px;
+}
+.con dt {
+  font-weight: 600;
+}
+.con dd {
+  margin: 0;
+  color: #dfe1f2;
+}
+@media (max-width: 860px) {
+  .con dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .con dl div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* The products and the lines between them. Pointing at one leaves only its own lines. */
+.ring {
+  position: relative;
+  width: min(100% - 32px, 540px);
+  aspect-ratio: 1;
+}
+.ring > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ring line {
+  stroke: #fff;
+  stroke-width: 0.5;
+  transition: opacity 0.2s;
+}
+.ring:has(a[href="#oncall"]:is(:hover, :focus-visible)) line:not(.oncall),
+.ring:has(a[href="#catalog"]:is(:hover, :focus-visible)) line:not(.catalog),
+.ring:has(a[href="#chat"]:is(:hover, :focus-visible)) line:not(.chat),
+.ring:has(a[href="#work"]:is(:hover, :focus-visible)) line:not(.work),
+.ring:has(a[href="#docs"]:is(:hover, :focus-visible)) line:not(.docs) {
+  opacity: 0.15;
+}
+.ring a {
+  position: absolute;
+  translate: -50% -50%;
+  width: 28%;
+  aspect-ratio: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 8px;
+  border-radius: 24px 24px 24px 0;
+  background: #fff;
+  color: #0b0b45;
+  text-align: center;
+  text-decoration: none;
+  box-shadow: 0 14px 32px rgba(11, 11, 69, 0.28);
+}
+.ring a:focus-visible {
+  outline-color: #0b0b45;
+}
+.ring a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.ring a svg {
+  width: 52px;
+  margin-bottom: 8px;
+}
+.ring b {
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.ring span {
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.25;
+  color: #555879;
+}
+@media (max-width: 560px) {
+  .ring {
+    width: 100%;
+  }
+  .ring a svg {
+    width: 38px;
+    margin-bottom: 4px;
+  }
+  .ring b {
+    font-size: 16px;
+  }
+  .ring span {
+    display: none;
+  }
+}
+
+.ev {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: clamp(32px, 5vw, 80px);
+  align-items: center;
+}
+.ev dl {
+  margin: 32px 0 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 26px 32px;
+}
+.ev dt {
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: -0.01em;
+}
+.ev dd {
+  margin: 4px 0 0;
+  color: var(--mute);
+  font-size: 17px;
+  line-height: 1.45;
+}
+.ag {
+  background: var(--deep);
+  color: #fff;
+  border-radius: 36px 36px 36px 0;
+  padding: clamp(20px, 3vw, 36px);
+  display: grid;
+  gap: 16px;
+  font-size: 17px;
+  line-height: 1.45;
+}
+.ag b {
+  font-size: 20px;
+}
+.ag p {
+  padding: 12px 16px;
+  border-radius: 16px 16px 16px 0;
+  background: #26265c;
+  justify-self: start;
+  max-width: 92%;
+}
+.ag p.q {
+  background: #78adff;
+  color: #0b0b2a;
+  border-radius: 16px 16px 0 16px;
+  justify-self: end;
+}
+@media (max-width: 900px) {
+  .ev {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .ev dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+
+.host {
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.host > div {
+  padding-block: clamp(48px, 7vw, 96px);
+  display: grid;
+  gap: 18px;
+  align-content: start;
+}
+.host .l {
+  padding-left: max(5vw, 16px, calc((100vw - 1240px) / 2));
+  padding-right: clamp(16px, 4vw, 64px);
+  background: var(--soft);
+}
+.host .r {
+  padding-right: max(5vw, 16px, calc((100vw - 1240px) / 2));
+  padding-left: clamp(16px, 4vw, 64px);
+  background: #0863eb;
+  color: #fff;
+}
+.host strong.p {
+  font-size: clamp(44px, 6vw, 76px);
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+.host strong.p small {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+}
+.calc {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 20px;
+  border-top: 1px solid #7fb0ff;
+}
+.calc label {
+  font-weight: 600;
+}
+.calc input {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: #fff;
+  cursor: pointer;
+}
+.calc output {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.host .fine {
+  font-size: 15px;
+}
+.host .r :focus-visible {
+  outline-color: #fff;
+}
+.big {
+  padding-block: 28px;
+  border-bottom: 1px solid var(--line);
+  font-size: 19px;
+}
+.host ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  font-size: 18px;
+}
+.host li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 10px;
+}
+.host li::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  margin-top: 8px;
+  background: currentColor;
+  border-radius: 4px 4px 4px 0;
+}
+@media (max-width: 700px) {
+  .host {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .host .l,
+  .host .r {
+    padding-inline: max(5vw, 16px);
+  }
+}
+
+.fq {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+  gap: clamp(24px, 5vw, 80px);
+  align-items: start;
+}
+.fq details {
+  border-top: 1px solid var(--line);
+}
+.fq details:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.fq summary {
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+  padding: 20px 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+.fq summary::-webkit-details-marker {
+  display: none;
+}
+.fq summary::after {
+  content: "";
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: solid var(--act);
+  border-width: 0 3px 3px 0;
+  rotate: 45deg;
+  margin: -6px 4px 0 0;
+}
+.fq details[open] summary::after {
+  rotate: 225deg;
+  margin-top: 6px;
+}
+.fq details p {
+  padding: 0 40px 22px 0;
+  color: var(--mute);
+  font-size: 18px;
+  max-width: 38em;
+}
+@media (max-width: 760px) {
+  .fq {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fq details p {
+    padding-right: 0;
+  }
+}
+
+.why {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: clamp(24px, 5vw, 80px);
+  align-items: start;
+}
+.why p {
+  font-size: 20px;
+  max-width: 34em;
+}
+.why p + p {
+  margin-top: 16px;
+  color: var(--mute);
+}
+.land {
+  display: block;
+  width: 100%;
+  height: clamp(150px, 20vw, 280px);
+}
+footer {
+  background: #0b0b45;
+  color: #fff;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  align-items: center;
+  padding-block: 32px !important;
+}
+footer b {
+  margin-right: auto;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+footer a {
+  text-underline-offset: 4px;
+  padding-block: 10px;
+}
+footer p {
+  width: 100%;
+  font-size: 14px;
+  color: #cfd1e6;
+}
+@media (max-width: 760px) {
+  .why {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  footer b {
+    width: 100%;
+  }
+}
+/* The icons touch the edge of their view box, and clipping makes that edge blurry. */
+symbol {
+  overflow: visible;
+}
+
+/* Big pale shapes behind the sections after the products. */
+.con,
+.sw,
+.ev,
+.fq,
+.why {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+:is(.con, .sw, .ev, .fq, .why)::before,
+:is(.con, .sw, .ev, .fq, .why)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: clamp(220px, 34vw, 520px);
+  aspect-ratio: 1;
+  background: color-mix(in oklab, var(--s1) 14%, transparent);
+  border-radius: 100% 0 100% 0;
+  right: -9%;
+  top: 6%;
+}
+:is(.con, .sw, .ev, .fq, .why)::after {
+  width: clamp(140px, 20vw, 300px);
+  background: color-mix(in oklab, var(--s2) 16%, transparent);
+  border-radius: 0 100% 100% 0;
+  right: auto;
+  left: -6%;
+  top: auto;
+  bottom: 4%;
+}
+.con {
+  --s1: #4a50f0;
+  --s2: #8652f8;
+}
+.sw {
+  --s1: #e8620a;
+  --s2: #0a6eff;
+}
+.ev {
+  --s1: #0592ac;
+  --s2: #d0286f;
+}
+.fq {
+  --s1: #8652f8;
+  --s2: #0e9a59;
+}
+.why {
+  --s1: #0e9a59;
+  --s2: #e8620a;
+}
+
+/*
+ * Motion, all of it driven by scrolling. `translate` and `rotate` bring things in, `transform` takes them out,
+ * so that both can work on one element. Browsers without scroll timelines show everything in its place.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  /*
+   * The scenes stack. Each stays put for a quarter of a screen, and then for a whole screen while the next one,
+   * which starts a screen early, slides over it.
+   */
+  @media (min-width: 901px) and (min-height: 700px) {
+    .pr article {
+      height: 225vh;
+    }
+    .pr article + article {
+      margin-top: -100vh;
+    }
+    .pr article:last-child {
+      height: 125vh;
+    }
+    .scene {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      padding-block: 32px;
+    }
+  }
+
+  @supports (animation-timeline: view()) {
+    /* The top sinks away behind the first scene. */
+    .hero {
+      view-timeline: --hero;
+    }
+    .hero .say,
+    .art,
+    .leaf,
+    .sun,
+    .ring a {
+      animation: sink linear both;
+      animation-timeline: --hero;
+      animation-range: exit 0% exit 100%;
+    }
+    .hero .say {
+      --to: 260px;
+    }
+    .art {
+      --to: 220px;
+    }
+    .leaf {
+      --to: 200px;
+      --turn: -14deg;
+      transform-origin: 20% 70%;
+    }
+    .sun {
+      --to: -260px;
+    }
+    /* The products come loose from each other. */
+    .ring > svg {
+      animation: vanish linear both;
+      animation-timeline: --hero;
+      animation-range: exit 0% exit 45%;
+    }
+    .ring a:nth-of-type(1) {
+      --to: -150px;
+      --turn: 8deg;
+    }
+    .ring a:nth-of-type(2) {
+      --to: 70px;
+      --turn: 14deg;
+    }
+    .ring a:nth-of-type(3) {
+      --to: -90px;
+      --turn: -10deg;
+    }
+    .ring a:nth-of-type(4) {
+      --to: 60px;
+      --turn: 12deg;
+    }
+    .ring a:nth-of-type(5) {
+      --to: -40px;
+      --turn: -14deg;
+    }
+
+    /* A scene comes in: the shape rises, the screenshot swings in from the side and the text follows. */
+    .pr article {
+      --side: 1;
+      view-timeline: --scene;
+    }
+    .pr article:nth-child(even) {
+      --side: -1;
+    }
+    .scene::before,
+    .scene::after,
+    .tx,
+    .fld {
+      animation: arrive linear both;
+      animation-timeline: --scene;
+      animation-range: entry 10% entry 100%;
+    }
+    .scene::before {
+      --y: 45vh;
+      --turn: calc(var(--side) * 24deg);
+    }
+    .scene::after {
+      --y: 90vh;
+      --turn: calc(var(--side) * -70deg);
+    }
+    .tx {
+      --y: 60px;
+    }
+    .fld {
+      --x: calc(var(--side) * 12vw);
+      --y: 60px;
+      --turn: calc(var(--side) * 5deg);
+    }
+    @media (min-width: 901px) and (min-height: 700px) {
+      .tx {
+        --y: 16vh;
+      }
+      .fld {
+        --x: calc(var(--side) * 30vw);
+        --y: 8vh;
+        --turn: calc(var(--side) * 9deg);
+      }
+      /* And goes while the next one covers it. */
+      .pr article:not(:last-child) .scene::before,
+      .pr article:not(:last-child) .scene::after,
+      .pr article:not(:last-child) .tx,
+      .pr article:not(:last-child) .fld {
+        animation:
+          arrive linear both,
+          leave linear both;
+        animation-timeline: --scene, --scene;
+        animation-range:
+          entry 10% entry 100%,
+          exit -100vh exit 0%;
+      }
+      .scene::before {
+        --out: -12vh;
+      }
+      .scene::after {
+        --out: -45vh;
+      }
+      .tx {
+        --out: -30vh;
+        --fade: 0.25;
+      }
+      .fld {
+        --out: -16vh;
+      }
+    }
+
+    /* The shapes behind the other sections travel at their own speed. */
+    :is(.con, .sw, .ev, .fq, .why)::before,
+    :is(.con, .sw, .ev, .fq, .why)::after {
+      animation: travel linear both;
+      animation-timeline: view();
+    }
+    :is(.con, .sw, .ev, .fq, .why)::before {
+      --y: 260px;
+      --turn: 50deg;
+    }
+    :is(.con, .sw, .ev, .fq, .why)::after {
+      --y: -200px;
+      --turn: -35deg;
+    }
+    .con dl div {
+      --x: -70px;
+      animation: arrive linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 28%;
+    }
+    .con dl div:nth-child(even) {
+      --x: 70px;
+    }
+    .ag {
+      --y: 120px;
+      --turn: 4deg;
+      animation: arrive linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 45%;
+    }
+
+    /* The fields fold inwards, as if you come down to them. */
+    .land {
+      transform-origin: top;
+      animation: land linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+  }
+}
+@keyframes arrive {
+  from {
+    translate: var(--x, 0) var(--y, 0);
+    rotate: var(--turn, 0deg);
+  }
+  to {
+    translate: 0 0;
+    rotate: 0deg;
+  }
+}
+@keyframes leave {
+  to {
+    opacity: var(--fade, 1);
+    transform: translateY(var(--out));
+  }
+}
+@keyframes sink {
+  to {
+    transform: translateY(var(--to)) rotate(var(--turn, 0deg));
+  }
+}
+@keyframes travel {
+  from {
+    transform: translateY(var(--y)) rotate(var(--turn));
+  }
+  to {
+    transform: translateY(calc(-1 * var(--y))) rotate(calc(-1 * var(--turn)));
+  }
+}
+@keyframes vanish {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes land {
+  from {
+    transform: scaleX(2.4);
+  }
+}
