@@ -138,3 +138,17 @@ async fn an_admin_can_say_which_person_here_someone_is(pool: PgPool) {
     let answer = eva.send(&work, "GET", "/v1/hub/people", Value::Null).await;
     assert_code(&answer, "missing_permission");
 }
+
+#[sqlx::test(migrations = false)]
+async fn deleting_an_account_reaches_only_the_one_who_asks(pool: PgPool) {
+    let (hub, _work, noor, eva) = world(&pool).await;
+    let preview = eva.get(&hub, "/v1/account/deletion").await;
+    let own = json!({ "name": "acme", "deleted": false, "needs_admin": false });
+    assert_eq!(preview, json!({ "organisations": [own] }));
+    let body = json!({ "delete_organisations": [] });
+    eva.ok(&hub, "POST", "/v1/account/delete", body).await;
+    assert!(!eva.is_in(&hub).await);
+    assert!(noor.is_in(&hub).await);
+    let people = noor.get(&hub, "/v1/people").await;
+    assert_eq!(people["items"][1]["key"], "noor", "{people}");
+}

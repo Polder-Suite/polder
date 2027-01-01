@@ -12,6 +12,7 @@ import {
 import type { ComponentType } from 'react';
 import { GITHUB_PATH } from './github';
 import { AuthorizePage } from './pages/AuthorizePage';
+import { DELETE_ACCOUNT_PATH, DeleteAccountPage } from './pages/DeleteAccountPage';
 import { GitHubPage } from './pages/GitHubPage';
 import { HubDoor } from './pages/HubDoor';
 import { INVITATION_PATH, InvitationScreen } from './pages/InvitationScreen';
@@ -50,6 +51,7 @@ export function HubPeoplePage() {
           title: 'Role',
           render: (person) => {
             const role = roleOf.get(person.key);
+            if (person.deleted) return <span className="pl-muted">None</span>;
             return role ? ROLE_WORDS[role] : <span className="pl-muted">None yet</span>;
           },
         },
@@ -93,6 +95,7 @@ export function HubPeoplePage() {
 }
 
 function SignInTag({ person, blocked, withoutGitHub }: { person: Person; blocked: boolean; withoutGitHub: boolean }) {
+  if (person.deleted) return <StatusTag>Deleted</StatusTag>;
   if (blocked) return <StatusTag tone="danger">Blocked</StatusTag>;
   if (withoutGitHub) {
     return <StatusTag tone="warning">{person.link_expires_at ? 'Invited' : 'No GitHub account'}</StatusTag>;
@@ -121,6 +124,11 @@ export const account: AccountPage[] = [
     label: 'Organisations',
     path: ORGANISATIONS_PATH,
     render: () => <OrganisationsPage />,
+  },
+  {
+    label: 'Delete account',
+    path: DELETE_ACCOUNT_PATH,
+    render: () => <DeleteAccountPage />,
   },
 ];
 

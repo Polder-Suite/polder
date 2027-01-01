@@ -1,6 +1,7 @@
 //! Polder Work.
 
 pub mod api;
+mod erasure;
 pub mod next;
 pub mod rank;
 pub mod status;
@@ -40,6 +41,7 @@ pub const PRODUCT: Product = Product {
         "accounts:write",
     ],
     migrations: || sqlx::migrate!(),
+    erasure: erasure::ERASURE,
     router,
     web: Web::get,
 };

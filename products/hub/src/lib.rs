@@ -4,6 +4,8 @@
 //! may do in a product. They sign in with GitHub, and only Hub has invitations.
 
 mod blocking;
+mod deletion;
+mod erasure;
 mod github;
 mod keys;
 mod links;
@@ -41,6 +43,7 @@ pub const PRODUCT: Product = Product {
     command: "polder-hub",
     permissions: &[USE, "people:read", "people:write", "accounts:write"],
     migrations: || sqlx::migrate!(),
+    erasure: erasure::ERASURE,
     router,
     web: Web::get,
 };
@@ -50,6 +53,7 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .route("/products", get(products::list))
         .route("/oauth/authorize", put(oauth::authorize))
         .merge(blocking::routes())
+        .merge(deletion::routes())
         .merge(organisations::routes())
         .merge(workspaces::routes())
         .merge(roles::routes())

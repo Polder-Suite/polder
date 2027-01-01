@@ -280,6 +280,13 @@ impl SignIn {
         Ok(())
     }
 
+    /// Tells the browser to forget its session.
+    pub fn clear_session_cookie(&self, response: &mut Response) -> Result<(), ApiError> {
+        let cookie = self.set_cookie(&self.session_cookie(), "", 0)?;
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+        Ok(())
+    }
+
     fn set_cookie(&self, name: &str, value: &str, seconds: i64) -> Result<HeaderValue, ApiError> {
         let secure = if self.is_https() { "; Secure" } else { "" };
         format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}")

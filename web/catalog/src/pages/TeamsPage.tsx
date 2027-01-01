@@ -132,7 +132,9 @@ function TeamForm({
   const members = team?.members ?? [];
   // Members who are not in the list of people stay visible, so that they are not dropped unseen.
   const options = [
-    ...people.map((person) => ({ key: person.key, label: person.name })),
+    ...people
+      .filter((person) => !person.deleted || members.includes(person.key))
+      .map((person) => ({ key: person.key, label: person.name })),
     ...members.filter((member) => !people.some((person) => person.key === member)).map((k) => ({ key: k, label: k })),
   ];
 

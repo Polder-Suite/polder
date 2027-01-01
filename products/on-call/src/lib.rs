@@ -1,6 +1,7 @@
 //! Polder On-call.
 
 pub mod api;
+mod erasure;
 pub mod escalation;
 pub mod incident;
 pub mod rotation;
@@ -46,6 +47,7 @@ pub const PRODUCT: Product = Product {
         "incidents:write",
     ],
     migrations: || sqlx::migrate!(),
+    erasure: erasure::ERASURE,
     router,
     web: Web::get,
 };

@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -9,13 +11,18 @@ use axum::{
 };
 use polder_core::{
     auth::{self, ActorKind, NewToken, create_token},
-    id,
+    erasure, id,
     server::Product,
     sign_in::SignIn,
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use tower::ServiceExt;
+
+/// The person of [`Api::add_leaver`]. Their key and name have letters that no id or hash
+/// has, so that a search for them finds only what is about them.
+pub const LEAVER: &str = "per_leaver";
+pub const LEAVER_WORDS: [&str; 2] = ["luuk", "olivier"];
 
 pub struct Api {
     pub pool: PgPool,
@@ -189,6 +196,58 @@ impl Api {
         );
     }
 
+    /// Adds Luuk to `org_1`, who is known in Hub as `sub_leaver` and has an account and
+    /// an email address. Returns a token.
+    pub async fn add_leaver(&self, product: &Product) -> String {
+        sqlx::raw_sql(
+            "INSERT INTO people (id, organisation_id, key, name, email)
+                 VALUES ('per_leaver', 'org_1', 'luuk', 'Olivier', 'luuk@example.com');
+             INSERT INTO local_accounts (person_id) VALUES ('per_leaver');
+             INSERT INTO linked_people (subject, person_id)
+                 VALUES ('sub_leaver', 'per_leaver');",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        let person = Some("luuk");
+        token(
+            &self.pool,
+            "org_1",
+            ActorKind::Person,
+            person,
+            product.permissions,
+        )
+        .await
+    }
+
+    /// As when Hub says that they deleted their account.
+    pub async fn delete_account(&self, product: &Product, person_id: &str) {
+        let mut transaction = self.pool.begin().await.unwrap();
+        erasure::person(&mut transaction, &product.erasure, "org_1", person_id)
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+    }
+
+    /// As when Hub says that the organisation is deleted.
+    pub async fn delete_organisation(&self, product: &Product, organisation_id: &str) {
+        let mut transaction = self.pool.begin().await.unwrap();
+        erasure::organisation(&mut transaction, &product.erasure, organisation_id)
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+    }
+
+    /// Every row of every table, as the name of the table and the row as JSON.
+    pub async fn rows(&self) -> BTreeSet<(String, String)> {
+        rows(&self.pool).await
+    }
+
+    /// The rows that still name Luuk, apart from the `typed` texts, which stay.
+    pub async fn naming_the_leaver(&self, typed: &[&str]) -> Vec<(String, String)> {
+        naming(self.rows().await, &LEAVER_WORDS, typed)
+    }
+
     /// Archives a workspace, as if Hub did.
     pub async fn archive_workspace(&self, organisation_id: &str, key: &str) {
         let changed = sqlx::query(
@@ -241,6 +300,55 @@ impl Api {
             serde_json::from_str(text).unwrap(),
         )
     }
+}
+
+/// See [`Api::rows`].
+pub async fn rows(pool: &PgPool) -> BTreeSet<(String, String)> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables
+         WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'
+           AND table_name <> '_sqlx_migrations'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut found = BTreeSet::new();
+    for table in tables {
+        // Kept answers are bytes, which would not be read as text.
+        let row = match table.as_str() {
+            "idempotency_keys" => {
+                "to_jsonb(t) || jsonb_build_object('body',
+                convert_from(t.body, 'UTF8'))"
+            }
+            _ => "to_jsonb(t)",
+        };
+        let query = format!("SELECT ({row})::text FROM {table} t");
+        let of_table: Vec<String> = sqlx::query_scalar(AssertSqlSafe(query))
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        found.extend(of_table.into_iter().map(|row| (table.clone(), row)));
+    }
+    found
+}
+
+/// The rows that have one of the words, without regard to capitals, also when the
+/// `typed` texts are left out.
+pub fn naming(
+    rows: BTreeSet<(String, String)>,
+    words: &[&str],
+    typed: &[&str],
+) -> Vec<(String, String)> {
+    rows.into_iter()
+        .filter(|(_, row)| {
+            let mut row = row.clone();
+            for text in typed {
+                row = row.replace(text, "");
+            }
+            let row = row.to_lowercase();
+            words.iter().any(|word| row.contains(&word.to_lowercase()))
+        })
+        .collect()
 }
 
 /// Sends a request with only these headers, and the type of the body.

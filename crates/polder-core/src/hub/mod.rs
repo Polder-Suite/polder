@@ -26,6 +26,7 @@ use crate::{
     audit,
     auth::Actor,
     config::{SuiteSecret, is_protected},
+    erasure,
     error::ApiError,
     server::Product,
     sign_in::SignIn,
@@ -134,17 +135,24 @@ struct HubPerson {
     organisation_id: String,
     #[serde(default)]
     blocked: bool,
+    /// Deleted their account. A Hub from before that leaves it out. The screens never get
+    /// someone who did.
+    #[serde(default, skip_serializing)]
+    deleted: bool,
 }
 
 #[derive(Deserialize)]
 struct HubPeople {
     people: Vec<HubPerson>,
+    /// The ids of the organisations in Hub that are deleted.
+    #[serde(default)]
+    deleted_organisations: Vec<String>,
 }
 
-/// Everybody in Hub, of all organisations, also people without access here.
-async fn people(caller: Caller, secret: &SuiteSecret) -> Result<Vec<HubPerson>, Failure> {
-    let found: HubPeople = caller.get("/v1/suite/people", secret.reveal()).await?;
-    Ok(found.people)
+/// Everybody in Hub, of all organisations, also people without access here, and what
+/// is deleted there.
+async fn people(caller: Caller, secret: &SuiteSecret) -> Result<HubPeople, Failure> {
+    caller.get("/v1/suite/people", secret.reveal()).await
 }
 
 #[derive(sqlx::FromRow)]
@@ -156,22 +164,85 @@ struct LinkedState {
     is_blocked: bool,
 }
 
-/// Checks Hub for blocked people and revokes their sessions and personal/agent tokens here.
-/// Does nothing if Hub is unreachable, refuses the secret, or returns an empty list.
-pub async fn check_blocked(
+/// Checks Hub for deleted and blocked people. Deletes here what was deleted there, and
+/// revokes the sessions and personal/agent tokens of blocked people. Does nothing if Hub
+/// is unreachable or refuses the secret. Returns how many people are newly blocked.
+pub async fn check_people(
     pool: &PgPool,
+    product: &Product,
     address: &str,
     secret: &SuiteSecret,
 ) -> Result<usize, String> {
     let caller = Caller::new(address).map_err(|e| e.to_string())?;
-    apply_blocked(pool, people(caller, secret).await).await
+    apply_people(pool, product, people(caller, secret).await).await
 }
 
-async fn apply_blocked(
+/// Each deletion on its own, so that one that fails does not hold up the others. Hub
+/// keeps naming what was deleted, so the next check tries again.
+async fn apply_deleted(
     pool: &PgPool,
-    people: Result<Vec<HubPerson>, Failure>,
+    product: &Product,
+    organisations: &[String],
+    subjects: &[&str],
+) -> Result<(), sqlx::Error> {
+    let mut failed = Ok(());
+    let gone: Vec<String> = sqlx::query_scalar(
+        "SELECT organisation_id FROM hub_organisations WHERE hub_organisation_id = ANY ($1)",
+    )
+    .bind(organisations)
+    .fetch_all(pool)
+    .await?;
+    for organisation_id in gone {
+        let mut transaction = pool.begin().await?;
+        match erasure::organisation(&mut transaction, &product.erasure, &organisation_id).await {
+            Ok(()) => transaction.commit().await?,
+            Err(error) => failed = Err(error),
+        }
+    }
+    let linked: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.organisation_id, p.id FROM linked_people l
+         JOIN people p ON p.id = l.person_id
+         WHERE l.subject = ANY ($1) AND p.deleted_at IS NULL
+         ORDER BY p.organisation_id, p.id",
+    )
+    .bind(subjects)
+    .fetch_all(pool)
+    .await?;
+    for (organisation_id, person_id) in linked {
+        let mut transaction = pool.begin().await?;
+        let erase = &product.erasure;
+        match erasure::person(&mut transaction, erase, &organisation_id, &person_id).await {
+            Ok(()) => transaction.commit().await?,
+            Err(error) => failed = Err(error),
+        }
+    }
+    // Also of those who never signed in here: the copy of roles and themes names them.
+    for statement in [
+        "DELETE FROM workspace_members WHERE subject = ANY ($1)",
+        "DELETE FROM organisation_admins WHERE subject = ANY ($1)",
+        "DELETE FROM themes WHERE subject = ANY ($1)",
+    ] {
+        sqlx::query(statement).bind(subjects).execute(pool).await?;
+    }
+    failed
+}
+
+async fn apply_people(
+    pool: &PgPool,
+    product: &Product,
+    found: Result<HubPeople, Failure>,
 ) -> Result<usize, String> {
-    let people = people.map_err(|e| e.to_string())?;
+    let found = found.map_err(|e| e.to_string())?;
+    let deleted: Vec<&str> = found
+        .people
+        .iter()
+        .filter(|person| person.deleted)
+        .map(|person| person.subject.as_str())
+        .collect();
+    apply_deleted(pool, product, &found.deleted_organisations, &deleted)
+        .await
+        .map_err(|e| e.to_string())?;
+    let people = found.people;
     if people.is_empty() {
         tracing::warn!("Polder Hub returned no people; keeping existing sessions");
         return Ok(0);
@@ -372,8 +443,8 @@ pub(crate) async fn watch(pool: PgPool, sign_in: Arc<SignIn>) {
             Ok(caller) => people(caller, hub.secret).await,
             Err(failure) => Err(failure),
         };
-        if let Err(error) = apply_blocked(&pool, found).await {
-            tracing::warn!(%error, "Could not check blocked people in Polder Hub");
+        if let Err(error) = apply_people(&pool, sign_in.product, found).await {
+            tracing::warn!(%error, "Could not check the people in Polder Hub");
         }
         let mut done = sign_in.refreshing.lock().await;
         *done = copy_now(&pool, &sign_in).await;

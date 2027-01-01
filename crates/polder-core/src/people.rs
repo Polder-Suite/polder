@@ -42,6 +42,8 @@ struct ListedPerson {
     link_expires_at: Option<DateTime<Utc>>,
     /// Is known in Polder Hub.
     linked: bool,
+    /// Deleted their account. Only what they worked on still names them.
+    deleted: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -76,7 +78,8 @@ async fn list(
             CASE WHEN a.person_id IS NOT NULL THEN 'active'
                  WHEN l.person_id IS NOT NULL THEN 'invited'
                  ELSE 'none' END AS sign_in,
-            EXISTS (SELECT 1 FROM linked_people i WHERE i.person_id = p.id) AS linked
+            EXISTS (SELECT 1 FROM linked_people i WHERE i.person_id = p.id) AS linked,
+            p.deleted_at IS NOT NULL AS deleted
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
@@ -103,10 +106,11 @@ async fn put(
         return Err(ApiError::invalid("The name is empty", "Send a name"));
     }
     let mut transaction = pool.begin().await?;
-    let person: Person = sqlx::query_as(
-        "INSERT INTO people (id, organisation_id, key, name, email) VALUES ($1, $2, $3, $4, $5)
+    let person: Option<Person> = sqlx::query_as(
+        "INSERT INTO people AS p (id, organisation_id, key, name, email)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (organisation_id, key)
-         DO UPDATE SET name = excluded.name, email = excluded.email
+         DO UPDATE SET name = excluded.name, email = excluded.email WHERE p.deleted_at IS NULL
          RETURNING id, key, name, email",
     )
     .bind(id::new("per"))
@@ -114,11 +118,34 @@ async fn put(
     .bind(&key)
     .bind(new.name.trim())
     .bind(&new.email)
-    .fetch_one(&mut *transaction)
+    .fetch_optional(&mut *transaction)
     .await?;
+    let person = person.ok_or_else(|| {
+        ApiError::conflict(
+            "person_deleted",
+            "This person deleted their account",
+            "Add someone else under another key",
+        )
+    })?;
     audit::record(&mut transaction, &actor, "person.saved", &key, json!(new)).await?;
     transaction.commit().await?;
     Ok(Json(person))
+}
+
+/// Whether the person with this key deleted their account.
+pub(crate) async fn is_deleted(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    key: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM people
+         WHERE organisation_id = $1 AND key = $2 AND deleted_at IS NOT NULL)",
+    )
+    .bind(organisation_id)
+    .bind(key)
+    .fetch_one(connection)
+    .await
 }
 
 /// Returns the id of the organisation, and makes it when it is new.

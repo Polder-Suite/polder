@@ -270,6 +270,7 @@ function TextForm({ item, etag, reload, onClose }: Editing & { onClose: () => vo
 function Fields({ item, etag, project, cycles, reload }: Editing & { project: Project | undefined; cycles: Cycle[] }) {
   const { can, person: me } = useSession();
   const { people, name } = useNames();
+  const offered = people.filter((person) => !person.deleted);
   const { canChange } = useWorkspaces();
   const canWrite = can('items:write') && canChange(item.workspace);
   const [busy, setBusy] = useState(false);
@@ -320,12 +321,12 @@ function Fields({ item, etag, project, cycles, reload }: Editing & { project: Pr
         onChange={(event) => void patch({ assignee: event.target.value || null })}
       >
         <option value="">Nobody</option>
-        {people.map((person) => (
+        {offered.map((person) => (
           <option key={person.key} value={person.key}>
             {person.key === me.key ? `${person.name} (me)` : person.name}
           </option>
         ))}
-        {item.assignee && !people.some((person) => person.key === item.assignee) && (
+        {item.assignee && !offered.some((person) => person.key === item.assignee) && (
           <option value={item.assignee}>{name(item.assignee)}</option>
         )}
       </Select>

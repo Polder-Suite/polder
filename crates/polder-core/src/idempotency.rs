@@ -160,7 +160,15 @@ fn answer_again(stored: Option<Stored>, hash: &[u8], actor: &Actor) -> Result<Re
             "Read what you made with a new request",
         ));
     }
-    let mut response = Response::new(Body::from(stored.body.unwrap_or_default()));
+    // The text goes when a person in it deletes their account, see `erasure`.
+    let Some(body) = stored.body else {
+        return Err(ApiError::conflict(
+            "answer_not_available",
+            "This was done already, and its answer is not kept anymore",
+            "Read what you made with a new request",
+        ));
+    };
+    let mut response = Response::new(Body::from(body));
     *response.status_mut() = u16::try_from(status)
         .ok()
         .and_then(|status| StatusCode::from_u16(status).ok())

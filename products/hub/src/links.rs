@@ -75,7 +75,7 @@ async fn find_target(
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
          LEFT JOIN sign_in_links l ON l.person_id = p.id AND l.expires_at > now()
-         WHERE p.organisation_id = $1 AND p.key = $2",
+         WHERE p.organisation_id = $1 AND p.key = $2 AND p.deleted_at IS NULL",
     )
     .bind(&actor.organisation_id)
     .bind(key)

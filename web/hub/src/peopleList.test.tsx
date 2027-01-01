@@ -71,3 +71,14 @@ describe('List of people', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 });
+
+describe('Someone who deleted their account', () => {
+  it('is listed, without anything to do with them', async () => {
+    const gone = { id: 'per_2', key: 'deleted-person', name: 'Deleted person', email: null, deleted: true };
+    mockApi({ 'GET /v1/people': list(noor, gone) });
+    show();
+    await screen.findByRole('rowheader', { name: 'Deleted person' });
+    screen.getByRole('button', { name: 'Edit Noor Bakker' });
+    expect(screen.queryByRole('button', { name: 'Edit Deleted person' })).toBeNull();
+  });
+});

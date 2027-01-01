@@ -26,7 +26,7 @@ fn secret() -> SuiteSecret {
     SuiteSecret::new(SECRET).unwrap()
 }
 
-async fn make_token(
+pub(crate) async fn make_token(
     browser: &Browser,
     server: &Server,
     kind: &str,
@@ -38,7 +38,7 @@ async fn make_token(
     answer["secret"].as_str().unwrap().to_owned()
 }
 
-async fn token_status(server: &Server, path: &str, token: &str) -> StatusCode {
+pub(crate) async fn token_status(server: &Server, path: &str, token: &str) -> StatusCode {
     let auth = format!("Bearer {token}");
     let answer: Answer = send(
         &server.router,
@@ -122,7 +122,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
 
     // Product worker checks Hub and revokes Eva's session, personal and agent tokens.
     assert!(eva.is_in(&work).await);
-    let newly_blocked = hub::check_blocked(&work.pool, &hub.address(), &secret())
+    let newly_blocked = hub::check_people(&work.pool, &WORK, &hub.address(), &secret())
         .await
         .unwrap();
     assert_eq!(newly_blocked, 1);
@@ -142,7 +142,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
 
     // Calling again is a no-op.
     assert_eq!(
-        hub::check_blocked(&work.pool, &hub.address(), &secret())
+        hub::check_people(&work.pool, &WORK, &hub.address(), &secret())
             .await
             .unwrap(),
         0
@@ -158,7 +158,7 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
         json!([])
     );
     assert_eq!(
-        hub::check_blocked(&work.pool, &hub.address(), &secret())
+        hub::check_people(&work.pool, &WORK, &hub.address(), &secret())
             .await
             .unwrap(),
         0
@@ -179,7 +179,7 @@ async fn an_unreachable_or_empty_hub_locks_nobody_out(pool: PgPool) {
 
     // Unreachable Hub leaves sessions and tokens untouched.
     assert!(
-        hub::check_blocked(&work.pool, "http://127.0.0.1:9", &secret())
+        hub::check_people(&work.pool, &WORK, "http://127.0.0.1:9", &secret())
             .await
             .is_err()
     );
@@ -200,7 +200,7 @@ async fn an_unreachable_or_empty_hub_locks_nobody_out(pool: PgPool) {
         axum::serve(listener, stub).await.unwrap();
     });
     assert_eq!(
-        hub::check_blocked(&work.pool, &stub_url, &secret())
+        hub::check_people(&work.pool, &WORK, &stub_url, &secret())
             .await
             .unwrap(),
         0

@@ -1,6 +1,7 @@
 //! Polder Catalog.
 
 pub mod changes;
+mod erasure;
 pub mod impact;
 pub mod items;
 pub mod services;
@@ -41,6 +42,7 @@ pub const PRODUCT: Product = Product {
         "accounts:write",
     ],
     migrations: || sqlx::migrate!(),
+    erasure: erasure::ERASURE,
     router,
     web: Web::get,
 };

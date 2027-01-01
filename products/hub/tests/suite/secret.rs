@@ -30,7 +30,14 @@ async fn a_product_learns_no_more_than_it_needs(pool: PgPool) {
     let person = answer.body["people"][0].as_object().unwrap();
     assert_eq!(
         person.keys().collect::<Vec<_>>(),
-        ["blocked", "key", "name", "organisation_id", "subject"]
+        [
+            "blocked",
+            "deleted",
+            "key",
+            "name",
+            "organisation_id",
+            "subject"
+        ]
     );
     assert!(!answer.text.contains("acme.example"));
     // The secret opens nothing else.

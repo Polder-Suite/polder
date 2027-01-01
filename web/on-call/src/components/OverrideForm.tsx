@@ -69,7 +69,7 @@ export function OverrideForm({
         onChange={(event) => setPerson(event.target.value)}
       >
         <option value="">Choose a person</option>
-        {people.map((each) => (
+        {people.filter((each) => !each.deleted).map((each) => (
           <option key={each.key} value={each.key}>
             {each.name}
           </option>

@@ -101,7 +101,10 @@ export function Roles({
           </p>
           <Select label="Person" value={person} onChange={(event) => setPerson(event.target.value)}>
             {(role !== 'lead' || !person) && <option value="">Nobody</option>}
-            {people.map((item) => (
+            {people
+              // Who has the role stays in the list, also after they deleted their account.
+              .filter((item) => !item.deleted || item.key === person)
+              .map((item) => (
               <option key={item.key} value={item.key}>
                 {item.name}
               </option>

@@ -109,8 +109,9 @@ async fn people_in_hub(
     let caller = hub.caller().map_err(Failure::into_error)?;
     let mut people = super::people(caller, hub.secret)
         .await
-        .map_err(Failure::into_error)?;
-    people.retain(|person| Some(&person.organisation_id) == theirs.as_ref());
+        .map_err(Failure::into_error)?
+        .people;
+    people.retain(|person| !person.deleted && Some(&person.organisation_id) == theirs.as_ref());
     Ok(people)
 }
 

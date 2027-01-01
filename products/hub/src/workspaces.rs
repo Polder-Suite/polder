@@ -305,7 +305,7 @@ async fn members(
     let others: Vec<Other> = if can_manage {
         sqlx::query_as(
             "SELECT p.key, p.name FROM people p
-             WHERE p.organisation_id = $1 AND NOT EXISTS
+             WHERE p.organisation_id = $1 AND p.deleted_at IS NULL AND NOT EXISTS
                 (SELECT 1 FROM workspace_members m
                  WHERE m.workspace_id = $2 AND m.subject = p.id)
              ORDER BY lower(p.name), p.key",
@@ -330,17 +330,20 @@ async fn find_person(
     organisation_id: &str,
     key: &str,
 ) -> Result<String, ApiError> {
-    sqlx::query_scalar("SELECT id FROM people WHERE organisation_id = $1 AND key = $2")
-        .bind(organisation_id)
-        .bind(key)
-        .fetch_optional(connection)
-        .await?
-        .ok_or_else(|| {
-            ApiError::not_found(
-                format!("There is no person {key:?}"),
-                "Look up the key with GET /v1/workspaces/{key}/members",
-            )
-        })
+    sqlx::query_scalar(
+        "SELECT id FROM people
+         WHERE organisation_id = $1 AND key = $2 AND deleted_at IS NULL",
+    )
+    .bind(organisation_id)
+    .bind(key)
+    .fetch_optional(connection)
+    .await?
+    .ok_or_else(|| {
+        ApiError::not_found(
+            format!("There is no person {key:?}"),
+            "Look up the key with GET /v1/workspaces/{key}/members",
+        )
+    })
 }
 
 #[derive(Deserialize)]

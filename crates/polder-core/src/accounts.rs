@@ -196,7 +196,7 @@ pub async fn find_target(
         "SELECT p.id AS person_id, a.person_id IS NOT NULL AS has_account, a.permissions
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
-         WHERE p.organisation_id = $1 AND p.key = $2",
+         WHERE p.organisation_id = $1 AND p.key = $2 AND p.deleted_at IS NULL",
     )
     .bind(&actor.organisation_id)
     .bind(key)

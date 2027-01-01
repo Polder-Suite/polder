@@ -67,13 +67,27 @@ async fn handle(
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
     let ids = schedule_ids(&due.steps);
-    let schedules = schedules::load(connection, &due.organisation_id, &ids, now).await?;
-    let who = |target: &Target| match target {
-        Target::Person(key) => Some(key.clone()),
-        Target::Schedule(id) => {
-            let (rotation, overrides) = schedules.get(id)?;
-            on_call(rotation, overrides, now).map(|shift| shift.person)
-        }
+    let mut schedules = schedules::load(connection, &due.organisation_id, &ids, now).await?;
+    // Nobody can be reached for someone who deleted their account. Their override does
+    // not count, and their turn or step passes on right away.
+    let deleted: Vec<String> = sqlx::query_scalar(
+        "SELECT key FROM people WHERE organisation_id = $1 AND deleted_at IS NOT NULL",
+    )
+    .bind(&due.organisation_id)
+    .fetch_all(&mut *connection)
+    .await?;
+    for (_, overrides) in schedules.values_mut() {
+        overrides.retain(|taken| !deleted.contains(&taken.person));
+    }
+    let who = |target: &Target| {
+        let person = match target {
+            Target::Person(key) => Some(key.clone()),
+            Target::Schedule(id) => {
+                let (rotation, overrides) = schedules.get(id)?;
+                on_call(rotation, overrides, now).map(|shift| shift.person)
+            }
+        };
+        person.filter(|person| !deleted.contains(person))
     };
     let position = Position {
         started_at: due.steps_start_at,

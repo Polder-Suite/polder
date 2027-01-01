@@ -3,6 +3,7 @@
 pub mod api;
 pub mod edits;
 mod emoji;
+mod erasure;
 pub mod passages;
 pub mod tools;
 pub mod tree;
@@ -41,6 +42,7 @@ pub const PRODUCT: Product = Product {
         "accounts:write",
     ],
     migrations: || sqlx::migrate!(),
+    erasure: erasure::ERASURE,
     router,
     web: Web::get,
 };

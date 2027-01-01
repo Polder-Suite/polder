@@ -21,6 +21,7 @@ import {
   ReadOnly,
   useProductUrl,
   inWorkspace,
+  type Person,
 } from '@polder/ui';
 import { Announce, useNames, useSchedules } from '../common';
 import { ServiceKey } from '../components/ServiceKey';
@@ -293,9 +294,9 @@ function FirstSteps({ onTest }: { onTest: () => void }) {
     const [policies, alerts, people] = await Promise.all([
       api.all<ListedPolicy>('/v1/escalation-policies', { signal }),
       api.get<Page<Alert>>(inWorkspace('/v1/alerts?limit=1', current), { signal }),
-      session.can('people:read') ? api.all('/v1/people', { signal }) : [],
+      session.can('people:read') ? api.all<Person>('/v1/people', { signal }) : [],
     ]);
-    return { policies: policies.length, alerts: alerts.items.length, people: people.length };
+    return { policies: policies.length, alerts: alerts.items.length, people: people.filter((person) => !person.deleted).length };
   });
   const found = state.data;
   const waiting = session.can('schedules:read') && schedules.loading;

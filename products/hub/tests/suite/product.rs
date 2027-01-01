@@ -25,6 +25,7 @@ macro_rules! product {
             command: $command,
             permissions: &["people:read", "people:write", "accounts:write"],
             migrations: || Migrator::DEFAULT,
+            erasure: polder_core::erasure::Erasure::NONE,
             router,
             web: Web::get,
         }

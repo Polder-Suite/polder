@@ -96,19 +96,22 @@ export function PeopleList({
                       ))}
                       {(canWrite || canManage) && (
                         <td>
-                          <div className="pl-table__actions">
-                            {canWrite && (
-                              <Button variant="quiet" onClick={() => setEditing(person)}>
-                                Edit<span className="pl-hidden"> {person.name}</span>
-                              </Button>
-                            )}
-                            {canManage && manage(person) && (
-                              <Button variant="quiet" onClick={() => setManaging(person.key)}>
-                                {manage(person)}
-                                <span className="pl-hidden"> {person.name}</span>
-                              </Button>
-                            )}
-                          </div>
+                          {/* There is nothing to change about someone who deleted their account. */}
+                          {!person.deleted && (
+                            <div className="pl-table__actions">
+                              {canWrite && (
+                                <Button variant="quiet" onClick={() => setEditing(person)}>
+                                  Edit<span className="pl-hidden"> {person.name}</span>
+                                </Button>
+                              )}
+                              {canManage && manage(person) && (
+                                <Button variant="quiet" onClick={() => setManaging(person.key)}>
+                                  {manage(person)}
+                                  <span className="pl-hidden"> {person.name}</span>
+                                </Button>
+                              )}
+                            </div>
+                          )}
                         </td>
                       )}
                     </tr>

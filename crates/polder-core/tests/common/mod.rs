@@ -23,6 +23,7 @@ pub const PRODUCT: Product = Product {
     command: "polder-test",
     permissions: &["people:read", "people:write", "accounts:write"],
     migrations: || Migrator::DEFAULT,
+    erasure: polder_core::erasure::Erasure::NONE,
     router,
     web: Web::get,
 };

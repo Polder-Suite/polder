@@ -12,6 +12,8 @@ export interface Person {
   link_expires_at: string | null;
   /** Is known in Polder Hub. */
   linked: boolean;
+  /** Deleted their account. Their work names them, and they cannot be chosen anymore. */
+  deleted?: boolean;
 }
 
 /** Everyone in the organisation. Without `wanted` nothing is asked. */

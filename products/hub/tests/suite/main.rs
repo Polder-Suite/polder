@@ -4,6 +4,7 @@
 
 mod access;
 mod blocking;
+mod deletion;
 mod fake_github;
 mod forged;
 mod github;

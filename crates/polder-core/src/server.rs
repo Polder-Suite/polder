@@ -20,7 +20,9 @@ use crate::{
     audit,
     auth::{self, Actor, ActorKind, NewToken, create_token},
     config::{Config, SuiteSecret},
-    database, error, http, hub, idempotency, logging,
+    database,
+    erasure::Erasure,
+    error, http, hub, idempotency, logging,
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
@@ -34,6 +36,8 @@ pub struct Product {
     pub command: &'static str,
     pub permissions: &'static [&'static str],
     pub migrations: fn() -> Migrator,
+    /// How its tables forget a person or an organisation.
+    pub erasure: Erasure,
     pub router: fn(PgPool, Arc<SignIn>) -> Router,
     /// The built screens.
     pub web: web::Files,
@@ -374,6 +378,9 @@ async fn make_token(
         http::check_key("person", key)
             .map_err(|error| anyhow::anyhow!("{}. {}", error.title, error.fix))?;
         people::ensure_person(&mut transaction, &organisation_id, key).await?;
+        if people::is_deleted(&mut transaction, &organisation_id, key).await? {
+            bail!("{key} deleted their account. Use another key");
+        }
     }
     let in_workspace = kind == ActorKind::Service && !product.is_hub();
     if workspace.is_some() && !in_workspace {

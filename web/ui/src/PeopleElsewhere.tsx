@@ -54,7 +54,7 @@ function Connect() {
   const people = usePeople();
   const [done, setDone] = useState('');
   const theirs = (found.data ?? []).filter((person) => person.person_key === null);
-  const here = (people.data ?? []).filter((person) => !person.linked);
+  const here = (people.data ?? []).filter((person) => !person.linked && !person.deleted);
   const some = theirs.length > 0 && here.length > 0;
 
   return (

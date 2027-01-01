@@ -104,6 +104,7 @@ struct Person {
     name: String,
     organisation_id: String,
     blocked: bool,
+    deleted: bool,
 }
 
 /// The answer for a call without `SUITE_SECRET`, or nothing when it is right.
@@ -136,15 +137,20 @@ pub(crate) async fn people(
         return Ok(answer);
     }
     let people: Vec<Person> = sqlx::query_as(
+        // A deleted one counts as blocked for a product that does not know deleting.
         "SELECT p.id AS subject, p.key, p.name, p.organisation_id,
-            b.person_id IS NOT NULL AS blocked
+            b.person_id IS NOT NULL OR p.deleted_at IS NOT NULL AS blocked,
+            p.deleted_at IS NOT NULL AS deleted
          FROM people p
          LEFT JOIN blocked_people b ON b.person_id = p.id
          ORDER BY p.name, p.key",
     )
     .fetch_all(&pool)
     .await?;
-    Ok(Json(json!({ "people": people })).into_response())
+    let deleted: Vec<String> = sqlx::query_scalar("SELECT id FROM deleted_organisations")
+        .fetch_all(&pool)
+        .await?;
+    Ok(Json(json!({ "people": people, "deleted_organisations": deleted })).into_response())
 }
 
 /// For the server of a product, which keeps a copy of them.
@@ -172,10 +178,12 @@ pub(crate) async fn set_theme(
         return Ok(answer);
     }
     let mut connection = pool.acquire().await?;
-    let is_known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people WHERE id = $1)")
-        .bind(&subject)
-        .fetch_one(&mut *connection)
-        .await?;
+    let is_known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM people WHERE id = $1 AND deleted_at IS NULL)",
+    )
+    .bind(&subject)
+    .fetch_one(&mut *connection)
+    .await?;
     if !is_known {
         return Err(ApiError::not_found(
             "There is no such person",

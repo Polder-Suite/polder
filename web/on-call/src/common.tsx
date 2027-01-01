@@ -29,7 +29,7 @@ export function useMembers(workspace: string | null | undefined): Person[] {
   const found = useData(useSession().can('people:read') ? path : null, (signal) =>
     api.all<Person>(path, { signal }),
   );
-  return found.data ?? [];
+  return (found.data ?? []).filter((person) => !person.deleted);
 }
 
 /** Says who is in a rota or policy and has left its workspace. */

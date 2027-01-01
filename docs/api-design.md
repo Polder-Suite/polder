@@ -103,8 +103,10 @@ Calls on Polder Hub:
 | `GET /v1/people/roles` | The role of everybody with an account: `{ "items": [{ "key", "role" }] }`. Needs `people:read` |
 | `PUT /v1/people/{key}/role` | `{ "role": "admin" }` or `"member"`, answers 204. A browser session with `accounts:write`. `last_account` for the last admin |
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
+| `GET /v1/account/deletion` | What deleting your account would do: `{ "organisations": [{ "name", "deleted", "needs_admin" }] }`. Needs a browser session. |
+| `POST /v1/account/delete` | Deletes your account. `{ "delete_organisations": [names] }` names those that the call above says are `deleted`; otherwise `deletion_changed`. `last_account` when one needs an admin first. Answers 204 and ends the session. Needs a browser session. |
 | `GET /v1/products` | Lists the products of this installation (`id`, `name`, `address`) |
-| `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `organisation_id`, `blocked`) |
+| `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `organisation_id`, `blocked`, `deleted`), and the ids of `deleted_organisations` |
 | `PUT /v1/suite/people/{subject}/theme` | For products, with `SUITE_SECRET`: keeps the `theme` that someone chose there |
 | `GET /v1/suite/workspaces` | For products, with `SUITE_SECRET`: the workspaces with `private` and members, the admins of every organisation, the chosen themes, and the `revision` of the answer |
 | `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
@@ -147,7 +149,20 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 - **A product keeps people who are not in Hub,** such as someone who is only on a schedule.
 - **When someone is blocked in Hub,** Hub ends their sessions and personal/agent tokens at once. Connected products check Hub every two minutes in the background and end their sessions and personal/agent tokens there too; service tokens keep working. If Hub is unreachable or returns an empty list, nothing changes.
 - **Outside identity managers** are planned in Polder Hub (see below).
-- **Removing a person** replaces their name with "Former colleague" in old timelines, so the history stays readable.
+- **`GET /v1/people` has `deleted`** for someone who deleted their account. They cannot be changed: `person_deleted`.
+
+### Deleting your account
+
+Someone deletes their own account in Hub. It cannot be undone. There is no export of their data yet.
+
+- **It is for the GitHub account,** so for every organisation that it is in.
+- **An organisation where nobody else has an account is deleted** with everything in it, in Hub and every product.
+- **In the others the work of the team stays.** The person is shown as "Deleted person". Their key becomes `deleted-person`, or `deleted-person-2` and so on, also in history and the audit log. Their email address, GitHub link, sessions, personal and agent tokens, theme, invitations they made and workspace memberships are removed. Service tokens belong to their workspace and keep working.
+- **Text that people typed is not changed,** such as a name in a page, a comment or a title. The name of an organisation stays too.
+- **The only admin of an organisation with others** makes someone else an admin first.
+- **Nobody is paged for them.** Their place in a rotation or escalation policy stays, and their turn goes to the next step.
+- **Products follow within about two minutes,** when they ask Hub, and later when Hub cannot be reached. Until then they still accept the person's sessions and tokens there. A product only knows who is who for people that came from Hub.
+- **A kept answer for an `Idempotency-Key`** that named them is not given again: `answer_not_available`.
 
 ### Identity provider
 

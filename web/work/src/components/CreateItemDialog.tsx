@@ -144,7 +144,7 @@ export function CreateItemDialog({ projects, current, onClose }: {
             <option value="">Nobody yet</option>
             <option value={me.key}>Me</option>
             {people
-              .filter((person) => person.key !== me.key)
+              .filter((person) => person.key !== me.key && !person.deleted)
               .map((person) => (
                 <option key={person.key} value={person.key}>
                   {person.name}
