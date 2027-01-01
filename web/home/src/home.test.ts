@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import page from '../index.html?raw';
 import { isNewPush, nextStop } from './glide';
 import { startBar, startLinks } from './navigation';
-import { showGitHubLinks, showHubLinks } from './page';
+import { showGitHubLinks, showHubLinks, showRailwayLink } from './page';
 
 beforeEach(() => {
   document.body.innerHTML = new DOMParser().parseFromString(page, 'text/html').body.innerHTML;
@@ -28,6 +28,14 @@ test('GitHub links appear with an address', () => {
   const links = screen.getAllByRole('link', { name: /GitHub/ });
   expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(3).fill('https://git.example/polder'));
   expect(screen.getAllByRole('link', { name: 'See the prices' }).length).toBe(1);
+});
+
+test('the Railway button shows only with a template', () => {
+  showRailwayLink('');
+  expect(screen.queryByRole('link', { name: 'Deploy on Railway' })).toBeNull();
+  showRailwayLink('https://railway.example/new/template/abc');
+  const button = screen.getByRole('link', { name: 'Deploy on Railway' });
+  expect(button.getAttribute('href')).toBe('https://railway.example/new/template/abc');
 });
 
 test('sign-up stays hidden without a Hub', () => {

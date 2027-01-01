@@ -768,6 +768,9 @@ a {
 .host .fine {
   font-size: 15px;
 }
+.host .btn + .fine {
+  margin-top: 12px;
+}
 .host .r :focus-visible {
   outline-color: #fff;
 }

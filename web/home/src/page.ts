@@ -15,6 +15,14 @@ export function showGitHubLinks(address: string) {
   document.querySelector('.btn.alt')?.remove();
 }
 
+/** The button that starts your own copy is hidden until there is a template. */
+export function showRailwayLink(address: string) {
+  if (!address) return;
+  const part = element('railway');
+  part.querySelector('a')?.setAttribute('href', address);
+  part.hidden = false;
+}
+
 /** Sign-up and sign-in are hidden until there is an address of a Polder Hub. */
 export function showHubLinks(address: string) {
   const hub = address.replace(/\/+$/, '');
