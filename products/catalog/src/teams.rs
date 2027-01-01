@@ -1,48 +1,54 @@
+//! Teams, which own items. They are of the whole organisation and in no workspace.
+
 use axum::{
-    Json,
+    Json, Router,
     extract::{Path, State},
     http::HeaderMap,
     response::IntoResponse,
+    routing::{get, put},
 };
 use polder_core::{
     audit,
     auth::Actor,
+    domain::{Key, Name},
     error::ApiError,
-    http::{Body, check_key, check_version, etag},
+    http::{Body, check_version, etag},
     people::check_people,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+
+pub fn routes() -> Router<PgPool> {
+    Router::new()
+        .route("/teams", get(list))
+        .route("/teams/{key}", put(save))
+}
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Team {
-    key: String,
-    name: String,
+struct Team {
+    key: Key,
+    name: Name,
+    /// The keys of people who exist.
     members: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NewTeam {
+struct NewTeam {
     name: String,
     /// The keys of people.
     #[serde(default)]
     members: Vec<String>,
 }
 
-pub async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
+async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
     actor.require("teams:read")?;
-    let teams: Vec<Team> = sqlx::query_as(
-        "SELECT key, name, members FROM teams WHERE organisation_id = $1 ORDER BY key",
-    )
-    .bind(&actor.organisation_id)
-    .fetch_all(&pool)
-    .await?;
+    let teams = select(&pool, &actor.organisation_id).await?;
     Ok(Json(json!({ "items": teams, "next_cursor": null })))
 }
 
-pub async fn put(
+async fn save(
     State(pool): State<PgPool>,
     actor: Actor,
     Path(key): Path<String>,
@@ -52,42 +58,85 @@ pub async fn put(
     actor.require("teams:write")?;
     // The team decides who gets paged.
     actor.refuse_agent()?;
-    check_key("team", &key)?;
+    let key = Key::parse("team", &key)?;
+    let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;
-    check_people(&mut transaction, &actor.organisation_id, &new.members).await?;
-    let current: Option<i32> = sqlx::query_scalar(
-        "SELECT version FROM teams WHERE organisation_id = $1 AND key = $2 FOR UPDATE",
-    )
-    .bind(&actor.organisation_id)
-    .bind(&key)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    check_people(&mut transaction, organisation, &new.members).await?;
+    let current = lock_version(&mut transaction, organisation, &key).await?;
     check_version(&headers, current)?;
-    let version: i32 = sqlx::query_scalar(
-        "INSERT INTO teams AS t (organisation_id, key, name, members) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (organisation_id, key) DO UPDATE
-         SET name = excluded.name, members = excluded.members, version = t.version + 1
-         RETURNING version",
-    )
-    .bind(&actor.organisation_id)
-    .bind(&key)
-    .bind(&new.name)
-    .bind(&new.members)
-    .fetch_one(&mut *transaction)
-    .await?;
     let team = Team {
         key,
-        name: new.name,
+        name: Name::parse("name", &new.name)?,
         members: new.members,
     };
+    let version = upsert(&mut transaction, organisation, &team).await?;
     audit::record(
         &mut transaction,
         &actor,
         "team.saved",
-        &team.key,
+        team.key.as_str(),
         json!(team),
     )
     .await?;
     transaction.commit().await?;
     Ok((etag(version), Json(team)))
+}
+
+async fn select(pool: &PgPool, organisation_id: &str) -> Result<Vec<Team>, sqlx::Error> {
+    sqlx::query_as("SELECT key, name, members FROM teams WHERE organisation_id = $1 ORDER BY key")
+        .bind(organisation_id)
+        .fetch_all(pool)
+        .await
+}
+
+/// `None` for a new team. Nobody else can change the team until the transaction ends.
+async fn lock_version(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    key: &Key,
+) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT version FROM teams WHERE organisation_id = $1 AND key = $2 FOR UPDATE",
+    )
+    .bind(organisation_id)
+    .bind(key)
+    .fetch_optional(connection)
+    .await
+}
+
+/// Returns the new version. Ask [`check_people`] about the members first.
+async fn upsert(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    team: &Team,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO teams AS t (organisation_id, key, name, members) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (organisation_id, key) DO UPDATE
+         SET name = excluded.name, members = excluded.members, version = t.version + 1
+         RETURNING version",
+    )
+    .bind(organisation_id)
+    .bind(&team.key)
+    .bind(&team.name)
+    .bind(&team.members)
+    .fetch_one(connection)
+    .await
+}
+
+/// Those of `keys` that are no team, sorted.
+pub async fn unknown(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    keys: &[&str],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT asked FROM unnest($2::text[]) AS asked
+         WHERE NOT EXISTS (SELECT 1 FROM teams WHERE organisation_id = $1 AND key = asked)
+         ORDER BY asked",
+    )
+    .bind(organisation_id)
+    .bind(keys)
+    .fetch_all(connection)
+    .await
 }
