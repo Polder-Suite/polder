@@ -1,13 +1,66 @@
 //! The rules for project keys and statuses.
 
+use std::fmt::{self, Display};
+
+use polder_core::domain::{Invalid, Text};
 use serde::{Deserialize, Serialize};
 
-pub const MAX_STATUSES: usize = 30;
-const MAX_NAME: usize = 50;
+pub(super) const MAX_STATUSES: usize = 30;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Like `polder_core::domain::Name`, which words its errors in another way.
+pub(super) type ProjectName = Text<100>;
+pub(crate) type StatusName = Text<50>;
+
+/// 2 to 10 capitals and digits, starting with a letter, such as `PAY`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(transparent)]
+#[sqlx(transparent)]
+pub(crate) struct ProjectKey(String);
+
+impl ProjectKey {
+    pub fn parse(key: &str) -> Result<Self, Invalid> {
+        let valid = (2..=10).contains(&key.len())
+            && key.starts_with(|c: char| c.is_ascii_uppercase())
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+        if valid {
+            Ok(Self(key.to_owned()))
+        } else {
+            Err(Invalid::new(
+                format!("{key:?} is not a valid key for a project"),
+                "Use 2 to 10 capitals and digits, starting with a letter, for example PAY",
+            ))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Display for ProjectKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The id of a status that exists. Only the database gives one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(transparent)]
+#[sqlx(transparent)]
+pub(crate) struct StatusId(String);
+
+impl StatusId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
-pub enum Group {
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub(crate) enum Group {
     Todo,
     Doing,
     Done,
@@ -26,55 +79,38 @@ impl Group {
 }
 
 /// The statuses of a new project.
-pub const DEFAULTS: [(&str, Group); 4] = [
+pub(super) const DEFAULTS: [(&str, Group); 4] = [
     ("To do", Group::Todo),
     ("In progress", Group::Doing),
     ("In review", Group::Doing),
     ("Done", Group::Done),
 ];
 
-/// 2 to 10 capitals and digits, starting with a letter.
-pub fn is_project_key(key: &str) -> bool {
-    (2..=10).contains(&key.len())
-        && key.starts_with(|c: char| c.is_ascii_uppercase())
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-}
-
-/// Splits `PAY-151` in `PAY` and 151. Only the exact form counts.
-pub fn parse_item_key(key: &str) -> Option<(&str, i32)> {
-    let (project, digits) = key.split_once('-')?;
-    let number: i32 = digits.parse().ok()?;
-    (is_project_key(project) && number > 0 && digits == number.to_string())
-        .then_some((project, number))
-}
-
-pub struct Existing {
-    pub id: String,
-    pub name: String,
+pub(super) struct Existing {
+    pub id: StatusId,
+    pub name: StatusName,
     pub has_items: bool,
 }
 
 /// A status as it is asked for. Without an id it is a new one.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Wanted {
+pub(super) struct Wanted {
     pub id: Option<String>,
     pub name: String,
     pub group: Group,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Planned {
+pub(super) struct Planned {
     /// Empty for a new status.
-    pub id: Option<String>,
-    pub name: String,
+    pub id: Option<StatusId>,
+    pub name: StatusName,
     pub group: Group,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Refusal {
+pub(super) enum Refusal {
     TooMany,
     BadName(String),
     DoubleName(String),
@@ -86,10 +122,10 @@ pub enum Refusal {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Plan {
+pub(super) struct Plan {
     /// In the order they are asked for.
     pub statuses: Vec<Planned>,
-    pub removed: Vec<String>,
+    pub removed: Vec<StatusId>,
 }
 
 /// What to do to get from the current statuses to the wanted ones.
@@ -97,41 +133,40 @@ pub struct Plan {
 /// An entry with an id is that status, so another name renames it. An entry
 /// without an id is a current status with that name, if no entry claims it by
 /// id, and otherwise a new one.
-pub fn plan(existing: &[Existing], wanted: &[Wanted]) -> Result<Plan, Refusal> {
+pub(super) fn plan(existing: &[Existing], wanted: &[Wanted]) -> Result<Plan, Refusal> {
     if wanted.len() > MAX_STATUSES {
         return Err(Refusal::TooMany);
     }
-    let mut claimed: Vec<&str> = Vec::new();
+    let with_id = |id: &str| existing.iter().find(|status| status.id.as_str() == id);
+    let mut claimed: Vec<&StatusId> = Vec::new();
     for id in wanted.iter().filter_map(|status| status.id.as_deref()) {
-        if !existing.iter().any(|status| status.id == id) {
+        let Some(status) = with_id(id) else {
             return Err(Refusal::UnknownId(id.to_owned()));
-        }
-        if claimed.contains(&id) {
+        };
+        if claimed.contains(&&status.id) {
             return Err(Refusal::DoubleId(id.to_owned()));
         }
-        claimed.push(id);
+        claimed.push(&status.id);
     }
     let mut names: Vec<String> = Vec::new();
     let mut statuses = Vec::new();
     for status in wanted {
-        let name = status.name.trim();
-        if name.is_empty() || name.chars().count() > MAX_NAME {
-            return Err(Refusal::BadName(status.name.clone()));
-        }
-        let lower = name.to_lowercase();
+        let name = StatusName::parse("name", &status.name)
+            .map_err(|_| Refusal::BadName(status.name.clone()))?;
+        let lower = name.as_str().to_lowercase();
         if names.contains(&lower) {
-            return Err(Refusal::DoubleName(name.to_owned()));
+            return Err(Refusal::DoubleName(name.into_string()));
         }
-        let id = status.id.clone().or_else(|| {
-            existing
-                .iter()
-                .find(|old| old.name.to_lowercase() == lower && !claimed.contains(&old.id.as_str()))
-                .map(|old| old.id.clone())
-        });
+        let old = match &status.id {
+            Some(id) => with_id(id),
+            None => existing.iter().find(|old| {
+                old.name.as_str().to_lowercase() == lower && !claimed.contains(&&old.id)
+            }),
+        };
         names.push(lower);
         statuses.push(Planned {
-            id,
-            name: name.to_owned(),
+            id: old.map(|old| old.id.clone()),
+            name,
             group: status.group,
         });
     }
@@ -146,13 +181,13 @@ pub fn plan(existing: &[Existing], wanted: &[Wanted]) -> Result<Plan, Refusal> {
         .filter(|old| {
             !statuses
                 .iter()
-                .any(|status| status.id.as_deref() == Some(old.id.as_str()))
+                .any(|status| status.id.as_ref() == Some(&old.id))
         })
         .collect();
     let in_use: Vec<String> = removed
         .iter()
         .filter(|old| old.has_items)
-        .map(|old| old.name.clone())
+        .map(|old| old.name.to_string())
         .collect();
     if !in_use.is_empty() {
         return Err(Refusal::InUse(in_use));
@@ -174,8 +209,8 @@ mod tests {
             ("c", "Done", false),
         ]
         .map(|(id, name, has_items)| Existing {
-            id: id.to_owned(),
-            name: name.to_owned(),
+            id: StatusId(id.to_owned()),
+            name: StatusName::parse("name", name).unwrap(),
             has_items,
         })
         .into()
@@ -192,22 +227,10 @@ mod tests {
     #[test]
     fn keys_have_a_strict_form() {
         for key in ["PA", "PAY", "P2", "ABCDEFGHIJ"] {
-            assert!(is_project_key(key), "{key}");
+            assert_eq!(ProjectKey::parse(key).unwrap().as_str(), key);
         }
         for key in ["P", "pay", "2PAY", "PA-Y", "ABCDEFGHIJK", "", "PÄY"] {
-            assert!(!is_project_key(key), "{key}");
-        }
-        assert_eq!(parse_item_key("PAY-151"), Some(("PAY", 151)));
-        for key in [
-            "PAY-0",
-            "PAY-01",
-            "PAY-+1",
-            "PAY--1",
-            "PAY",
-            "pay-1",
-            "PAY-9999999999",
-        ] {
-            assert_eq!(parse_item_key(key), None, "{key}");
+            assert!(ProjectKey::parse(key).is_err(), "{key}");
         }
     }
 
@@ -222,9 +245,13 @@ mod tests {
             ],
         )
         .unwrap();
-        let ids: Vec<Option<&str>> = plan.statuses.iter().map(|s| s.id.as_deref()).collect();
+        let ids: Vec<Option<&str>> = plan
+            .statuses
+            .iter()
+            .map(|status| status.id.as_ref().map(StatusId::as_str))
+            .collect();
         assert_eq!(ids, [Some("a"), Some("b"), None]);
-        assert_eq!(plan.removed, ["c"]);
+        assert_eq!(plan.removed, [StatusId("c".to_owned())]);
     }
 
     #[test]
@@ -240,7 +267,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.statuses[0].id, None);
-        assert_eq!(plan.statuses[1].id.as_deref(), Some("b"));
+        assert_eq!(plan.statuses[1].id, Some(StatusId("b".to_owned())));
     }
 
     #[test]
