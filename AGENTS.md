@@ -4,7 +4,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 
 ## Layout
 
-- `crates/polder-core`: shared library. The server and command line of every product, tokens and permissions, sign-in and sessions, serving the screens, people, errors, idempotency, audit log, MCP, configuration, database, logging. Its migrations use versions below 1000.
+- `crates/polder-core`: shared library. The server and command line of every product, tokens and permissions, sign-in and sessions, serving the screens, people, checked values (`domain.rs`), errors, idempotency, audit log, MCP, configuration, database, logging. Its migrations use versions below 1000.
 - `crates/polder-testing`: helpers for the integration tests of the products.
 - `products/<name>`: one binary and one database per product.
 - `products/suite`: `polder-suite`, one binary that runs every product under one address, Hub at the root and the others under `/on-call`, `/catalog`, `/work` and `/docs`. Each keeps its own database.
@@ -44,6 +44,9 @@ If you run `cargo` directly, load `.env` yourself. Only `just` does it for you.
 - Who may see and change which workspace is decided in `crates/polder-core/src/access.rs`. Every query on something that is in a workspace filters on it, every write checks it, and something hidden answers like something that does not exist. A new route or tool gets a case in the `tests/access.rs` of its product.
 - A product must work without the other products. It needs Polder Hub for signing in, and nothing else may wait for Hub.
 - Escalation logic is pure functions: no database and no real clock.
+- Code is split by feature, and not by layer. A feature is a folder in `src` of its product with `domain.rs` (the values and rules, without database, clock or HTTP), `store.rs` (the queries), `http.rs` (the routes) and `tools.rs` (its MCP tools). `mod.rs` says what other features may use. A small feature can be one file. `crates/polder-core/src/people` is the example.
+- Text from outside becomes a value of `polder_core::domain`, or of the feature's own `domain.rs`, in the handler or tool. Functions below that take the value and not a `&str`. A value is private inside and only its `parse` makes one.
+- A function that writes in a workspace takes a `ChangeableWorkspace`, which only the access check makes.
 
 ## Code
 

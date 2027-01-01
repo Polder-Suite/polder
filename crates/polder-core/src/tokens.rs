@@ -196,7 +196,7 @@ async fn make(
     // Otherwise a stolen token could make one that lives on after it is revoked.
     actor.require_session("Only a person who is signed in can make a token")?;
     let person = actor.person()?;
-    let name = check_name("name", &new.name)?;
+    let name = &check_name("name", &new.name)?;
     let days = days(new.expires_in_days)?;
     let mut names = new.permissions;
     names.sort();

@@ -6,7 +6,10 @@ use axum::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::error::ApiError;
+use crate::{
+    domain::{Key, Name},
+    error::ApiError,
+};
 
 pub struct Body<T>(pub T);
 
@@ -42,33 +45,15 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for Query<T> {
     }
 }
 
-/// Keys in a path become part of links and commands, so their form is strict.
+/// [`Key::parse`] for code that still works with text.
 pub fn check_key(what: &str, key: &str) -> Result<(), ApiError> {
-    let valid = (1..=64).contains(&key.len())
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
-    if valid {
-        Ok(())
-    } else {
-        Err(ApiError::invalid(
-            format!("{key:?} is not a valid key for a {what}"),
-            "Use 1 to 64 lowercase letters, digits, hyphens or underscores",
-        ))
-    }
+    Key::parse(what, key)?;
+    Ok(())
 }
 
-/// Returns the name without spaces around it.
-pub fn check_name<'a>(what: &str, name: &'a str) -> Result<&'a str, ApiError> {
-    let name = name.trim();
-    if (1..=100).contains(&name.chars().count()) {
-        Ok(name)
-    } else {
-        Err(ApiError::invalid(
-            format!("The {what} is empty or too long"),
-            "Use 1 to 100 characters",
-        ))
-    }
+/// [`Name::parse`] for code that still works with text.
+pub fn check_name(what: &str, name: &str) -> Result<String, ApiError> {
+    Ok(Name::parse(what, name)?.into_string())
 }
 
 pub fn etag(version: i32) -> [(header::HeaderName, String); 1] {

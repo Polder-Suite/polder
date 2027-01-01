@@ -1,30 +1,18 @@
-//! The people in an organisation.
+//! The queries on people. What is saved comes from [`super::domain`].
 
-use crate::{
-    access, audit,
-    auth::Actor,
-    error::ApiError,
-    http::{Body, Query, check_key},
-    id, workspaces,
-};
-use axum::{
-    Json, Router,
-    extract::{Path, State},
-    routing::{get, put as put_route},
-};
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
 
-pub(crate) fn routes() -> Router<PgPool> {
-    Router::new()
-        .route("/people", get(list))
-        .route("/people/{key}", put_route(put))
-}
+use super::domain::Details;
+use crate::{
+    domain::{Key, Name},
+    error::ApiError,
+    id,
+};
 
 #[derive(Serialize, sqlx::FromRow)]
-struct Person {
+pub(super) struct Person {
     id: String,
     key: String,
     name: String,
@@ -32,7 +20,7 @@ struct Person {
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-struct ListedPerson {
+pub(super) struct ListedPerson {
     #[serde(flatten)]
     #[sqlx(flatten)]
     person: Person,
@@ -46,34 +34,13 @@ struct ListedPerson {
     deleted: bool,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct NewPerson {
-    name: String,
-    email: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Filter {
-    /// Only those who can be given work in this workspace.
-    workspace: Option<String>,
-}
-
-async fn list(
-    State(pool): State<PgPool>,
-    actor: Actor,
-    Query(filter): Query<Filter>,
-) -> Result<Json<Value>, ApiError> {
-    actor.require("people:read")?;
-    let only = match filter.workspace.as_deref() {
-        Some(key) => {
-            let mut connection = pool.acquire().await?;
-            let workspace = workspaces::find(&mut connection, &actor, key).await?;
-            access::members_of(&mut connection, &actor.organisation_id, &workspace.id).await?
-        }
-        None => None,
-    };
-    let people: Vec<ListedPerson> = sqlx::query_as(
+/// By key. `only` are the keys to keep, or everybody when there are none.
+pub(super) async fn list(
+    pool: &PgPool,
+    organisation_id: &str,
+    only: Option<&[String]>,
+) -> Result<Vec<ListedPerson>, sqlx::Error> {
+    sqlx::query_as(
         "SELECT p.id, p.key, p.name, p.email, l.expires_at AS link_expires_at,
             CASE WHEN a.person_id IS NOT NULL THEN 'active'
                  WHEN l.person_id IS NOT NULL THEN 'invited'
@@ -86,27 +53,20 @@ async fn list(
          WHERE p.organisation_id = $1 AND ($2::text[] IS NULL OR p.key = ANY ($2))
          ORDER BY p.key",
     )
-    .bind(&actor.organisation_id)
-    .bind(&only)
-    .fetch_all(&pool)
-    .await?;
-    Ok(Json(json!({ "items": people, "next_cursor": null })))
+    .bind(organisation_id)
+    .bind(only)
+    .fetch_all(pool)
+    .await
 }
 
-async fn put(
-    State(pool): State<PgPool>,
-    actor: Actor,
-    Path(key): Path<String>,
-    Body(new): Body<NewPerson>,
-) -> Result<Json<Person>, ApiError> {
-    actor.require("people:write")?;
-    actor.refuse_agent()?;
-    check_key("person", &key)?;
-    if new.name.trim().is_empty() {
-        return Err(ApiError::invalid("The name is empty", "Send a name"));
-    }
-    let mut transaction = pool.begin().await?;
-    let person: Option<Person> = sqlx::query_as(
+/// Adds or changes someone. Nothing for someone who deleted their account.
+pub(super) async fn save(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    key: &Key,
+    details: &Details,
+) -> Result<Option<Person>, sqlx::Error> {
+    sqlx::query_as(
         "INSERT INTO people AS p (id, organisation_id, key, name, email)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (organisation_id, key)
@@ -114,22 +74,12 @@ async fn put(
          RETURNING id, key, name, email",
     )
     .bind(id::new("per"))
-    .bind(&actor.organisation_id)
-    .bind(&key)
-    .bind(new.name.trim())
-    .bind(&new.email)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let person = person.ok_or_else(|| {
-        ApiError::conflict(
-            "person_deleted",
-            "This person deleted their account",
-            "Add someone else under another key",
-        )
-    })?;
-    audit::record(&mut transaction, &actor, "person.saved", &key, json!(new)).await?;
-    transaction.commit().await?;
-    Ok(Json(person))
+    .bind(organisation_id)
+    .bind(key)
+    .bind(&details.name)
+    .bind(&details.email)
+    .fetch_optional(connection)
+    .await
 }
 
 /// Whether the person with this key deleted their account.
@@ -189,13 +139,13 @@ pub async fn ensure_person(
 pub(crate) async fn add_with_free_key(
     connection: &mut PgConnection,
     organisation_id: &str,
-    wanted: &str,
-    name: &str,
+    wanted: &Key,
+    name: &Name,
 ) -> Result<(String, String), ApiError> {
     let person_id = id::new("per");
     for number in 1..10_000 {
         let key = match number {
-            1 => wanted.to_owned(),
+            1 => wanted.to_string(),
             _ => format!("{wanted}-{number}"),
         };
         let added = sqlx::query(

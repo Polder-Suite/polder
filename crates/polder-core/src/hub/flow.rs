@@ -24,6 +24,7 @@ use crate::{
     accounts::{self, Permissions},
     audit,
     auth::{self, Actor},
+    domain::{Key, Name},
     error::ApiError,
     http::Body,
     id, people,
@@ -257,8 +258,11 @@ async fn add_account(
     who: &Who,
     permissions: &Permissions,
 ) -> Result<(String, String), ApiError> {
+    let wanted = Key::parse("person", &who.login)
+        .map_err(|invalid| Failure::unexpected(invalid).into_error())?;
+    let name = Name::shortened(&who.name, &wanted);
     let (person_id, key) =
-        people::add_with_free_key(connection, organisation_id, &who.login, &who.name).await?;
+        people::add_with_free_key(connection, organisation_id, &wanted, &name).await?;
     sqlx::query("INSERT INTO local_accounts (person_id, permissions) VALUES ($1, $2)")
         .bind(&person_id)
         .bind(permissions)

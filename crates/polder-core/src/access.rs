@@ -80,6 +80,27 @@ impl Actor {
             Err(not_a_member())
         }
     }
+
+    /// [`Actor::require_change`], with the proof that it was asked.
+    pub fn changeable_workspace(
+        &self,
+        workspace_id: Option<&str>,
+    ) -> Result<ChangeableWorkspace, ApiError> {
+        self.require_change(workspace_id)?;
+        Ok(ChangeableWorkspace(workspace_id.map(str::to_owned)))
+    }
+}
+
+/// A workspace that the actor may change. Only [`Actor::changeable_workspace`] makes one,
+/// so a function that writes and asks for it cannot be called without the check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeableWorkspace(Option<String>);
+
+impl ChangeableWorkspace {
+    /// `None` is for what is in no workspace.
+    pub fn id(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
 }
 
 fn within(ids: Option<&[String]>, workspace_id: Option<&str>) -> bool {
@@ -250,4 +271,33 @@ pub(crate) async fn administers(
     .bind(person_key)
     .fetch_all(connection)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_workspace_that_may_be_changed_gives_the_proof() {
+        let actor = Actor {
+            access: Access::Only {
+                read: vec!["wsk_1".to_owned(), "wsk_2".to_owned()],
+                change: vec!["wsk_1".to_owned()],
+            },
+            organisation_id: "org_1".to_owned(),
+            token_id: "tok_1".to_owned(),
+            kind: ActorKind::Person,
+            person_key: Some("noor".to_owned()),
+            permissions: Vec::new(),
+            is_session: false,
+            role: Some(Role::Member),
+        };
+        let proof = actor.changeable_workspace(Some("wsk_1")).unwrap();
+        assert_eq!(proof.id(), Some("wsk_1"));
+        assert_eq!(actor.changeable_workspace(None).unwrap().id(), None);
+        for id in ["wsk_2", "wsk_3"] {
+            let error = actor.changeable_workspace(Some(id)).unwrap_err();
+            assert_eq!(error.code, "not_a_member");
+        }
+    }
 }

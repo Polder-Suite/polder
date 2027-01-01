@@ -123,7 +123,7 @@ async fn save(
     Body(new): Body<NewWorkspace>,
 ) -> Result<Json<Value>, ApiError> {
     check_key("workspace", &key)?;
-    let name = check_name("name", &new.name)?;
+    let name = &check_name("name", &new.name)?;
     let mut transaction = if actor.require(MANAGE).is_ok() {
         begin_managing(&pool, &actor, sign_in.product).await?.0
     } else {

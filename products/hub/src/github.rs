@@ -296,7 +296,7 @@ async fn make_organisation(
         return Err(terms::not_accepted());
     }
     // Before the flow is used up, so that a wrong name can be corrected.
-    let name = check_name("organisation", &asked.organisation)?;
+    let name = &check_name("organisation", &asked.organisation)?;
     let flow = match Flow::take(&pool, &sign_in, &headers, NAMING, &asked.state).await? {
         Ok(flow) => flow,
         Err(refusal) => return Ok(refusal),
