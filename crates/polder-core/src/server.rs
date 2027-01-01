@@ -21,8 +21,9 @@ use crate::{
     auth::{self, Actor, ActorKind, NewToken, create_token},
     config::{Config, SuiteSecret},
     database,
+    domain::{Key, Name},
     erasure::Erasure,
-    error, http, hub, idempotency, logging,
+    error, hub, idempotency, logging,
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
@@ -371,13 +372,13 @@ async fn make_token(
             usage(product, program)
         );
     }
+    let organisation = Name::parse("organisation", organisation)?;
     let mut transaction = pool.begin().await?;
-    let organisation_id = people::ensure_organisation(&mut transaction, organisation).await?;
+    let organisation_id = people::ensure_organisation(&mut transaction, &organisation).await?;
     let person_key = (kind != ActorKind::Service).then_some(name);
     if let Some(key) = person_key {
-        http::check_key("person", key)
-            .map_err(|error| anyhow::anyhow!("{}. {}", error.title, error.fix))?;
-        people::ensure_person(&mut transaction, &organisation_id, key).await?;
+        let person = Key::parse("person", key)?;
+        people::ensure_person(&mut transaction, &organisation_id, &person).await?;
         if people::is_deleted(&mut transaction, &organisation_id, key).await? {
             bail!("{key} deleted their account. Use another key");
         }

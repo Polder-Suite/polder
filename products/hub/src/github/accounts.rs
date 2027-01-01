@@ -237,8 +237,8 @@ async fn add_administrator(
     action: &str,
 ) -> Result<Entered, ApiError> {
     let (key, name) = (who.login.key()?, who.name()?);
-    let organisation_id = people::ensure_organisation(connection, organisation.as_str()).await?;
-    people::ensure_person(connection, &organisation_id, key.as_str()).await?;
+    let organisation_id = people::ensure_organisation(connection, organisation).await?;
+    people::ensure_person(connection, &organisation_id, &key).await?;
     let person_id = store::save_name(connection, &organisation_id, &key, &name).await?;
     store::add_administrator(connection, &person_id).await?;
     workspaces::add_admin_of_all(connection, &organisation_id, &person_id).await?;

@@ -58,6 +58,11 @@ async fn what_was_too_long_before_the_limits_is_made_to_fit(pool: PgPool) {
     site.sql(
         "ALTER TABLE people DROP CONSTRAINT people_name_length,
             DROP CONSTRAINT people_email_length;
+         ALTER TABLE organisations DROP CONSTRAINT organisations_name_length;
+         ALTER TABLE workspaces DROP CONSTRAINT workspaces_name_length;
+         INSERT INTO organisations (id, name) VALUES
+            ('org_long_1', repeat('o', 300) || '1'), ('org_long_2', repeat('o', 300) || '2');
+         UPDATE workspaces SET name = repeat('w', 300);
          UPDATE people SET name = repeat('é', 5000), email = repeat('x', 5000)
             WHERE key = 'eva';
          UPDATE people SET name = ' ' WHERE key = 'tom';",
@@ -72,4 +77,12 @@ async fn what_was_too_long_before_the_limits_is_made_to_fit(pool: PgPool) {
             .unwrap();
     let expected = ["é".repeat(100), "Noor de Vries".into(), "tom".into()];
     assert_eq!(people, expected.map(|name| (name, None)));
+    let longest: (i32, i32) = sqlx::query_as(
+        "SELECT (SELECT max(char_length(name)) FROM organisations),
+            (SELECT max(char_length(name)) FROM workspaces)",
+    )
+    .fetch_one(&site.pool)
+    .await
+    .unwrap();
+    assert_eq!(longest, (91, 100));
 }

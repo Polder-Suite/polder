@@ -101,7 +101,7 @@ pub(crate) async fn is_deleted(
 /// Returns the id of the organisation, and makes it when it is new.
 pub async fn ensure_organisation(
     connection: &mut PgConnection,
-    name: &str,
+    name: &Name,
 ) -> Result<String, sqlx::Error> {
     sqlx::query(
         "INSERT INTO organisations (id, name) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
@@ -120,7 +120,7 @@ pub async fn ensure_organisation(
 pub async fn ensure_person(
     connection: &mut PgConnection,
     organisation_id: &str,
-    key: &str,
+    key: &Key,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO people (id, organisation_id, key, name) VALUES ($1, $2, $3, $3)
