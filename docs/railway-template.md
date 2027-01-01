@@ -12,7 +12,8 @@ Make it from scratch under Workspace, Templates, New Template. Do not generate i
 
 | Setting | Value |
 | --- | --- |
-| Source | Docker image `ghcr.io/polder-suite/polder-suite:edge` |
+| Name | `Polder Suite`. It becomes part of the address. |
+| Source | Docker image `ghcr.io/polder-suite/polder-suite:latest`, the newest release |
 | Public networking | HTTP, port `4100` |
 | Healthcheck path | `/health` |
 | Icon | `https://raw.githubusercontent.com/Polder-Suite/polder/main/assets/icon.png` |
