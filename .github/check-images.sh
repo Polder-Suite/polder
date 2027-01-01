@@ -110,7 +110,7 @@ docker run --detach --name "$run-setup" --publish 127.0.0.1::4100 \
   "ghcr.io/polder-suite/polder-suite:$tag" >/dev/null
 address=$(address_of "$run-setup")
 if ! wait_for fetch "$address/health" ||
-  ! curl --silent --max-time 5 "$address/" | grep -q 'https://app.invalid/github'; then
+  ! curl --silent --max-time 5 "$address/?login=github&step=2" | grep -q 'https://app.invalid/github'; then
   docker logs "$run-setup" >&2
   exit 1
 fi

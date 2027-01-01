@@ -38,7 +38,7 @@ The [API design](docs/api-design.md) describes the calls and the choices behind 
 | Kubernetes | The [Helm chart](charts/polder-suite/README.md). Bring your own Postgres. |
 | A server with Docker | [One container](#run-everything-in-one-container) next to a Postgres. |
 
-Each one starts without a way to log in. Open its address: the page there shows what to set.
+Each one starts without a way to log in. Open its address: it asks how people log in, and shows what to set.
 
 ## Run everything in one container
 
@@ -69,7 +69,7 @@ volumes:
   postgres:
 ```
 
-Without a sign-in provider it starts too, and shows a page with the exact addresses to fill in there. The log shows the setup code for the first account. For others than yourself, put it behind https, set `PUBLIC_URL` to that address and use your own database password.
+Without a sign-in provider it starts too. It then asks how people log in, with GitHub, Google, Microsoft, GitLab or your own provider, and shows step by step what to set. The log shows the setup code for the first account. For others than yourself, put it behind https, set `PUBLIC_URL` to that address and use your own database password.
 
 | Setting | Meaning |
 | --- | --- |
@@ -149,7 +149,7 @@ To let anybody make an organisation, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_S
 
 ### OpenID Connect sign-in
 
-Hub works with a provider that has OpenID Connect discovery, such as Keycloak, Authentik, Google or Microsoft Entra ID. Make a client (also called an application) there:
+Hub works with a provider that has OpenID Connect discovery, such as Keycloak, Authentik, Google, GitLab or Microsoft Entra ID. Make a client (also called an application) there:
 
 - Type: web application with a client secret, using the authorization code flow
 - Redirect URL: `{PUBLIC_URL}/oidc`, such as `https://hub.acme.example/oidc`

@@ -48,16 +48,16 @@ Polder Suite is a free, open source set of tools for teams that build and run so
 
 ## About Hosting Polder Suite
 
-The template starts one program with every product, and one Postgres with a database for each product. People log in with GitHub:
+The template starts one program with every product, and one Postgres with a database for each product. People log in with GitHub, Google, Microsoft, GitLab or your own OpenID Connect provider:
 
 1. Deploy this template. There is nothing to fill in.
-2. Open the address of the Polder Suite service. The page shows how to make a GitHub OAuth app, with the addresses to copy.
-3. Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in the variables of the Polder Suite service, and deploy the change.
+2. Open the address of the Polder Suite service. It asks how people log in, and shows step by step what to do there, with the addresses to copy.
+3. Add the values that it shows to the variables of the Polder Suite service, and deploy the change.
 4. Open the address again. The setup code it asks for is in the deploy log of the Polder Suite service.
 
 After that, invite others on the People page.
 
-With your own domain, set `PUBLIC_URL` to it and change the two URLs of the OAuth app. To log in with an OpenID Connect provider instead, leave the two `GITHUB_` variables empty and set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. The redirect URL is your address with `/oidc` at the end.
+With your own domain, set `PUBLIC_URL` to it and change the addresses at your login provider too.
 
 Services on the free plan of Railway sleep when nobody uses them. On-call does not escalate while it sleeps.
 
@@ -72,7 +72,7 @@ The template does not make backups. Redeploy the service from its image to updat
 ## Dependencies for Polder Suite Hosting
 
 - Postgres, which is part of the template
-- A GitHub OAuth app or an OpenID Connect provider
+- An account at GitHub, Google, Microsoft, GitLab or another OpenID Connect provider
 
 ### Deployment Dependencies
 

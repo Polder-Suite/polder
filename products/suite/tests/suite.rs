@@ -184,7 +184,7 @@ fn without_provider(open_sign_up: bool) -> Suite {
 }
 
 #[tokio::test]
-async fn explains_how_to_set_a_provider_when_there_is_none() {
+async fn starts_without_a_provider_and_asks_for_one() {
     let mut suite = without_provider(false);
     let health = get(&suite.router, "/health").await;
     assert_eq!(health.status, StatusCode::OK);
@@ -194,24 +194,67 @@ async fn explains_how_to_set_a_provider_when_there_is_none() {
         ("GET", "/"),
         ("GET", "/docs/a/b"),
         ("POST", "/on-call/v1/events"),
+        // Steps that do not exist.
+        ("GET", "/?login=github&step=1"),
+        ("GET", "/?login=github&step=5"),
+        ("GET", "/?login=github&step=x"),
+        ("GET", "/?login=%3Cb%3E&step=2"),
+        ("GET", "/?login=%FF"),
     ] {
         let page = send(&suite.router, method, path, &[], json!({})).await;
         // Not a success, so that a script sees that its call did nothing.
         assert_eq!(page.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
-        for url in ["", "/github", "/oidc"] {
-            let shown = format!("<code>{PUBLIC_URL}{url}</code>");
-            assert!(page.text.contains(&shown), "{path}: {shown}");
-        }
-        assert!(page.text.contains("setup code"));
-        assert!(!page.text.contains("hunter2"));
-        assert!(!page.text.contains("{address}") && !page.text.contains("{next}"));
+        assert!(page.text.contains("How do people log in?"), "{path}");
+        assert!(page.text.contains(PUBLIC_URL), "{path}");
+        assert!(!page.text.contains("hunter2"), "{path}");
     }
     // It keeps running until it is restarted with a provider.
     let stopped = tokio::time::timeout(Duration::from_millis(50), suite.failed()).await;
     assert!(stopped.is_err());
+}
 
-    let open = get(&without_provider(true).router, "/").await;
-    assert!(!open.text.contains("setup code"));
+/// The address in the first link with this text.
+fn link(page: &str, text: &str) -> String {
+    let before = page.split(text).next().unwrap();
+    let address = before.rsplit("href=\"").next().unwrap();
+    address.split('"').next().unwrap().replace("&amp;", "&")
+}
+
+#[tokio::test]
+async fn every_way_to_log_in_can_be_clicked_through() {
+    let router = without_provider(false).router;
+    for (name, back, settings) in [
+        ("GitHub", "/github", "GITHUB_CLIENT_ID="),
+        (
+            "Google",
+            "/oidc",
+            "OIDC_ISSUER=https://accounts.google.com\n",
+        ),
+        ("Microsoft", "/oidc", "/v2.0\n"),
+        ("GitLab", "/oidc", "OIDC_ISSUER=https://gitlab.com\n"),
+        ("Your own login provider", "/oidc", "OIDC_ISSUER="),
+    ] {
+        let first = get(&router, "/").await.text;
+        let second = get(&router, &link(&first, &format!("<b>{name}</b>")))
+            .await
+            .text;
+        let address = format!("<code class=\"copy\">{PUBLIC_URL}{back}</code>");
+        assert!(second.contains(&address), "{name}: {second}");
+        let third = get(&router, &link(&second, "I have done this")).await.text;
+        assert!(third.contains(settings), "{name}: {third}");
+        let last = get(&router, &link(&third, "I have done this")).await.text;
+        assert!(last.contains("setup code"), "{name}: {last}");
+        assert_eq!(get(&router, &link(&last, "Check again")).await.text, last);
+        assert_eq!(get(&router, &link(&last, "Back")).await.text, third);
+        assert_eq!(get(&router, &link(&third, "Back")).await.text, second);
+        for page in [first, second, third, last] {
+            assert!(!page.contains("{address}") && !page.contains("{content}"));
+        }
+    }
+
+    let open = without_provider(true).router;
+    let last = get(&open, "/?login=github&step=4").await.text;
+    assert!(last.contains("make your organisation") && !last.contains("setup code"));
 }
 
 #[sqlx::test(migrations = false)]
