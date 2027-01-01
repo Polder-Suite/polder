@@ -13,14 +13,14 @@ export function MoreMenu({ children }: { children: ReactNode }) {
     <div className="pl-menu" ref={menu}>
       <Button
         variant="secondary"
+        icon="more"
+        label="More"
         aria-expanded={open}
         onClick={(event) => {
           button.current = event.currentTarget;
           setOpen(!open);
         }}
-      >
-        More
-      </Button>
+      />
       {/* Hidden and not removed, because the dialogs that these open are part of them. */}
       <div
         className="pl-menu__panel dc-more"

@@ -192,6 +192,10 @@ a.pl-key { color: var(--action-ink); }
 .pl-top { display: flex; align-items: center; gap: var(--space-3); min-height: 52px; padding: 0 var(--space-4); background: var(--canvas); border-bottom: 1px solid var(--border); }
 .pl-top__name { flex: 1; display: flex; align-items: center; gap: var(--space-2); font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
 .pl-top .pl-top__menu { display: none; }
+/* Keeps the person at the end when the header holds something that does not fill it. */
+.pl-top > .pl-menu:last-child { margin-left: auto; }
+/* A search field gets the room that the name does not need. */
+.pl-top:has(> [role="search"]) .pl-top__name { flex: none; }
 .pl-body { display: flex; flex: 1; align-items: stretch; }
 .pl-side { width: 232px; flex: none; background: var(--surface); }
 /* Stays on screen with the page, so that Settings is always at hand. */
@@ -257,12 +261,13 @@ a.pl-key { color: var(--action-ink); }
 .pl-unavailable { display: flex; flex-direction: column; gap: var(--space-1); text-align: center; color: var(--ink-muted); }
 
 @media (max-width: 720px) {
-  .pl-top .pl-top__menu { display: inline-flex; }
+  /* Lines up the lines of the icon, not the button around it, with the text below. */
+  .pl-top .pl-top__menu { display: inline-flex; margin-left: -7px; }
   .pl-body { flex-direction: column; }
   .pl-side { display: none; width: 100%; border-bottom: 1px solid var(--border); }
   .pl-side--open { display: block; }
   .pl-side__inner { position: static; height: auto; max-height: calc(100dvh - 53px); }
-  .pl-main { padding: var(--space-4); }
+  .pl-main { padding: var(--space-4); gap: var(--space-4); }
   .pl-field input, .pl-field .pl-select, .pl-field textarea { font-size: 16px; }
 }
 

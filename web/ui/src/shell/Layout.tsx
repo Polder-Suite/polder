@@ -39,6 +39,8 @@ export interface LayoutProps {
   product: Product;
   /** Such as `On-call`. */
   productName: string;
+  /** In the header, between the name of the product and the person. Such as a search field. */
+  header?: ComponentType;
   /** The main pages. */
   nav: NavItem[];
   /** What is in the product now, in the menu under the main pages. */
@@ -73,7 +75,7 @@ function isCurrent(item: NavItem, path: string, search: URLSearchParams) {
   return fits && (item.when?.(path, search) ?? true);
 }
 
-export function Layout({ product, productName, nav, menu: Menu, settings = [], routes, account = [] }: LayoutProps) {
+export function Layout({ product, productName, header: Header, nav, menu: Menu, settings = [], routes, account = [] }: LayoutProps) {
   const path = usePath();
   const search = useSearch();
   const session = useSession();
@@ -152,6 +154,7 @@ export function Layout({ product, productName, nav, menu: Menu, settings = [], r
           onClick={() => setMenuOpen(!menuOpen)}
         />
         <ProductMenu product={product} productName={productName} />
+        {Header && !workspaces.loading && <Header />}
         <PersonMenu pages={account.filter(isShown)} />
       </header>
       <div className="pl-body">

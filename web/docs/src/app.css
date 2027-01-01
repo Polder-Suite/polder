@@ -6,13 +6,20 @@
 .dc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .dc-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--space-3); align-items: start; }
 
-.dc-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: var(--space-3); }
 .dc-choose { max-width: 320px; }
-.dc-bar__search { flex: 1 1 220px; display: flex; align-items: flex-end; gap: var(--space-2); max-width: 360px; min-width: 0; margin-right: auto; }
-.dc-bar__search .pl-field { flex: 1; min-width: 0; }
+
+/* Search, in the header. The button is inside the field. */
+.dc-search { position: relative; flex: 1; min-width: 0; max-width: 360px; margin-left: auto; }
+.dc-search input { padding-right: 36px !important; }
 /* The placeholder says it. The label is still read out. */
-.dc-bar__search label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.dc-bar__search .pl-btn { min-height: 36px; width: 36px; }
+.dc-search label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dc-search input::-webkit-search-cancel-button { display: none; }
+.dc-search .pl-btn { position: absolute; right: 2px; bottom: 2px; }
+
+/* The button to make a page, which stays in the corner. */
+.dc-create { position: fixed; z-index: 5; right: var(--space-4); bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); width: 56px; height: 56px; padding: 0; border-radius: 50%; box-shadow: var(--shadow-overlay); }
+/* So that it does not cover the last lines. */
+.dc-content--create { padding-bottom: 72px; }
 
 .dc-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); }
 .dc-filters > .pl-field { flex: 1 1 220px; max-width: 360px; min-width: 0; }
@@ -38,8 +45,8 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 article > [role="status"]:empty { display: none; }
 
 /* Where a page is, what it is called and what can be done with it, in little height. */
-.dc-pagetop { display: flex; flex-direction: column; gap: var(--space-1); }
-.dc-title { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.dc-pagetop { display: flex; flex-direction: column; gap: var(--space-2); }
+.dc-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .dc-title h1 { min-width: 0; overflow-wrap: anywhere; }
 .dc-title__actions { display: flex; flex: none; gap: var(--space-2); }
 .dc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); font-size: 13px; color: var(--ink-muted); }
@@ -126,7 +133,6 @@ article > [role="status"]:empty { display: none; }
 @media (max-width: 720px) {
   .dc-tree .dc-tree__row a { min-height: 40px; padding-block: 10px; }
   .dc-tree__toggle { width: 32px; height: 40px; }
-  .dc-bar__search { flex: 1 1 200px; max-width: none; margin-right: 0; }
   .dc-filters > .pl-field { flex-basis: 100%; max-width: none; }
   .dc-filters > .pl-btn { margin-top: 0; }
 }
