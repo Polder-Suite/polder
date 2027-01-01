@@ -1,6 +1,10 @@
-/** The text as it is shown, editable. It reads and gives Markdown. */
+/**
+ * The text as it is shown, editable where it stands. It reads and gives Markdown.
+ * The buttons are in a bar that stays at the top, and `/` on a line opens a menu
+ * of what can be put there.
+ */
 import 'prosemirror-view/style/prosemirror.css';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toggleMark } from 'prosemirror-commands';
 import { history, redo, undo } from 'prosemirror-history';
 import { Slice, type Node } from 'prosemirror-model';
@@ -15,7 +19,8 @@ import {
   tableEditing,
 } from 'prosemirror-tables';
 import { EditorView, type NodeView } from 'prosemirror-view';
-import { Button, Dialog, TextField } from '@polder/ui';
+import { Button, Dialog, Icon, Select, TextField } from '@polder/ui';
+import { hint, slashAt, toStyle, type Block } from '../editor/blocks';
 import {
   insertDivider,
   insertTable,
@@ -24,12 +29,12 @@ import {
   listKind,
   markActive,
   toggleCodeBlock,
-  toggleHeading,
   toggleList,
   toggleQuote,
   typing,
 } from '../editor/commands';
 import { readMarkdown, schema, toMarkdown, type Read } from '../editor/format';
+import { ToolIcon } from './ToolIcon';
 
 /** There is always a line to type on below the last block. Empty, it is not saved. */
 const lastLine = () =>
@@ -44,7 +49,7 @@ const lastLine = () =>
 function stateFor(read: Read) {
   const state = EditorState.create({
     doc: read.doc,
-    plugins: [typing(), ...keys(), history(), tableEditing(), lastLine()],
+    plugins: [typing(), ...keys(), history(), tableEditing(), lastLine(), hint()],
   });
   if (state.doc.lastChild?.type === schema.nodes.paragraph) return state;
   return state.apply(state.tr.insert(state.doc.content.size, schema.nodes.paragraph.create()).setMeta('addToHistory', false));
@@ -92,12 +97,27 @@ interface LinkDraft {
   exists: boolean;
 }
 
-export function RichText({ label, value, onChange }: {
+interface Slash {
+  from: number;
+  to: number;
+  blocks: Block[];
+  active: number;
+  top: number;
+  left: number;
+}
+
+export function RichText({ label, value, onChange, actions, children, autoFocus }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  /** At the end of the bar, such as Save. */
+  actions?: ReactNode;
+  /** Between the bar and the text, such as the title. */
+  children?: ReactNode;
+  autoFocus?: boolean;
 }) {
   const id = useId();
+  const menuId = useId();
   const mount = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(undefined);
   const read = useRef<Read>(undefined);
@@ -107,6 +127,56 @@ export function RichText({ label, value, onChange }: {
   report.current = onChange;
   const [state, setState] = useState<EditorState>();
   const [link, setLink] = useState<LinkDraft>();
+  const [slash, setSlash] = useState<Slash>();
+  // The same for the keys, which the editor handles outside React.
+  const menu = useRef<Slash>(undefined);
+  const first = useRef(autoFocus);
+
+  function showMenu(next: Slash | undefined) {
+    menu.current = next;
+    setSlash(next);
+  }
+
+  function insert(block: Block) {
+    const editor = view.current!;
+    const open = menu.current!;
+    showMenu(undefined);
+    editor.dispatch(editor.state.tr.delete(open.from, open.to));
+    block.run(editor.state, editor.dispatch, editor);
+    editor.focus();
+  }
+
+  /** Opens by typing, and stays only while the cursor is behind the `/`. */
+  function follow(editor: EditorView, typed: boolean) {
+    const found = (typed || menu.current) && slashAt(editor.state);
+    if (!found) return showMenu(undefined);
+    let at = { top: 0, left: 0 };
+    try {
+      const cursor = editor.coordsAtPos(found.from);
+      const box = mount.current!.getBoundingClientRect();
+      at = { top: cursor.bottom - box.top + 4, left: Math.max(0, Math.min(cursor.left - box.left, box.width - 220)) };
+    } catch {
+      // Without a layout there is no place to measure, and the menu is at the start.
+    }
+    const active = menu.current?.from === found.from ? Math.min(menu.current.active, found.blocks.length - 1) : 0;
+    showMenu({ ...found, ...at, active });
+  }
+
+  function menuKey(event: KeyboardEvent) {
+    const open = menu.current;
+    if (!open) return false;
+    const count = open.blocks.length;
+    if (event.key === 'ArrowDown') showMenu({ ...open, active: (open.active + 1) % count });
+    else if (event.key === 'ArrowUp') showMenu({ ...open, active: (open.active + count - 1) % count });
+    else if (event.key === 'Enter' || event.key === 'Tab') insert(open.blocks[open.active]!);
+    else if (event.key === 'Escape') showMenu(undefined);
+    else return false;
+    return true;
+  }
+  const keyDown = useRef(menuKey);
+  keyDown.current = menuKey;
+  const changed = useRef(follow);
+  changed.current = follow;
 
   useEffect(() => {
     read.current = readMarkdown(held.current);
@@ -116,13 +186,21 @@ export function RichText({ label, value, onChange }: {
         class: 'dc-markdown reading',
         role: 'textbox',
         'aria-multiline': 'true',
-        'aria-labelledby': id,
+        'aria-label': label,
       },
       nodeViews: { list_item: listItem },
+      handleKeyDown: (_, event) => keyDown.current(event),
+      handleDOMEvents: {
+        blur: () => {
+          showMenu(undefined);
+          return false;
+        },
+      },
       dispatchTransaction(transaction) {
         const next = editor.state.apply(transaction);
         editor.updateState(next);
         setState(next);
+        changed.current(editor, transaction.docChanged);
         if (next.doc.eq(transaction.before)) return;
         held.current = read.current!.write(next.doc);
         report.current(held.current);
@@ -143,11 +221,13 @@ export function RichText({ label, value, onChange }: {
     });
     view.current = editor;
     setState(editor.state);
+    if (first.current) editor.focus();
+    first.current = false;
     return () => {
       editor.destroy();
       view.current = undefined;
     };
-  }, [id]);
+  }, [id, label]);
 
   // Such as a draft that is brought back, or someone else's text.
   useEffect(() => {
@@ -156,7 +236,21 @@ export function RichText({ label, value, onChange }: {
     read.current = readMarkdown(value);
     view.current.updateState(stateFor(read.current));
     setState(view.current.state);
+    showMenu(undefined);
   }, [value]);
+
+  // So that a screen reader reads the choice while the focus stays in the text.
+  useEffect(() => {
+    const dom = view.current?.dom;
+    if (!dom) return;
+    if (slash) {
+      dom.setAttribute('aria-controls', menuId);
+      dom.setAttribute('aria-activedescendant', `${menuId}-${slash.active}`);
+    } else {
+      dom.removeAttribute('aria-controls');
+      dom.removeAttribute('aria-activedescendant');
+    }
+  }, [slash, menuId]);
 
   function run(command: Command) {
     const editor = view.current!;
@@ -201,69 +295,108 @@ export function RichText({ label, value, onChange }: {
     saveLink(link!);
   }
 
-  const button = (text: string, command: Command, pressed?: boolean) => (
+  const tool = (name: string, sign: ReactNode, command: Command, pressed?: boolean, keysFor?: string) => (
     <Button
-      variant="secondary"
+      variant="quiet"
+      className="dc-tool"
+      aria-label={name}
+      title={keysFor ? `${name} (${keysFor})` : name}
       aria-pressed={pressed}
       // Only whether it can be done, and the selection stays where it is.
       disabled={state !== undefined && !command(state)}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => run(command)}
     >
-      {text}
+      {sign}
     </Button>
   );
-  const heading = (level: number) =>
-    button(
-      `Heading ${level}`,
-      toggleHeading(level),
-      state && state.selection.$from.parent.type === schema.nodes.heading && state.selection.$from.parent.attrs.level === level,
-    );
-  const marked = (text: string, name: 'strong' | 'em' | 'strikethrough' | 'code') =>
-    button(text, toggleMark(schema.marks[name]), state && markActive(state, schema.marks[name]));
+  const marked = (name: string, sign: ReactNode, mark: 'strong' | 'em' | 'strikethrough' | 'code', keysFor?: string) =>
+    tool(name, sign, toggleMark(schema.marks[mark]), state && markActive(state, schema.marks[mark]), keysFor);
   const list = state && listKind(state);
+  const parent = state?.selection.$from.parent;
+  const level = parent?.type === schema.nodes.heading ? Number(parent.attrs.level) : 0;
+  const style = parent?.type === schema.nodes.code_block ? 'code' : String(level);
+  const levels = level > 3 ? [1, 2, 3, level] : [1, 2, 3];
 
   return (
-    <div className="pl-field dc-rich">
-      <span id={id}>{label}</span>
-      <div className="dc-rich__box">
+    <>
+      <div className="dc-bar">
         <div className="dc-toolbar" role="group" aria-label="Formatting">
-          {heading(1)}
-          {heading(2)}
-          {heading(3)}
-          {marked('Bold', 'strong')}
-          {marked('Italic', 'em')}
-          {marked('Strikethrough', 'strikethrough')}
-          {marked('Code', 'code')}
+          {tool('Undo', <ToolIcon name="undo" />, undo, undefined, 'Ctrl+Z')}
+          {tool('Redo', <ToolIcon name="redo" />, redo, undefined, 'Ctrl+Shift+Z')}
+          <span className="dc-tool__line" />
+          <Select
+            label="Text style"
+            className="dc-style"
+            value={style}
+            onChange={(event) => {
+              const next = event.target.value;
+              const command = next === 'code' ? toggleCodeBlock : toStyle(Number(next));
+              run(command);
+              // After the list has given the focus back.
+              setTimeout(() => view.current?.focus());
+            }}
+            options={[
+              { value: '0', label: 'Normal text' },
+              ...levels.map((one) => ({ value: String(one), label: `Heading ${one}` })),
+              { value: 'code', label: 'Code block' },
+            ]}
+          />
+          <span className="dc-tool__line" />
+          {marked('Bold', <b>B</b>, 'strong', 'Ctrl+B')}
+          {marked('Italic', <i>I</i>, 'em', 'Ctrl+I')}
+          {marked('Strikethrough', <s>S</s>, 'strikethrough')}
+          {marked('Code', <ToolIcon name="code" />, 'code', 'Ctrl+E')}
           <Button
-            variant="secondary"
+            variant="quiet"
+            className="dc-tool"
+            aria-label="Link"
+            title="Link"
             aria-pressed={state && linkAt(state) !== undefined}
             onMouseDown={(event) => event.preventDefault()}
             onClick={openLink}
           >
-            Link
+            <Icon name="link" size={18} />
           </Button>
-          {button('Bullet list', toggleList('bullet'), list === 'bullet')}
-          {button('Numbered list', toggleList('ordered'), list === 'ordered')}
-          {button('Task list', toggleList('task'), list === 'task')}
-          {button('Quote', toggleQuote)}
-          {button('Code block', toggleCodeBlock, state?.selection.$from.parent.type === schema.nodes.code_block)}
-          {button('Divider', insertDivider)}
-          {state && isInTable(state) ? (
-            <>
-              {button('Add row', addRowAfter)}
-              {button('Add column', addColumnAfter)}
-              {button('Delete row', deleteRow)}
-              {button('Delete column', deleteColumn)}
-              {button('Delete table', deleteTable)}
-            </>
-          ) : (
-            button('Table', insertTable)
-          )}
-          {button('Undo', undo)}
-          {button('Redo', redo)}
+          <span className="dc-tool__line" />
+          {tool('Bullet list', <ToolIcon name="bullets" />, toggleList('bullet'), list === 'bullet')}
+          {tool('Numbered list', <ToolIcon name="numbers" />, toggleList('ordered'), list === 'ordered')}
+          {tool('Task list', <ToolIcon name="tasks" />, toggleList('task'), list === 'task')}
+          {tool('Quote', <ToolIcon name="quote" />, toggleQuote)}
+          {tool('Table', <ToolIcon name="table" />, insertTable)}
+          {tool('Divider', <ToolIcon name="divider" />, insertDivider)}
         </div>
+        {actions && <div className="dc-bar__actions">{actions}</div>}
+        {state && isInTable(state) && (
+          <div className="dc-toolbar dc-toolbar--table" role="group" aria-label="Table">
+            {tool('Add row', 'Add row', addRowAfter)}
+            {tool('Add column', 'Add column', addColumnAfter)}
+            {tool('Delete row', 'Delete row', deleteRow)}
+            {tool('Delete column', 'Delete column', deleteColumn)}
+            {tool('Delete table', 'Delete table', deleteTable)}
+          </div>
+        )}
+      </div>
+      {children}
+      <div className="dc-rich">
         <div className="dc-rich__text" ref={mount} />
+        {slash && (
+          <ul className="dc-slash" id={menuId} role="listbox" aria-label="Insert" style={{ top: slash.top, left: slash.left }}>
+            {slash.blocks.map((block, index) => (
+              <li
+                key={block.name}
+                id={`${menuId}-${index}`}
+                role="option"
+                aria-selected={index === slash.active}
+                // The focus stays in the text.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => insert(block)}
+              >
+                {block.name}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <Dialog open={link !== undefined} title="Link" onClose={() => setLink(undefined)}>
         {link && (
@@ -292,6 +425,6 @@ export function RichText({ label, value, onChange }: {
           </form>
         )}
       </Dialog>
-    </div>
+    </>
   );
 }

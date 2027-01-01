@@ -22,6 +22,7 @@ import { pathTo } from '../components/Tree';
 import { pageHref, serviceList, store, useAttempt, useTree, type FullPage, type TreeNode } from '../data';
 import { draftKey, readDraft, useDraft, writeDraft, type Stored } from '../draft';
 import { useLeaveGuard } from '../guard';
+import { saveKey } from '../keys';
 
 /** Past the end, so that a page is last until someone chooses. */
 const LAST = '1000000';
@@ -47,7 +48,7 @@ export function NewPage() {
   }
   return (
     <>
-      <PageHeader title="New page" />
+      {found && <PageHeader title="New page" />}
       {found && (
         <Banner tone="progress" title="You have an unsaved new page.">
           <div className="pl-row">
@@ -156,23 +157,26 @@ function Writer({ tree, parent, storeKey, start }: {
   }
 
   return (
-    <form className="pl-stack dc-form" onSubmit={save}>
-      {error !== undefined && <ErrorState error={error} />}
+    <form className="dc-writing pl-stack" onSubmit={save} onKeyDown={saveKey}>
+      <h1 className="pl-hidden">New page</h1>
       <PageFields
         draft={draft}
         tree={pages}
         note={note}
         onNote={setNote}
-        autoFocus
+        focus="title"
+        above={error !== undefined && <ErrorState error={error} />}
+        actions={
+          <>
+            <Button type="submit" busy={busy}>
+              Make page
+            </Button>
+            <LinkButton variant="quiet" href={parent ? pageHref(parent) : '/'}>
+              Cancel
+            </LinkButton>
+          </>
+        }
       />
-      <div className="pl-row">
-        <Button type="submit" busy={busy}>
-          Make page
-        </Button>
-        <LinkButton variant="quiet" href={parent ? pageHref(parent) : '/'}>
-          Cancel
-        </LinkButton>
-      </div>
     </form>
   );
 }
