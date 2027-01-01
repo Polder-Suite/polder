@@ -4,7 +4,7 @@ This Helm chart runs Polder Suite: every product in one program, under one addre
 
 You need:
 
-- A Postgres server. The chart does not install one. The user must be allowed to create databases. Polder does not encrypt the connection, so the server must accept that, and belongs on a private network.
+- A Postgres server. The chart does not install one. The user must be allowed to create databases. The connection is encrypted when the server offers it. Add `?sslmode=require` to the address to refuse one that is not.
 - An address with https, and an ingress controller or another way to get traffic to the service.
 
 ## Install

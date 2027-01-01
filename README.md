@@ -30,6 +30,16 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 The [API design](docs/api-design.md) describes the calls and the choices behind them.
 
+## Install it
+
+| Where | How |
+| --- | --- |
+| Railway | [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/polder-suite) There is nothing to fill in, and it brings its own Postgres. |
+| Kubernetes | The [Helm chart](charts/polder-suite/README.md). Bring your own Postgres. |
+| A server with Docker | [One container](#run-everything-in-one-container) next to a Postgres. |
+
+Each one starts without a way to log in. Open its address: the page there shows what to set.
+
 ## Run everything in one container
 
 The image `ghcr.io/polder-suite/polder-suite:edge` runs every product under one address: Polder Hub at the root, and the others at `/on-call`, `/catalog`, `/work` and `/docs`. People log in with [your own OpenID Connect provider](#openid-connect-sign-in) or with [GitHub](#github-sign-in), so first make a client or OAuth app there. This example uses a provider, with the redirect URL `http://localhost:4100/oidc`. Save it as `compose.yaml`, set the three `OIDC_` values in your environment and run `docker compose up`:
@@ -63,7 +73,7 @@ Without a sign-in provider it starts too, and shows a page with the exact addres
 
 | Setting | Meaning |
 | --- | --- |
-| `DATABASE_URL` | Required. The Postgres server and how to log in. Every product gets its own database there: `polder_hub`, `polder_on_call`, `polder_catalog`, `polder_work` and `polder_docs`. They are created when missing, if the user may do that. |
+| `DATABASE_URL` | Required. The Postgres server and how to log in. Add `?sslmode=require` to refuse a connection without encryption. Every product gets its own database there: `polder_hub`, `polder_on_call`, `polder_catalog`, `polder_work` and `polder_docs`. They are created when missing, if the user may do that. |
 | `PUBLIC_URL` | Required. The address in the browser: a scheme and a host, without a path. |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | To log in with an OpenID Connect provider. |
 | `OIDC_NAME` | What the button calls that provider, such as `Acme login`. |
@@ -82,13 +92,9 @@ docker compose exec polder polder hub sign-in noor
 
 All products share one program and one address in the browser: a mistake in the screens of one could reach the data of the others, and running out of memory stops them all. To keep them apart, run each product on its own.
 
-## Run it on Kubernetes
-
-The [Helm chart](charts/polder-suite/README.md) runs the same image, next to a Postgres that you have.
-
 ## Get started
 
-There is no installer yet, so you run it from the source. You need:
+To work on Polder itself, run it from the source. You need:
 
 - [Rust](https://rustup.rs) and [just](https://just.systems)
 - [Bun](https://bun.sh) 1.5 or newer
@@ -256,7 +262,7 @@ docker buildx bake
 .github/check-images.sh
 ```
 
-The image of one product needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Hub also needs [a sign-in provider](#openid-connect-sign-in). Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
+The image of one product needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Hub also needs [a sign-in provider](#openid-connect-sign-in). Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is encrypted when the server offers it. Add `?sslmode=require` to `DATABASE_URL` to refuse one that is not, or `?sslmode=verify-full` to check its certificate too.
 
 ## Contributing
 

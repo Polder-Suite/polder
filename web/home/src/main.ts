@@ -3,11 +3,11 @@ import './home.css';
 import { startBar, startLinks } from './navigation';
 import { showGitHubLinks, showHubLinks, showRailwayLink } from './page';
 
-/** Fill this in once the repository is public. Every GitHub link on the page then appears. */
-const GITHUB = '';
+/** Every GitHub link on the page. */
+const GITHUB = 'https://github.com/Polder-Suite/polder';
 
-/** The template from `docs/railway-template.md`, such as https://railway.com/new/template/abc123. */
-const RAILWAY = '';
+/** The template from `docs/railway-template.md`. */
+const RAILWAY = 'https://railway.com/deploy/polder-suite';
 
 showGitHubLinks(GITHUB);
 showRailwayLink(RAILWAY);
