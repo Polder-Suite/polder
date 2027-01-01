@@ -9,7 +9,7 @@ pub mod tools;
 use axum::{Router, routing::get};
 use sqlx::PgPool;
 
-pub use domain::{Description, Item, Kind, Properties, SetByHand, check_kind, parse_name};
+pub use domain::{Description, Item, Kind, MAX_DESCRIPTION, Properties, SetByHand, check_kind};
 pub use http::{Fields, Filter, find, save, taken, unknown};
 pub use store::{lock_organisation, read, set_by_hand, workspace_of};
 

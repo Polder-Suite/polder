@@ -10,7 +10,7 @@ use polder_core::{
     access::ChangeableWorkspace,
     audit,
     auth::Actor,
-    domain::{Invalid, Key},
+    domain::{Invalid, Key, Name},
     error::ApiError,
     http::Body,
     workspaces,
@@ -24,7 +24,7 @@ use super::{
     store::Checked,
 };
 use crate::{
-    items::{Description, Kind, Properties, lock_organisation, parse_name},
+    items::{Description, Kind, MAX_DESCRIPTION, Properties, lock_organisation},
     relations::Target,
     teams,
 };
@@ -71,9 +71,10 @@ impl Synced {
                 });
             }
         }
-        let name = parse_name(self.name.as_deref()).map_err(about)?;
-        let description = self.description;
-        let description = description.map(|text| Description::parse("description", text));
+        // Nobody typed these here, so one that is too long is cut and does not stop the sync.
+        let name = self.name.filter(|name| !name.trim().is_empty());
+        let name = name.map(|name| Name::shortened(&name, &key));
+        let description = self.description.map(short_description);
         let description = description.transpose().map_err(about)?;
         Ok(Seen {
             key,
@@ -86,6 +87,11 @@ impl Synced {
             properties,
         })
     }
+}
+
+fn short_description(text: String) -> Result<Description, Invalid> {
+    let short: String = text.chars().take(MAX_DESCRIPTION).collect();
+    Description::parse("description", short)
 }
 
 pub struct SyncResult {

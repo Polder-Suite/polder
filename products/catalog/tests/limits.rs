@@ -57,10 +57,13 @@ async fn an_item_has_a_name_and_description_that_fit(pool: PgPool) {
             api.put(path, json!({ list: [item] })).await
         };
         assert_saved(&sync(fits.clone()).await);
-        let refused = sync(long_name.clone()).await;
-        assert_refused(&refused, "db: The name is empty or too long");
-        let refused = sync(long_description.clone()).await;
-        assert_refused(&refused, "db: The description is too long");
+        // One long text must not stop everything else of the source, so it is cut.
+        assert_saved(&sync(long_name.clone()).await);
+        let item = api.get("/v1/items/db").await.body;
+        assert_eq!(item["name"], "x".repeat(100));
+        assert_saved(&sync(long_description.clone()).await);
+        let item = api.get("/v1/items/db").await.body;
+        assert_eq!(item["description"], "x".repeat(10_000));
     }
     for tool in ["register_item", "register_service"] {
         let new = json!({ "key": "web", "name": "x".repeat(101) });

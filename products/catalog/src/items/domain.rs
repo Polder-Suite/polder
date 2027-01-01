@@ -168,7 +168,8 @@ impl PropertyFilter {
     }
 }
 
-pub type Description = FreeText<10_000>;
+pub const MAX_DESCRIPTION: usize = 10_000;
+pub type Description = FreeText<MAX_DESCRIPTION>;
 
 /// An empty name is the same as leaving it out: then a source fills it in, or the key is
 /// the name.
