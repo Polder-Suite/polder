@@ -1,5 +1,4 @@
-//! `/v1/services`: the items of kind `service`, with the requests and answers
-//! they had before there were other items. The logic is in [`crate::items`].
+//! The routes for services, and what the tools do in the same way.
 
 use axum::{
     Json,
@@ -9,6 +8,7 @@ use axum::{
 };
 use polder_core::{
     auth::Actor,
+    domain::{Key, Name},
     error::ApiError,
     http::{Body, Query, etag},
 };
@@ -17,18 +17,20 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
-    impact::RelationType,
-    items::{self, Item, Page, Reach, SERVICE, Synced, Target},
+    items::{self, Description, Fields, Item, Kind, SetByHand},
+    page::Page,
+    relations::{self, Reach, RelationType, Target},
+    sources::{self, Synced},
 };
 
 #[derive(Debug, Serialize)]
 pub struct Service {
-    pub key: String,
+    pub key: Key,
     /// The key of its workspace.
     pub workspace: String,
     pub name: String,
     pub description: Option<String>,
-    pub owner: Option<String>,
+    pub owner: Option<Key>,
     /// Every source that knew this service stopped seeing it.
     pub missing: bool,
 }
@@ -49,11 +51,11 @@ impl From<Item> for Service {
 #[derive(Deserialize, Default)]
 pub struct Filter {
     /// The key of a workspace.
-    pub workspace: Option<String>,
-    pub owner: Option<String>,
-    pub q: Option<String>,
-    pub limit: Option<i64>,
-    pub cursor: Option<String>,
+    workspace: Option<String>,
+    owner: Option<String>,
+    q: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
 }
 
 pub async fn list(
@@ -67,7 +69,7 @@ pub async fn list(
 /// Retired services are left out.
 pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<Service>, ApiError> {
     let filter = items::Filter {
-        kind: Some(SERVICE.to_owned()),
+        kind: Some(Kind::Service.as_str().to_owned()),
         owner: filter.owner,
         workspace: filter.workspace,
         q: filter.q,
@@ -76,10 +78,15 @@ pub async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<Page<S
         ..Default::default()
     };
     let page = items::find(pool, actor, filter).await?;
-    Ok(Page {
-        items: page.items.into_iter().map(Service::from).collect(),
-        next_cursor: page.next_cursor,
-    })
+    Ok(page.map(Service::from))
+}
+
+/// What people set of a service.
+#[derive(Serialize)]
+struct ServiceSetByHand {
+    name: Option<Name>,
+    description: Option<Description>,
+    owner: Option<Key>,
 }
 
 pub async fn get(
@@ -92,23 +99,14 @@ pub async fn get(
     let organisation = &actor.organisation_id;
     let (item, version) = items::read(&mut connection, &actor, &key)
         .await?
-        .filter(|(item, _)| item.kind == SERVICE)
+        .filter(|(item, _)| item.kind == Kind::Service)
         .ok_or_else(|| unknown(&key))?;
-    let sources = items::sources(&mut connection, organisation, &key).await?;
-    let declared: Vec<String> = sqlx::query_scalar(
-        "SELECT target FROM relations
-         WHERE organisation_id = $1 AND item = $2 AND type = 'needs' AND known_from = 'declared'
-         ORDER BY target",
-    )
-    .bind(organisation)
-    .bind(&key)
-    .fetch_all(&mut *connection)
-    .await?;
+    let sources = sources::seen_by(&mut connection, organisation, &key).await?;
+    let declared = relations::declared_needs(&mut connection, organisation, &key).await?;
     // Read after the version: a save in between then makes `If-Match` fail.
     let set = items::set_by_hand(&mut connection, organisation, &key).await?;
     let mut body = json!(Service::from(item));
-    body["set_by_hand"] = json!(NewService {
-        workspace: set.workspace,
+    body["set_by_hand"] = json!(ServiceSetByHand {
         name: set.name,
         description: set.description,
         owner: set.owner,
@@ -119,17 +117,16 @@ pub async fn get(
 }
 
 /// The fields a person sets. An empty one is filled in by a source, if any.
-#[derive(Deserialize, Serialize, Default)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewService {
     /// The key of a workspace. Left out keeps the service where it is, or for a new one
     /// is the only workspace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    pub name: Option<String>,
-    pub description: Option<String>,
+    workspace: Option<String>,
+    name: Option<String>,
+    description: Option<String>,
     /// The key of a team.
-    pub owner: Option<String>,
+    owner: Option<String>,
 }
 
 pub async fn put(
@@ -139,33 +136,40 @@ pub async fn put(
     headers: HeaderMap,
     Body(new): Body<NewService>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let (service, version) = save(&pool, &actor, &key, &headers, |_| new).await?;
+    let fields = Fields {
+        workspace: new.workspace,
+        name: new.name,
+        description: new.description,
+        owner: new.owner,
+    };
+    // What is left out is no longer set.
+    let empty = |before| SetByHand {
+        name: None,
+        description: None,
+        owner: None,
+        ..before
+    };
+    let (service, version) = save(&pool, &actor, &key, &headers, fields, empty).await?;
     Ok((etag(version), Json(service)))
 }
 
-/// `change` gets what people set before and returns what must be saved. The
-/// properties and the lifecycle of the item stay.
+/// Puts `fields` over what `keep` leaves of what people set before. The properties and
+/// the lifecycle of the item stay.
 pub async fn save(
     pool: &PgPool,
     actor: &Actor,
     key: &str,
     headers: &HeaderMap,
-    change: impl FnOnce(NewService) -> NewService,
+    fields: Fields,
+    keep: impl FnOnce(SetByHand) -> SetByHand,
 ) -> Result<(Service, i32), ApiError> {
-    let (item, version) = items::save(pool, actor, key, headers, Some(SERVICE), |mut set| {
-        let new = change(NewService {
-            workspace: set.workspace,
-            name: set.name,
-            description: set.description,
-            owner: set.owner,
-        });
-        set.workspace = new.workspace;
-        set.name = new.name;
-        set.description = new.description;
-        set.owner = new.owner;
+    let only = Some(Kind::Service);
+    let (item, version) = items::save(pool, actor, key, headers, only, |set| {
+        let mut set = keep(set);
         // Saving it here says that it is a service. No source may change that.
-        set.kind = Some(SERVICE.to_owned());
-        set
+        set.kind = only;
+        fields.change(&mut set)?;
+        Ok(set)
     })
     .await?;
     Ok((item.into(), version))
@@ -187,12 +191,7 @@ pub async fn put_dependencies(
 ) -> Result<Json<Needs>, ApiError> {
     new.depends_on.sort();
     new.depends_on.dedup();
-    let relations: Vec<(RelationType, String)> = new
-        .depends_on
-        .iter()
-        .map(|target| (RelationType::Needs, target.clone()))
-        .collect();
-    items::replace_declared(&pool, &actor, &key, Some(RelationType::Needs), &relations).await?;
+    relations::replace_needs(&pool, &actor, &key, &new.depends_on).await?;
     Ok(Json(new))
 }
 
@@ -204,13 +203,13 @@ pub async fn get_impact(
     Query(reach): Query<Reach>,
 ) -> Result<Json<Value>, ApiError> {
     let direction = reach.direction;
-    let (_, found) = items::impact(&pool, &actor, &key, reach)
+    let (_, found) = relations::impact(&pool, &actor, &key, reach)
         .await?
-        .filter(|(start, _)| start.kind == SERVICE)
+        .filter(|(start, _)| start.kind == Kind::Service)
         .ok_or_else(|| unknown(&key))?;
     let services: Vec<Value> = found
         .into_iter()
-        .filter(|item| item.kind == SERVICE)
+        .filter(|item| item.kind == Kind::Service)
         .map(|item| {
             json!({
                 "key": item.key,
@@ -247,6 +246,25 @@ struct SyncedService {
     depends_on: Vec<String>,
 }
 
+impl From<SyncedService> for Synced {
+    fn from(service: SyncedService) -> Self {
+        let needs = |item| Target {
+            kind: RelationType::Needs.as_str().to_owned(),
+            item,
+        };
+        Self {
+            key: service.key,
+            workspace: service.workspace,
+            name: service.name,
+            description: service.description,
+            owner: service.owner,
+            kind: Some(Kind::Service.as_str().to_owned()),
+            properties: None,
+            relations: service.depends_on.into_iter().map(needs).collect(),
+        }
+    }
+}
+
 /// The same sync as for items, with every item a service. Both replace all that
 /// the source knows, so a source uses one of the two.
 pub async fn sync(
@@ -258,44 +276,19 @@ pub async fn sync(
         services,
     }): Body<Sync>,
 ) -> Result<Json<Value>, ApiError> {
-    let services = services
-        .into_iter()
-        .map(|service| Synced {
-            key: service.key,
-            workspace: service.workspace,
-            name: service.name,
-            description: service.description,
-            owner: service.owner,
-            kind: Some(SERVICE.to_owned()),
-            properties: None,
-            relations: service
-                .depends_on
-                .into_iter()
-                .map(|item| Target {
-                    kind: "needs".to_owned(),
-                    item,
-                })
-                .collect(),
+    let services = services.into_iter().map(Synced::from).collect();
+    let what = Kind::Service.as_str();
+    let answer = |result: sources::SyncResult| {
+        json!({
+            "synced": result.synced,
+            "missing": result.missing,
+            "unknown_teams": result.unknown_teams,
+            "unknown_services": result.unknown_items,
         })
-        .collect();
-    let result = items::sync(
-        &pool,
-        &actor,
-        &source,
-        SERVICE,
-        workspace,
-        services,
-        |result| {
-            json!({
-                "synced": result.synced,
-                "missing": result.missing,
-                "unknown_teams": result.unknown_teams,
-                "unknown_services": result.unknown_items,
-            })
-        },
-    )
-    .await?;
-    Ok(Json(result))
+    };
+    sources::sync(&pool, &actor, &source, what, workspace, services, answer)
+        .await
+        .map(Json)
 }
 
 pub fn unknown(key: &str) -> ApiError {

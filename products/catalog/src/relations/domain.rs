@@ -1,7 +1,8 @@
-//! What is affected when an item breaks. Pure: no database.
+//! How items are related, and what is affected when one breaks.
 
 use std::collections::{HashMap, HashSet};
 
+use polder_core::domain::Invalid;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, sqlx::Type)]
@@ -14,9 +15,7 @@ pub enum KnownFrom {
     Found,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, sqlx::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum RelationType {
@@ -27,12 +26,35 @@ pub enum RelationType {
 }
 
 impl RelationType {
-    pub const ALL: [(&str, Self); 4] = [
-        ("needs", Self::Needs),
-        ("runs_on", Self::RunsOn),
-        ("stored_in", Self::StoredIn),
-        ("part_of", Self::PartOf),
-    ];
+    const ALL: [Self; 4] = [Self::Needs, Self::RunsOn, Self::StoredIn, Self::PartOf];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Needs => "needs",
+            Self::RunsOn => "runs_on",
+            Self::StoredIn => "stored_in",
+            Self::PartOf => "part_of",
+        }
+    }
+
+    pub fn parse(name: &str) -> Result<Self, Invalid> {
+        let found = Self::ALL.into_iter().find(|each| each.as_str() == name);
+        found.ok_or_else(|| {
+            Invalid::new(
+                format!("{name:?} is not a type of relation"),
+                format!("Use one of: {}", Self::ALL.map(Self::as_str).join(", ")),
+            )
+        })
+    }
+}
+
+/// What a person declares about an item. `item` is the one on the other side, as it was
+/// asked: it is looked up before it is saved.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Declared {
+    #[serde(rename = "type")]
+    pub kind: RelationType,
+    pub item: String,
 }
 
 /// Points from `item` to `target`, such as `web` `runs_on` `cluster-1`.
@@ -162,6 +184,20 @@ mod tests {
 
     fn reach(relations: &[Relation], start: &str, direction: Direction) -> Vec<Affected> {
         affected(relations, &HashSet::new(), start, direction, 100)
+    }
+
+    #[test]
+    fn every_type_is_read_as_it_is_written() {
+        for kind in RelationType::ALL {
+            assert_eq!(RelationType::parse(kind.as_str()), Ok(kind));
+            assert_eq!(serde_json::json!(kind), kind.as_str());
+        }
+        let error = RelationType::parse("likes").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "\"likes\" is not a type of relation. \
+             Use one of: needs, runs_on, stored_in, part_of"
+        );
     }
 
     #[test]

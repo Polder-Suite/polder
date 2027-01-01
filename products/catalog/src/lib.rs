@@ -1,19 +1,18 @@
 //! Polder Catalog.
 
-pub mod changes;
+mod changes;
 mod erasure;
-pub mod impact;
-pub mod items;
-pub mod services;
-pub mod teams;
-pub mod tools;
+mod items;
+mod page;
+mod relations;
+mod services;
+mod sources;
+mod teams;
+mod tools;
 
 use std::sync::Arc;
 
-use axum::{
-    Router,
-    routing::{get, post, put},
-};
+use axum::Router;
 use polder_core::{
     server::{self, Product},
     sign_in::SignIn,
@@ -47,28 +46,13 @@ pub const PRODUCT: Product = Product {
     web: Web::get,
 };
 
-pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
+fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     let api = Router::new()
-        .route("/services", get(services::list))
-        .route("/services/{key}", get(services::get).put(services::put))
-        .route("/services/{key}/impact", get(services::get_impact))
-        .route(
-            "/services/{key}/dependencies",
-            put(services::put_dependencies),
-        )
-        .route("/services/{key}/changes", post(changes::add))
-        .route("/items", get(items::list))
-        .route(
-            "/items/{key}",
-            get(items::get).put(items::put).delete(items::delete),
-        )
-        .route("/items/{key}/relations", put(items::put_relations))
-        .route("/items/{key}/impact", get(items::get_impact))
-        .route("/items/{key}/changes", post(changes::add_to_item))
-        .route("/sources/{name}/items", put(items::put_source))
-        .route("/changes", get(changes::list))
-        .route("/sources/{name}/services", put(services::sync))
-        .route("/teams", get(teams::list))
-        .route("/teams/{key}", put(teams::put));
+        .merge(items::routes())
+        .merge(relations::routes())
+        .merge(services::routes())
+        .merge(sources::routes())
+        .merge(changes::routes())
+        .merge(teams::routes());
     server::router(pool.clone(), sign_in, api, tools::Tools { pool })
 }
