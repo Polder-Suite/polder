@@ -15,7 +15,7 @@ Make it from scratch under Workspace, Templates, New Template. Do not generate i
 | Source | Docker image `ghcr.io/polder-suite/polder-suite:edge` |
 | Public networking | HTTP, port `4100` |
 | Healthcheck path | `/health` |
-| Icon | `https://raw.githubusercontent.com/Polder-Suite/polder/main/assets/logo.png` |
+| Icon | `https://raw.githubusercontent.com/Polder-Suite/polder/main/assets/icon.png` |
 
 | Variable | Value | Description in the template |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Make it from scratch under Workspace, Templates, New Template. Do not generate i
 | Name | `Polder Suite` |
 | Description | On-call, service catalog, work tracking and docs for software teams |
 | Category | Other |
-| Icon | `https://raw.githubusercontent.com/Polder-Suite/polder/main/assets/logo.png` |
+| Icon | `https://raw.githubusercontent.com/Polder-Suite/polder/main/assets/icon.png` |
 
 ## Overview text
 
