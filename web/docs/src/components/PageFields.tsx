@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } fro
 import { Button, Dialog, Select, TextField } from '@polder/ui';
 import { serviceList, type TreeNode } from '../data';
 import { KindTag } from '../parts';
+import { useWidth } from '../width';
 import { EmojiPicker } from './EmojiPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MoreMenu } from './MoreMenu';
@@ -37,6 +38,7 @@ export function PageFields({ draft, tree, page, note, onNote, focus, actions, me
   above?: ReactNode;
 }) {
   const [source, setSource] = useState(false);
+  const width = useWidth();
   const [settings, setSettings] = useState(false);
   const services = serviceList(draft.value('services'));
 
@@ -60,6 +62,9 @@ export function PageFields({ draft, tree, page, note, onNote, focus, actions, me
             <MoreMenu>
               <Button variant="quiet" onClick={() => setSource(!source)}>
                 {source ? 'Edit as shown' : 'Edit as Markdown'}
+              </Button>
+              <Button variant="quiet" onClick={width.toggle}>
+                {width.label}
               </Button>
               {menu}
             </MoreMenu>

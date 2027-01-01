@@ -46,7 +46,7 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-crumbs li { overflow-wrap: anywhere; min-width: 0; }
 .dc-crumbs li + li::before { content: "/"; padding: 0 var(--space-2); }
 .dc-copied { font-size: 13px; color: var(--ink-muted); }
-article > [role="status"]:empty { display: none; }
+.dc-page__head > [role="status"]:empty { display: none; }
 
 /* Where a page is, what it is called and what can be done with it, in little height. */
 .dc-pagetop { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -68,28 +68,39 @@ article > [role="status"]:empty { display: none; }
 .dc-more > * { justify-content: flex-start; }
 .dc-more { gap: 2px; padding: var(--space-2); }
 
-/* The text, with the table of contents above it, or beside it when there is room. */
-.dc-reading-room { container-type: inline-size; }
-.dc-reading { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-4); }
-.dc-reading__text { min-width: 0; max-width: 700px; }
-.dc-toc { min-width: 0; max-width: 700px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-panel); background: var(--surface); overflow-wrap: anywhere; }
+/* A page is a column in the middle, narrow or as wide as there is room for. The
+   contents are above the text, or in the margin beside it when that fits. */
+.dc-page { container-type: inline-size; --dc-measure: 760px; }
+.dc-page__layout { display: grid; grid-template-columns: minmax(0, var(--dc-measure)); justify-content: center; align-content: start; align-items: start; gap: var(--space-4) var(--space-5); }
+.dc-page--wide .dc-page__layout { grid-template-columns: minmax(0, 1fr); }
+.dc-page__head, .dc-page__text { min-width: 0; }
+.dc-toc { min-width: 0; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .dc-toc h2 { display: none; }
-.dc-toc__toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; min-height: 32px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.dc-toc__toggle { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0; border: 0; background: none; color: var(--ink-muted); cursor: pointer; }
 .dc-toc__toggle[aria-expanded="true"] .pl-icon { transform: rotate(180deg); }
+.dc-toc ul { margin: 0; padding: 0; border-left: 1px solid var(--border); list-style: none; }
+.dc-toc a { display: block; padding: 4px var(--space-3); color: var(--ink-muted); text-decoration: none; }
+.dc-toc a:hover { color: var(--ink); text-decoration: underline; }
+.dc-toc a[aria-current] { margin-left: -1px; border-left: 2px solid var(--action-ink); color: var(--action-ink); }
+.dc-toc__2 a { padding-left: var(--space-5); }
+.dc-toc__3 a { padding-left: var(--space-6); }
 .dc-toc--closed { display: none; }
-@container (min-width: 620px) {
-  .dc-toc h2 { display: block; }
+@container (min-width: 960px) {
+  .dc-page__layout:has(.dc-toc) { grid-template-columns: minmax(0, var(--dc-measure)) 200px; }
+  .dc-page--wide .dc-page__layout:has(.dc-toc) { grid-template-columns: minmax(0, 1fr) 200px; }
+  .dc-page__head { grid-column: 1; grid-row: 1; }
+  .dc-page__text { grid-column: 1; grid-row: 2; }
+  .dc-toc { grid-column: 2; grid-row: 2; position: sticky; top: var(--space-4); max-height: calc(100vh - 2 * var(--space-4)); overflow-y: auto; }
+  .dc-toc h2 { display: block; margin-bottom: var(--space-2); color: var(--ink-muted); font-size: 12px; line-height: 16px; }
   .dc-toc__toggle { display: none; }
   .dc-toc--closed { display: block; }
-  .dc-reading { grid-template-columns: minmax(0, 700px) minmax(160px, 220px); gap: var(--space-6); }
-  .dc-reading__text { grid-column: 1; grid-row: 1; }
-  .dc-toc { grid-column: 2; grid-row: 1; position: sticky; top: var(--space-4); }
 }
-.dc-toc ul { margin: var(--space-2) 0 0; padding: 0; list-style: none; }
-.dc-toc li { padding: 2px 0; }
-.dc-toc__2 { padding-left: var(--space-3) !important; }
-.dc-toc__3 { padding-left: var(--space-5) !important; }
-.dc-toc a[aria-current] { font-weight: 700; }
+/* Room for a margin on both sides, so that the text is in the middle. */
+@container (min-width: 1200px) {
+  .dc-page:not(.dc-page--wide) .dc-page__layout { grid-template-columns: minmax(200px, 1fr) minmax(0, var(--dc-measure)) minmax(200px, 1fr); }
+  .dc-page:not(.dc-page--wide) :is(.dc-page__head, .dc-page__text) { grid-column: 2; }
+  .dc-page:not(.dc-page--wide) .dc-toc { grid-column: 3; max-width: 240px; }
+}
 
 .dc-markdown { overflow-wrap: anywhere; min-width: 0; }
 .dc-markdown > * { margin: 0 0 var(--space-4); }
@@ -127,8 +138,8 @@ article > [role="status"]:empty { display: none; }
 
 /* Writing a page. It is laid out as reading one, so that nothing moves. */
 .dc-writing { min-width: 0; }
-.dc-writing > * { max-width: 700px; }
-.dc-writing > .dc-bar { max-width: none; }
+.dc-writing > :not(.dc-bar, .pl-hidden) { width: 100%; max-width: 760px; margin-inline: auto; }
+.dc-writing--wide > :not(.dc-bar, .pl-hidden) { max-width: none; }
 .dc-bar { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); background: var(--canvas); }
 .dc-bar__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
 .dc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }

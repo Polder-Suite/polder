@@ -67,6 +67,16 @@ describe('Page', () => {
     expect(writes(calls)[0]!.headers['If-Match']).toBe('"rev-1"');
   });
 
+  it('makes the page wide or narrow, and keeps that in this browser', async () => {
+    const user = userEvent.setup();
+    mockDocs();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Make page wide' }));
+    expect(localStorage.getItem('polder-docs.width')).toBe('wide');
+    await user.click(screen.getByRole('button', { name: 'Make page narrow' }));
+    expect(localStorage.getItem('polder-docs.width')).toBe('narrow');
+  });
+
   it('offers no changes to someone who can only read', async () => {
     mockDocs({ 'GET /v1/pages/pag_1': found(page()) });
     show(['pages:read', 'spaces:read']);

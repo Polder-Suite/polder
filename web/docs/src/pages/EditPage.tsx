@@ -41,6 +41,7 @@ import { combine, diffLines, smallEdits } from '../diff';
 import { draftKey, readDraft, useDraft, writeDraft, type Stored } from '../draft';
 import { useLeaveGuard } from '../guard';
 import { saveKey } from '../keys';
+import { useWidth } from '../width';
 import { DiffView } from '../parts';
 import { Breadcrumb, NotFound } from './PageView';
 
@@ -163,6 +164,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
   start: Stored | undefined;
 }) {
   const current = valuesOf(page);
+  const width = useWidth();
   const draft = useDraft(current, start?.typed);
   const pages = tree.filter((node) => node.collection === page.collection);
   const [note, setNote] = useState(start?.note ?? '');
@@ -267,7 +269,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
   }
 
   return (
-    <form className="dc-writing pl-stack" onSubmit={save} onKeyDown={saveKey}>
+    <form className={width.wide ? 'dc-writing dc-writing--wide pl-stack' : 'dc-writing pl-stack'} onSubmit={save} onKeyDown={saveKey}>
       <h1 className="pl-hidden">Edit {page.title}</h1>
       <PageFields
         draft={draft}

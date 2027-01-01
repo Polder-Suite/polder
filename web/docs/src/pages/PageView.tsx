@@ -48,6 +48,7 @@ import { draftKey, readDraft } from '../draft';
 import { DocsFrame } from '../Frame';
 import { Markdown } from '../markdown';
 import { Actions, Crumbs, KindTag, Services } from '../parts';
+import { useWidth } from '../width';
 
 export function NotFound({ id }: { id: string }) {
   return (
@@ -125,6 +126,7 @@ export function Breadcrumb({ page, current }: { page: FullPage; current?: string
 function Found({ page, etag, reload }: { page: FullPage; etag: string | null; reload: () => Promise<void> }) {
   const { can, person } = useSession();
   const name = useNames();
+  const width = useWidth();
   const hash = useHash();
   const suggested = useSearch().has('suggested');
   const [dialog, setDialog] = useState<'move' | 'archive' | null>(null);
@@ -187,140 +189,141 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
   }
 
   return (
-    <article className="pl-stack">
-      <header className="dc-pagetop">
-        <Breadcrumb page={page} />
-        <div className="dc-title">
-          {canWrite && !archived && <EmojiPicker value={page.emoji ?? ''} busy={busy} onChange={(emoji) => void decorate(emoji)} />}
-          <h1>
-            {!(canWrite && !archived) && page.emoji && `${page.emoji} `}
-            {page.title}
-          </h1>
-          <div className="dc-title__actions">
-            {canWrite && !archived && <LinkButton href={`${pageHref(page.id)}/edit`}>Edit</LinkButton>}
-            <MoreMenu>
-              <LinkButton variant="quiet" href={`${pageHref(page.id)}/history`}>
-                History
-              </LinkButton>
-              <Button variant="quiet" icon="link" onClick={() => void copy()}>
-                Copy link
-              </Button>
-              {canWrite && !archived && (
-                <>
-                  <Button variant="quiet" onClick={() => setDialog('move')}>
-                    Move
+    <article className={width.wide ? 'dc-page dc-page--wide' : 'dc-page'}>
+      <div className="dc-page__layout">
+        <div className="dc-page__head pl-stack">
+          <header className="dc-pagetop">
+            <Breadcrumb page={page} />
+            <div className="dc-title">
+              {canWrite && !archived && <EmojiPicker value={page.emoji ?? ''} busy={busy} onChange={(emoji) => void decorate(emoji)} />}
+              <h1>
+                {!(canWrite && !archived) && page.emoji && `${page.emoji} `}
+                {page.title}
+              </h1>
+              <div className="dc-title__actions">
+                {canWrite && !archived && <LinkButton href={`${pageHref(page.id)}/edit`}>Edit</LinkButton>}
+                <Button variant="quiet" icon={width.wide ? 'narrow' : 'widen'} label={width.label} title={width.label} onClick={width.toggle} />
+                <MoreMenu>
+                  <LinkButton variant="quiet" href={`${pageHref(page.id)}/history`}>
+                    History
+                  </LinkButton>
+                  <Button variant="quiet" icon="link" onClick={() => void copy()}>
+                    Copy link
                   </Button>
-                  <MoveWorkspace
-                    what={page.title}
-                    workspace={page.workspace}
-                    along="Pages under this one move along, with their history and suggestions. It goes to the top of the tree."
-                    onMove={async (workspace) => {
-                      await api.patch(pagePath(page.id), { workspace }, { ifMatch: etag ?? undefined });
-                      await reload();
-                    }}
-                  />
-                  <Button variant="quiet" onClick={() => setDialog('archive')}>
-                    Archive
-                  </Button>
-                </>
+                  {canWrite && !archived && (
+                    <>
+                      <Button variant="quiet" onClick={() => setDialog('move')}>
+                        Move
+                      </Button>
+                      <MoveWorkspace
+                        what={page.title}
+                        workspace={page.workspace}
+                        along="Pages under this one move along, with their history and suggestions. It goes to the top of the tree."
+                        onMove={async (workspace) => {
+                          await api.patch(pagePath(page.id), { workspace }, { ifMatch: etag ?? undefined });
+                          await reload();
+                        }}
+                      />
+                      <Button variant="quiet" onClick={() => setDialog('archive')}>
+                        Archive
+                      </Button>
+                    </>
+                  )}
+                </MoreMenu>
+              </div>
+            </div>
+            <div className="dc-meta">
+              <KindTag kind={page.kind} />
+              <span>
+                Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
+              </span>
+              <Link href={`${pageHref(page.id)}/history`}>
+                {page.revision === 1 ? '1 revision' : `${page.revision} revisions`}
+              </Link>
+              {page.services.length > 0 && (
+                <span>
+                  Services: <Services keys={page.services} />
+                </span>
               )}
-            </MoreMenu>
-          </div>
-        </div>
-        <div className="dc-meta">
-          <KindTag kind={page.kind} />
-          <span>
-            Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
-          </span>
-          <Link href={`${pageHref(page.id)}/history`}>
-            {page.revision === 1 ? '1 revision' : `${page.revision} revisions`}
-          </Link>
-          {page.services.length > 0 && (
-            <span>
-              Services: <Services keys={page.services} />
-            </span>
+              {waiting > 0 && (
+                <Link href={`/suggestions?page=${encodeURIComponent(page.id)}`}>
+                  {waiting === 1 ? '1 suggestion is waiting.' : `${waiting}${open.data?.next_cursor ? ' or more' : ''} suggestions are waiting.`}
+                </Link>
+              )}
+            </div>
+          </header>
+          <ReadOnly workspace={page.workspace} />
+          {archived && (
+            <Banner
+              tone="warning"
+              title="This page is archived."
+              action={
+                canWrite && (
+                  <Button variant="secondary" busy={busy} onClick={() => void bringBack()}>
+                    Bring back
+                  </Button>
+                )
+              }
+            >
+              It is not in the tree, search or runbooks.
+            </Banner>
           )}
-          {waiting > 0 && (
-            <Link href={`/suggestions?page=${encodeURIComponent(page.id)}`}>
-              {waiting === 1 ? '1 suggestion is waiting.' : `${waiting}${open.data?.next_cursor ? ' or more' : ''} suggestions are waiting.`}
-            </Link>
+          {error !== undefined && <ErrorState error={error} />}
+          {draft && canWrite && !archived && (
+            <Banner tone="progress" title="You have unsaved changes to this page." action={<LinkButton variant="secondary" href={`${pageHref(page.id)}/edit`}>Continue editing</LinkButton>}>
+              They are kept in this browser.
+            </Banner>
           )}
-        </div>
-      </header>
-      <ReadOnly workspace={page.workspace} />
-      {archived && (
-        <Banner
-          tone="warning"
-          title="This page is archived."
-          action={
-            canWrite && (
-              <Button variant="secondary" busy={busy} onClick={() => void bringBack()}>
-                Bring back
-              </Button>
-            )
-          }
-        >
-          It is not in the tree, search or runbooks.
-        </Banner>
-      )}
-      {error !== undefined && <ErrorState error={error} />}
-      {draft && canWrite && !archived && (
-        <Banner tone="progress" title="You have unsaved changes to this page." action={<LinkButton variant="secondary" href={`${pageHref(page.id)}/edit`}>Continue editing</LinkButton>}>
-          They are kept in this browser.
-        </Banner>
-      )}
-      {suggested && <Banner tone="success" title="Your suggestion was sent.">It changes the page when someone accepts it.</Banner>}
-      <div role="status">
-        {copied && (
-          <p className="dc-copied">
-            {copied.done ? 'Link copied.' : 'Copy this link:'} <span className="code dc-wrap">{copied.link}</span>
-          </p>
-        )}
-      </div>
-      <div className="dc-reading-room">
-        <div className="dc-reading">
-          {page.sections.length > 1 && (
-            <nav className="dc-toc" aria-labelledby="toc">
-              <h2 id="toc" className="body-strong">
-                On this page
-              </h2>
-              <button
-                type="button"
-                className="dc-toc__toggle body-strong"
-                aria-expanded={contents}
-                onClick={() => setContents(!contents)}
-              >
-                On this page
-                <Icon name="chevron" />
-              </button>
-              <ul className={contents ? undefined : 'dc-toc--closed'}>
-                {page.sections.map((section) => (
-                  <li key={section.anchor} className={`dc-toc__${Math.min(section.level, 3)}`}>
-                    <Link
-                      href={`${pageHref(page.id)}#${encodeURIComponent(section.anchor)}`}
-                      aria-current={hash === section.anchor ? 'location' : undefined}
-                      // Again for the same heading, which does not change the address.
-                      onClick={() => scrollToSection(section.anchor)}
-                    >
-                      {section.heading}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-          )}
-          <div className="dc-reading__text">
-            {page.body.trim() ? (
-              <Markdown
-                text={page.body}
-                base={pageHref(page.id)}
-                sections={page.sections}
-                onHeading={(anchor) => void copy(anchor)}
-              />
-            ) : (
-              <p className="pl-muted">This page has no text yet.</p>
+          {suggested && <Banner tone="success" title="Your suggestion was sent.">It changes the page when someone accepts it.</Banner>}
+          <div role="status">
+            {copied && (
+              <p className="dc-copied">
+                {copied.done ? 'Link copied.' : 'Copy this link:'} <span className="code dc-wrap">{copied.link}</span>
+              </p>
             )}
           </div>
+        </div>
+        {page.sections.length > 1 && (
+          <nav className="dc-toc" aria-labelledby="toc">
+            <h2 id="toc" className="body-strong">
+              On this page
+            </h2>
+            <button
+              type="button"
+              className="dc-toc__toggle body-strong"
+              aria-expanded={contents}
+              onClick={() => setContents(!contents)}
+            >
+              On this page
+              <Icon name="chevron" />
+            </button>
+            <ul className={contents ? undefined : 'dc-toc--closed'}>
+              {page.sections.map((section) => (
+                <li key={section.anchor} className={`dc-toc__${Math.min(section.level, 3)}`}>
+                  <Link
+                    href={`${pageHref(page.id)}#${encodeURIComponent(section.anchor)}`}
+                    aria-current={hash === section.anchor ? 'location' : undefined}
+                    // Again for the same heading, which does not change the address.
+                    onClick={() => scrollToSection(section.anchor)}
+                  >
+                    {section.heading}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+        <div className="dc-page__text">
+          {page.body.trim() ? (
+            <Markdown
+              text={page.body}
+              base={pageHref(page.id)}
+              sections={page.sections}
+              onHeading={(anchor) => void copy(anchor)}
+            />
+          ) : (
+            <p className="pl-muted">This page has no text yet.</p>
+          )}
         </div>
       </div>
       {dialog === 'move' && <MoveDialog page={page} etag={etag} reload={reload} onClose={() => setDialog(null)} />}

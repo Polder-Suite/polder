@@ -23,6 +23,7 @@ import { pageHref, serviceList, store, useAttempt, useTree, type FullPage, type 
 import { draftKey, readDraft, useDraft, writeDraft, type Stored } from '../draft';
 import { useLeaveGuard } from '../guard';
 import { saveKey } from '../keys';
+import { useWidth } from '../width';
 
 /** Past the end, so that a page is last until someone chooses. */
 const LAST = '1000000';
@@ -91,6 +92,7 @@ function Writer({ tree, parent, storeKey, start }: {
   start: Stored | undefined;
 }) {
   const { current, canChange } = useWorkspaces();
+  const width = useWidth();
   const asked = parent ? pathTo(tree, parent)?.at(-1) : undefined;
   // A link to write under a page leads into its workspace.
   useOpenedWorkspace(parent, asked?.workspace);
@@ -159,7 +161,7 @@ function Writer({ tree, parent, storeKey, start }: {
   }
 
   return (
-    <form className="dc-writing pl-stack" onSubmit={save} onKeyDown={saveKey}>
+    <form className={width.wide ? 'dc-writing dc-writing--wide pl-stack' : 'dc-writing pl-stack'} onSubmit={save} onKeyDown={saveKey}>
       <h1 className="pl-hidden">New page</h1>
       <PageFields
         draft={draft}
