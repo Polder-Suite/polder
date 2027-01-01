@@ -155,11 +155,8 @@ a {
 .nav a.btn.main {
   color: var(--onact);
 }
-/* The headline, the products around it and their screens coming up from below. It fills the screen. */
+/* The headline, the products and the screens coming up from below, with room around each. */
 .hero {
-  position: relative;
-  isolation: isolate;
-  overflow: clip;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -170,18 +167,17 @@ a {
 }
 .hero .say {
   display: grid;
-  gap: clamp(18px, 2.6vh, 28px);
-  margin-bottom: clamp(28px, 4vh, 56px);
+  gap: clamp(20px, 3vh, 32px);
   justify-items: center;
   text-align: center;
-  padding-top: clamp(24px, 5vh, 72px);
+  padding-top: clamp(32px, 8vh, 112px);
 }
 .hero h1 {
-  font-size: clamp(36px, min(4.4vw, 9vh), 88px);
+  font-size: clamp(36px, min(4vw, 8.5vh), 76px);
   max-width: 16em;
 }
 .hero .say p {
-  font-size: clamp(18px, 1.25vw, 23px);
+  font-size: clamp(18px, 1.15vw, 21px);
   max-width: 36em;
   color: var(--mute);
 }
@@ -191,30 +187,50 @@ a {
   justify-content: center;
   gap: 12px;
 }
+.ring {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px clamp(16px, 2.6vw, 40px);
+  margin-block: clamp(28px, 5vh, 56px) clamp(40px, 8vh, 104px);
+}
+.ring a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--mute);
+  font-size: 16px;
+  text-decoration: none;
+}
+.ring a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.ring a svg {
+  width: 28px;
+}
+.ring b {
+  font-weight: 600;
+}
 .art {
   /* The width of the screenshot in front. The others and the height follow from it. */
-  --front: clamp(min(600px, 78vw), 52vw, 1100px);
+  --front: clamp(min(600px, 78vw), 44vw, 900px);
   position: relative;
   flex: 1;
   align-self: stretch;
+  /* The full width of the screen, past the padding of the band. */
   margin-inline: calc(-1 * max(5vw, 16px, calc((100vw - 1240px) / 2)));
   /* At the bottom of the screen, and never taller than the screenshot, so nothing is left empty below it. */
   margin-top: auto;
-  min-height: calc(var(--front) * 0.55);
+  min-height: calc(var(--front) * 0.32);
   max-height: calc(var(--front) * 0.7);
-}
-/* The blue ground the screens stand on. */
-.art::before {
-  content: "";
-  position: absolute;
-  inset: 22% 12% 0;
-  border-radius: 200px 0 0 0;
-  background: #0863eb;
 }
 .shots {
   position: absolute;
   inset: 0;
-  /* Cut off at the sides and the bottom. The shadows go on above. */
+  /* Cut off at the bottom. The shadows go on above. */
   clip-path: inset(-80px 0 0);
 }
 .shots picture {
@@ -225,171 +241,43 @@ a {
   width: 100%;
   height: auto;
   border-radius: 12px 12px 12px 0;
-  box-shadow: 0 18px 50px rgba(11, 11, 69, 0.38);
+  box-shadow: 0 18px 60px rgba(11, 11, 69, 0.3);
 }
 .shots .front {
+  z-index: 1;
   width: var(--front);
   left: calc(50% - var(--front) / 2);
   top: 0;
 }
 .shots .left,
 .shots .right {
-  width: calc(var(--front) * 0.7);
-  top: 18%;
+  width: calc(var(--front) * 0.6);
+  top: 30%;
+  opacity: 0.7;
 }
 .shots .left {
-  left: calc(50% - var(--front) * 0.934);
-  rotate: -5deg;
+  left: calc(50% - var(--front) * 0.94);
+  rotate: -4deg;
 }
 .shots .right {
-  right: calc(50% - var(--front) * 0.934);
-  rotate: 5deg;
-}
-.shapes {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-}
-.shapes svg {
-  position: absolute;
-  bottom: 0;
-  height: auto;
-}
-.leaf {
-  left: 0;
-  width: 22vw;
-  opacity: 0.55;
-}
-.sun {
-  right: 0;
-  width: 25vw;
-}
-
-/* The products: a row below the buttons, and around the headline where there is room beside it. */
-.ring {
-  display: flex;
-  justify-content: center;
-  gap: clamp(8px, 1.4vw, 16px);
-  margin-top: 28px;
-}
-.ring a {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  width: 92px;
-  padding: 12px 4px 10px;
-  border-radius: 18px 18px 18px 0;
-  background: #fff;
-  color: #0b0b45;
-  text-align: center;
-  text-decoration: none;
-  box-shadow: 0 14px 32px rgba(11, 11, 69, 0.28);
-}
-.ring a:focus-visible {
-  outline-color: var(--act);
-}
-.ring a:hover b {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.ring a svg {
-  width: 36px;
-  margin-bottom: 6px;
-}
-.ring b {
-  font-size: 15px;
-  line-height: 1.2;
-}
-.ring span {
-  display: none;
-  margin-top: 2px;
-  font-size: 13px;
-  line-height: 1.25;
-  color: #555879;
-}
-@media (min-width: 1280px) and (min-height: 640px) {
-  .ring {
-    display: contents;
-  }
-  .ring a {
-    position: absolute;
-    z-index: 1;
-    width: clamp(112px, 8vw, 156px);
-    aspect-ratio: 1;
-    padding: 8px;
-    border-radius: 24px 24px 24px 0;
-  }
-  .ring a svg {
-    width: 44px;
-  }
-  .ring b {
-    font-size: 18px;
-  }
-  .ring span {
-    display: block;
-  }
-  .ring a:nth-of-type(1) {
-    left: 3.5%;
-    top: 7%;
-  }
-  .ring a:nth-of-type(2) {
-    left: 9%;
-    top: 34%;
-  }
-  .ring a:nth-of-type(3) {
-    right: 3.5%;
-    top: 7%;
-  }
-  .ring a:nth-of-type(4) {
-    right: 9%;
-    top: 34%;
-  }
-  .ring a:nth-of-type(5) {
-    right: 2.5%;
-    top: 66%;
-  }
-}
-@media (max-width: 620px) {
-  .ring {
-    width: 100%;
-    gap: 6px;
-  }
-  .ring a {
-    flex: 1;
-    width: auto;
-    border-radius: 12px 12px 12px 0;
-  }
-  .ring a svg {
-    width: 30px;
-  }
-  .ring b {
-    font-size: 13px;
-  }
+  right: calc(50% - var(--front) * 0.94);
+  rotate: 4deg;
 }
 @media (max-width: 600px) {
-  .art {
-    min-height: 105vw;
-    max-height: 105vw;
-  }
-  .art::before {
-    inset: 30% 0 0;
-    border-radius: 100px 0 0 0;
-  }
-  .shots .front {
-    width: 66vw;
-    left: 17vw;
-  }
   .shots .left,
   .shots .right {
-    width: 50vw;
-    top: 16%;
+    width: 46vw;
   }
   .shots .left {
-    left: -12vw;
+    left: -14vw;
   }
   .shots .right {
-    right: -12vw;
+    right: -14vw;
+  }
+  .art {
+    --front: 70vw;
+    min-height: 60vw;
+    max-height: 86vw;
   }
 }
 
@@ -1142,10 +1030,8 @@ symbol {
       view-timeline: --hero;
     }
     .hero .say,
-    .art,
-    .leaf,
-    .sun,
-    .ring a {
+    .ring,
+    .art {
       animation: sink linear both;
       animation-timeline: --hero;
       animation-range: exit 0% exit 100%;
@@ -1153,37 +1039,11 @@ symbol {
     .hero .say {
       --to: 260px;
     }
+    .ring {
+      --to: 200px;
+    }
     .art {
       --to: 120px;
-    }
-    .leaf {
-      --to: 200px;
-      --turn: -14deg;
-      transform-origin: 0 100%;
-    }
-    .sun {
-      --to: -260px;
-    }
-    /* The products come loose from each other. */
-    .ring a:nth-of-type(1) {
-      --to: -150px;
-      --turn: 8deg;
-    }
-    .ring a:nth-of-type(2) {
-      --to: 70px;
-      --turn: 14deg;
-    }
-    .ring a:nth-of-type(3) {
-      --to: -90px;
-      --turn: -10deg;
-    }
-    .ring a:nth-of-type(4) {
-      --to: 60px;
-      --turn: 12deg;
-    }
-    .ring a:nth-of-type(5) {
-      --to: -40px;
-      --turn: -14deg;
     }
 
     /* A scene comes in: the shape rises, the screenshot swings in from the side and the text follows. */
