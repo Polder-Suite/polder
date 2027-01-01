@@ -1,7 +1,37 @@
-//! Whether a text is one emoji, as it is typed in front of the title of a page.
+//! The emoji in front of the title of a page.
+
+use polder_core::domain::Invalid;
+use serde::Serialize;
+
+/// Exactly one emoji.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(transparent)]
+#[sqlx(transparent)]
+pub(crate) struct Emoji(String);
+
+impl Emoji {
+    /// The most characters in one emoji: a family with skin tones has eleven.
+    const MAX: usize = 16;
+
+    pub fn parse(emoji: &str) -> Result<Self, Invalid> {
+        if emoji.chars().count() <= Self::MAX && is_one(emoji) {
+            Ok(Self(emoji.to_owned()))
+        } else {
+            Err(Invalid::new(
+                "The emoji is not one emoji",
+                "Send one emoji, such as 🚀, or leave it out",
+            ))
+        }
+    }
+
+    /// Empty text is not the same as leaving it out.
+    pub fn parse_optional(emoji: Option<&str>) -> Result<Option<Self>, Invalid> {
+        emoji.map(Self::parse).transpose()
+    }
+}
 
 /// A person with a skin tone, a family or a flag is one emoji of several characters.
-pub fn is_one(text: &str) -> bool {
+fn is_one(text: &str) -> bool {
     let mut rest = text.chars().peekable();
     let Some(first) = rest.next() else {
         return false;
@@ -56,7 +86,7 @@ fn is_picture(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_one;
+    use super::*;
 
     #[test]
     fn one_emoji_is_taken() {
@@ -82,6 +112,15 @@ mod tests {
             "…",
         ] {
             assert!(!is_one(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn empty_text_is_refused_and_leaving_it_out_is_not() {
+        assert_eq!(Emoji::parse_optional(None), Ok(None));
+        assert!(Emoji::parse_optional(Some("🚀")).is_ok());
+        for text in ["", &"\u{1F468}\u{200D}".repeat(20)] {
+            assert!(Emoji::parse_optional(Some(text)).is_err(), "{text:?}");
         }
     }
 }
