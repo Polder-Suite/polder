@@ -26,13 +26,22 @@ Make it from scratch under Workspace, Templates, New Template. Do not generate i
 | `GITHUB_CLIENT_ID` | empty, optional | Leave empty at first. Polder shows how to get it once it runs. |
 | `GITHUB_CLIENT_SECRET` | empty, optional | Leave empty at first. Polder shows how to get it once it runs. |
 
+## Listing
+
+| Field | Value |
+| --- | --- |
+| Name | `Polder Suite` |
+| Description | On-call, service catalog, work tracking and docs for software teams |
+| Category | Other |
+| Icon | `https://raw.githubusercontent.com/Polder-Suite/polder/main/assets/logo.png` |
+
 ## Overview text
 
 The rest of this page is the text for the overview of the template.
 
 ---
 
-# Deploy and Host Polder Suite with Railway
+# Deploy and Host Polder Suite on Railway
 
 Polder Suite is a free, open source set of tools for teams that build and run software: On-call, Catalog, Work and Docs, with one login. This is an early version. On-call decides who must be paged and shows it on screen, but it does not send messages or make calls yet.
 
@@ -68,3 +77,9 @@ The template does not make backups. Redeploy the service from its image to updat
 
 - [Source code and documentation](https://github.com/Polder-Suite/polder)
 - [Make a GitHub OAuth app](https://github.com/settings/developers)
+
+### Why Deploy Polder Suite on Railway?
+
+Railway is a singular platform to deploy your infrastructure stack. Railway will host your infrastructure so you don't have to deal with configuration, while allowing you to vertically and horizontally scale it.
+
+By deploying Polder Suite on Railway, you are one step closer to supporting a complete full-stack application with minimal burden. Host your servers, databases, AI agents, and more on Railway.
