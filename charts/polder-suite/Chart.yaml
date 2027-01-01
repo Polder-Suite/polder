@@ -3,9 +3,9 @@ name: polder-suite
 description: On-call, Catalog, Work and Docs for teams that build and run software, in one program
 type: application
 # Raise it with every change to the chart: a version is published once.
-version: 0.1.0
-# The tag of the image. `edge` is the newest build of main.
-appVersion: edge
+version: 0.1.1
+# The tag of the image: a release of Polder.
+appVersion: "0.1.0"
 home: https://poldersuite.com
 icon: https://raw.githubusercontent.com/Polder-Suite/polder/main/assets/icon.png
 sources:

@@ -33,7 +33,8 @@ image:
   repository: ghcr.io/polder-suite/polder-suite
   # Empty uses the appVersion of the chart.
   tag: ""
-  # edge changes, so it is fetched at every start.
+  # Set it to edge for the newest build of main.
+  # That tag changes, so the image is looked up at every start.
   pullPolicy: Always
 
 service:

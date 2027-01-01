@@ -48,6 +48,27 @@ Then open the address again. The log has the setup code for the first account:
 kubectl logs deployment/polder-polder-suite --namespace polder | grep "setup code"
 ```
 
+## Only trying it out
+
+Without a Postgres, a domain or a certificate, this runs Polder in a test cluster. The data is gone when the Postgres pod stops.
+
+```
+kubectl create namespace polder
+kubectl run postgres --namespace polder --image postgres:17-alpine --port 5432 --expose \
+  --env POSTGRES_USER=polder --env POSTGRES_PASSWORD=polder
+helm install polder oci://ghcr.io/polder-suite/charts/polder-suite --namespace polder \
+  --set publicUrl=http://localhost:4100 \
+  --set databaseUrl=postgres://polder:polder@postgres:5432/polder
+kubectl port-forward service/polder-polder-suite 4100:80 --namespace polder
+```
+
+Then open http://localhost:4100. Once you have the two values from GitHub, add them. Then start the `port-forward` again, because Polder restarts:
+
+```
+helm upgrade polder oci://ghcr.io/polder-suite/charts/polder-suite --namespace polder \
+  --reuse-values --set github.clientId=... --set github.clientSecret=...
+```
+
 ## Settings
 
 [values.yaml](values.yaml) explains every setting. What the settings of Polder itself mean is in the [README](../../README.md#run-everything-in-one-container).
@@ -55,5 +76,5 @@ kubectl logs deployment/polder-polder-suite --namespace polder | grep "setup cod
 ## Good to know
 
 - It runs one copy and cannot run more yet. During an update Polder is away for a few seconds.
-- The image is `edge`, the newest build, until there is a release. `kubectl rollout restart` fetches a newer one. Set `image.tag` to choose another.
+- Each version of the chart installs one release of Polder. To update, run `helm upgrade` with the same values. Set `image.tag` to `edge` for the newest build instead.
 - The chart makes no backups. Everything that Polder keeps is in Postgres, in the databases `polder_hub`, `polder_on_call`, `polder_catalog`, `polder_work` and `polder_docs`.
