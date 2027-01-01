@@ -310,18 +310,21 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
         let answer = api.send(who, "POST", &path, &[], json!({})).await;
         assert_code(&answer, StatusCode::FORBIDDEN, "not_a_member");
     }
-    for (path, body) in [
-        ("/v1/schedules/open-rota", rota("open")),
-        // Moving needs the right to change both.
-        (
-            "/v1/escalation-policies/default",
-            json!({ "name": "x", "workspace": "open", "default": true,
-                "steps": [step(0, ("person", "eva"))] }),
-        ),
-    ] {
-        let answer = api.send(&api.eva, "PUT", path, &[], body).await;
-        assert_code(&answer, StatusCode::FORBIDDEN, "not_a_member");
+    let path = "/v1/schedules/open-rota";
+    let answer = api.send(&api.eva, "PUT", path, &[], rota("open")).await;
+    assert_code(&answer, StatusCode::FORBIDDEN, "not_a_member");
+    // Nothing moves, and a workspace that is hidden is not given away by that.
+    let path = "/v1/escalation-policies/default";
+    let policy = |workspace: &str| {
+        json!({ "name": "x", "workspace": workspace, "default": true,
+            "steps": [step(0, ("person", "eva"))] })
+    };
+    for who in [&api.eva, &mia, &api.noor] {
+        let answer = api.send(who, "PUT", path, &[], policy("open")).await;
+        assert_code(&answer, StatusCode::CONFLICT, "workspace_fixed");
     }
+    api.same_as_unknown(&api.eva, "PUT", path, "secret", "ghost", policy("{}"))
+        .await;
     let path = format!("/v1/alerts/{open}/acknowledge");
     ok(&api, &mia, "POST", &path, json!({})).await;
 }

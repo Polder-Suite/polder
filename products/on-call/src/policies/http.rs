@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use super::{
-    domain::{self, Steps, people_in, schedules_in},
+    domain::{self, Steps, people_in},
     escalation::Step,
     store,
 };
@@ -144,27 +144,21 @@ pub(super) async fn put(
     let steps = Steps::parse(policy.steps)?;
     check_version(&headers, current.as_ref().map(|current| current.version))?;
     let asked = policy.workspace.as_deref();
-    let moved = match (&current, asked) {
-        (None, _) => Some(workspaces::for_new(&mut transaction, &actor, asked).await?),
-        (Some(_), None) => None,
-        (Some(current), Some(asked)) => {
+    // Who is in it already may stay.
+    let (workspace_id, workspace, there) = match current {
+        Some(current) => {
             let at = &current.workspace_id;
-            let moved = workspaces::move_to(&mut transaction, &actor, at, asked).await?;
-            if moved.is_some() {
-                check_stays(schedules_in(&current.steps.0))?;
-            }
-            moved
+            workspaces::check_same(&mut transaction, &actor, at, asked).await?;
+            (
+                current.workspace_id,
+                current.workspace,
+                people_in(&current.steps.0),
+            )
         }
-    };
-    // Who is in it already may stay, unless it moves.
-    let (workspace_id, workspace, there) = match (moved, current) {
-        (None, Some(current)) => (
-            current.workspace_id,
-            current.workspace,
-            people_in(&current.steps.0),
-        ),
-        (Some(moved), _) => (moved.id, moved.key, Vec::new()),
-        (None, None) => return Err(ApiError::internal("a new policy without a workspace")),
+        None => {
+            let new = workspaces::for_new(&mut transaction, &actor, asked).await?;
+            (new.id, new.key, Vec::new())
+        }
     };
     let changeable = actor.changeable_workspace(Some(&workspace_id))?;
     let people = steps.people();
@@ -220,20 +214,6 @@ pub(super) async fn put(
     .await?;
     transaction.commit().await?;
     Ok((etag(version), Json(saved)))
-}
-
-/// Moving a policy that pages a schedule would change who is paged without saying so.
-fn check_stays(mut schedules: Vec<String>) -> Result<(), ApiError> {
-    if schedules.is_empty() {
-        return Ok(());
-    }
-    schedules.sort();
-    schedules.dedup();
-    Err(ApiError::conflict(
-        "in_use_here",
-        format!("The policy pages the schedules {}", schedules.join(", ")),
-        "Page people instead of those schedules first, or make a new policy there",
-    ))
 }
 
 /// A step only uses a schedule of the same workspace. Another one is like none.

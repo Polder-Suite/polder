@@ -144,24 +144,27 @@ pub async fn for_new(
     }
 }
 
-/// For a change of the workspace of something that exists and that the actor can see.
-/// Nothing when it is in that workspace already. Moving needs the right to change both,
-/// and an agent cannot move things by itself.
-pub async fn move_to(
+/// For a change of something that exists and that the actor can see: refuses `key` when it
+/// is another workspace than the one it is in. Workspaces keep things apart, so nothing
+/// moves from one to another.
+pub async fn check_same(
     connection: &mut PgConnection,
     actor: &Actor,
     current_id: &str,
-    key: &str,
-) -> Result<Option<Workspace>, ApiError> {
+    key: Option<&str>,
+) -> Result<(), ApiError> {
+    let Some(key) = key else {
+        return Ok(());
+    };
     let workspace = find(connection, actor, key).await?;
     if workspace.id == current_id {
-        return Ok(None);
+        return Ok(());
     }
-    actor.refuse_agent()?;
-    actor.require_change(Some(current_id))?;
-    actor.require_change(Some(&workspace.id))?;
-    check_open(&workspace)?;
-    Ok(Some(workspace))
+    Err(ApiError::conflict(
+        "workspace_fixed",
+        "Nothing moves from one workspace to another",
+        format!("Keep it where it is, or make a new one in the workspace {key}"),
+    ))
 }
 
 /// Refuses something new in an archived workspace.

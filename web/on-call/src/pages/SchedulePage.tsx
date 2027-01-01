@@ -20,7 +20,6 @@ import {
   useOpenedWorkspace,
   ReadOnly,
   useWorkspaces,
-  MoveWorkspace,
 } from '@polder/ui';
 import { NotMembers, Announce, useNames, useNow, when } from '../common';
 import { OverrideForm } from '../components/OverrideForm';
@@ -133,17 +132,6 @@ function Detail({
               <Button variant="secondary" onClick={() => setEditing({ rotation, etag })}>
                 Edit rotation
               </Button>
-              {rotation.workspace !== undefined && (
-                <MoveWorkspace
-                  what={rotation.name}
-                  workspace={rotation.workspace}
-                  along="Its overrides move along. A schedule that a policy pages cannot be moved."
-                  onMove={async (workspace) => {
-                    await api.put(path, { ...rotation, workspace }, { ifMatch: etag ?? undefined });
-                    await reload();
-                  }}
-                />
-              )}
               <Button icon="plus" onClick={() => setAdding(true)}>
                 Add override
               </Button>

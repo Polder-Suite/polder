@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, Button, Link, Loaded, PageHeader, StatusTag, useData, useSession, useOpenedWorkspace, ReadOnly, useWorkspaces, MoveWorkspace } from '@polder/ui';
+import { api, Button, Link, Loaded, PageHeader, StatusTag, useData, useSession, useOpenedWorkspace, ReadOnly, useWorkspaces } from '@polder/ui';
 import { NotMembers, Announce } from '../common';
 import { PolicyChain } from '../components/PolicyChain';
 import { PolicyForm } from '../components/PolicyForm';
@@ -38,17 +38,6 @@ export function PolicyPage({ id }: { id: string }) {
               <Button variant="secondary" onClick={() => setEditing({ policy, etag: data.data!.etag })}>
                 Edit policy
               </Button>
-              {policy.workspace !== undefined && (
-                <MoveWorkspace
-                  what={policy.name}
-                  workspace={policy.workspace}
-                  along="From then on it handles its services there. A policy that pages a schedule cannot be moved."
-                  onMove={async (workspace) => {
-                    await api.put(path, { ...policy, workspace }, { ifMatch: data.data!.etag ?? undefined });
-                    await data.refetch();
-                  }}
-                />
-              )}
             </div>
           )
         }

@@ -12,7 +12,6 @@ import {
   useData,
   useSession,
   useWorkspaces,
-  MoveWorkspace,
   ReadOnly,
 } from '@polder/ui';
 import type { Board } from '../board';
@@ -102,14 +101,6 @@ export function SettingsPage({ project: first }: { project: Project }) {
     setBusy(false);
   }
 
-  async function move(workspace: string) {
-    // Keeps showing this project when it has moved.
-    navigate(`/settings?project=${encodeURIComponent(project.key)}`, { replace: true });
-    const { name, statuses } = project;
-    setSaved(await api.put<Project>(projectPath(project.key), { name, statuses, workspace }, { ifMatch: etagOf(project.version) }));
-    await projects.refetch();
-  }
-
   function discard() {
     setDraft(undefined);
     setError(undefined);
@@ -119,16 +110,6 @@ export function SettingsPage({ project: first }: { project: Project }) {
     <>
       <PageHeader
         title="Project settings"
-        actions={
-          allowed && (
-            <MoveWorkspace
-              what={project.name}
-              workspace={project.workspace}
-              along="Its items and cycles move along."
-              onMove={move}
-            />
-          )
-        }
       >
         The key <span className="pl-key">{project.key}</span> cannot be changed.
         {!allowed && ' You can look, but not change these.'}

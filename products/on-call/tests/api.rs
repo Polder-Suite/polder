@@ -841,7 +841,7 @@ async fn schedules_and_policies_are_in_a_workspace(pool: PgPool) {
         assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
     }
 
-    // Moving, by a person. An agent may not change these at all.
+    // It never moves, and a refused change saves nothing.
     let mut body = weekly(&["eva"]);
     body["workspace"] = json!("general");
     let refused = api
@@ -854,16 +854,21 @@ async fn schedules_and_policies_are_in_a_workspace(pool: PgPool) {
         )
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    let moved = api.put("/v1/schedules/primary", body.clone()).await;
-    assert_eq!(moved.body["workspace"], "general");
+    body["people"] = json!(["noor"]);
+    let refused = api.put("/v1/schedules/primary", body.clone()).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.body["code"], "workspace_fixed");
+    let after = api.get("/v1/schedules/primary").await;
+    assert_eq!(after.body, saved.body);
 
-    // Nothing new in an archived workspace, and nothing moves there.
+    // Nothing new in an archived workspace. What is there can still be changed, also when
+    // it says where it is.
     api.archive_workspace("org_1", "ops").await;
     body["workspace"] = json!("ops");
-    for path in ["/v1/schedules/primary", "/v1/schedules/other"] {
-        let refused = api.put(path, body.clone()).await;
-        assert_eq!(refused.body["code"], "workspace_archived", "{path}");
-    }
+    let refused = api.put("/v1/schedules/other", body.clone()).await;
+    assert_eq!(refused.body["code"], "workspace_archived");
+    let changed = api.put("/v1/schedules/primary", body).await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     let new = api.put("/v1/schedules/other", weekly(&["noor"])).await;
     assert_eq!(new.body["workspace"], "general", "{}", new.body);
     let list = api.get("/v1/escalation-policies?workspace=ops").await.body;
@@ -1131,16 +1136,15 @@ async fn a_policy_and_its_schedules_stay_in_one_workspace(pool: PgPool) {
         .put("/v1/escalation-policies/web", policy("ops", "there"))
         .await;
     assert_eq!(made.status, StatusCode::OK, "{}", made.body);
-    // Neither of the two leaves the other behind.
+    // Neither of the two can leave, also a policy that only pages a person.
     let mut moved = weekly(&["noor"]);
     moved["workspace"] = json!("general");
-    for (path, body, named) in [
-        ("/v1/schedules/there", moved.clone(), "web"),
-        (
-            "/v1/escalation-policies/web",
-            policy("general", "there"),
-            "there",
-        ),
+    let person = json!({ "name": "Web", "workspace": "general", "services": ["web"],
+        "steps": [{ "after_minutes": 0, "person": "eva", "notify": ["push"] }] });
+    for (path, body) in [
+        ("/v1/schedules/there", moved),
+        ("/v1/escalation-policies/web", policy("general", "there")),
+        ("/v1/escalation-policies/web", person),
     ] {
         let refused = api.put(path, body).await;
         assert_eq!(
@@ -1149,8 +1153,7 @@ async fn a_policy_and_its_schedules_stay_in_one_workspace(pool: PgPool) {
             "{path}: {}",
             refused.body
         );
-        assert_eq!(refused.body["code"], "in_use_here", "{path}");
-        assert!(refused.body["title"].as_str().unwrap().contains(named));
+        assert_eq!(refused.body["code"], "workspace_fixed", "{path}");
     }
     // Nothing changed, and it still pages.
     assert_eq!(api.get("/v1/escalation-policies/web").await.body, made.body);
@@ -1159,18 +1162,6 @@ async fn a_policy_and_its_schedules_stay_in_one_workspace(pool: PgPool) {
     assert_eq!(workspace_of(&api, &received).await, "ops");
     api.tick(0).await;
     assert_eq!(api.paged().await.len(), 1);
-    // Without the schedule, the policy moves and its services go along.
-    let mut body = json!({ "name": "Web", "workspace": "ops", "services": ["web"],
-        "steps": [{ "after_minutes": 0, "person": "eva", "notify": ["push"] }] });
-    api.put("/v1/escalation-policies/web", body.clone()).await;
-    body["workspace"] = json!("general");
-    let gone = api.put("/v1/escalation-policies/web", body).await;
-    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
-    assert_eq!(gone.body["services"], json!(["web"]));
-    let freed = api.put("/v1/schedules/there", moved).await;
-    assert_eq!(freed.body["workspace"], "general", "{}", freed.body);
-    // The alert that was open stays where it was.
-    assert_eq!(workspace_of(&api, &received).await, "ops");
 }
 
 #[sqlx::test(migrations = false)]

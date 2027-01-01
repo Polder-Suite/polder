@@ -100,27 +100,6 @@ describe('the menu of Docs', () => {
     expect(writes(calls)[0]!.body).toMatchObject({ workspace: 'web', parent: null });
   });
 
-  it('moves a page to another workspace from its actions, and goes along', async () => {
-    const user = userEvent.setup();
-    let moved = false;
-    const calls = show('/pages/pag_1', {
-      ...two,
-      'GET /v1/pages/pag_1': () => found(page(moved ? { workspace: 'web' } : {})),
-      'PATCH /v1/pages/pag_1': () => {
-        moved = true;
-        return found(page({ workspace: 'web' }));
-      },
-    });
-    await user.click(await screen.findByRole('button', { name: 'More' }));
-    await user.click(screen.getByRole('button', { name: 'Move to another workspace' }));
-    screen.getByText(/Pages under this one move along/);
-    await user.click(screen.getByRole('combobox', { name: 'To which workspace?' }));
-    await user.click(screen.getByRole('option', { name: 'Web' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move' }));
-    await screen.findByRole('button', { name: /Web.*switch workspace/ });
-    expect(writes(calls)[0]!.body).toEqual({ workspace: 'web' });
-  });
-
   it('has the pages of one collection, and of the one you switch to', async () => {
     const user = userEvent.setup();
     show('/', {

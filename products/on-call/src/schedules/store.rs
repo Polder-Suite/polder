@@ -119,7 +119,8 @@ pub(super) async fn people_in_overrides(
     .await
 }
 
-/// Adds or changes a schedule, and returns its version.
+/// Adds a schedule to this workspace, or changes it, and returns its version. One that
+/// exists stays where it is.
 pub(super) async fn save(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -131,8 +132,7 @@ pub(super) async fn save(
         "INSERT INTO schedules AS s (organisation_id, id, rotation, workspace_id)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (organisation_id, id)
-         DO UPDATE SET rotation = excluded.rotation, workspace_id = excluded.workspace_id,
-             version = s.version + 1
+         DO UPDATE SET rotation = excluded.rotation, version = s.version + 1
          RETURNING version",
     )
     .bind(&actor.organisation_id)

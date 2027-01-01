@@ -789,35 +789,48 @@ async fn every_item_is_in_a_workspace(pool: PgPool) {
         assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
     }
 
-    // Only a person moves it.
+    api.archive_workspace("org_1", "ops").await;
     let refused = api
-        .send(
-            &api.agent,
-            "PUT",
-            "/v1/items/db",
-            &[],
-            json!({ "workspace": "general", "kind": "database" }),
+        .put("/v1/items/new", json!({ "workspace": "ops" }))
+        .await;
+    assert_eq!(refused.body["code"], "workspace_archived");
+    // What is there can still be changed, also when it says where it is.
+    let body = json!({ "workspace": "ops", "name": "Old" });
+    assert_eq!(item(&api, "db", body).await["workspace"], "ops");
+}
+
+#[sqlx::test(migrations = false)]
+async fn nothing_moves_to_another_workspace(pool: PgPool) {
+    let api = catalog(pool).await;
+    api.workspace("org_1", "ops").await;
+    for key in ["web", "db"] {
+        item(
+            &api,
+            key,
+            json!({ "workspace": "general", "kind": "service" }),
         )
         .await;
-    assert_eq!(
-        refused.body["code"], "agent_not_allowed",
-        "{}",
-        refused.body
-    );
-    let moved = item(
-        &api,
-        "db",
-        json!({ "workspace": "general", "kind": "database" }),
-    )
-    .await;
-    assert_eq!(moved["workspace"], "general");
-
-    api.archive_workspace("org_1", "ops").await;
-    for key in ["db", "new"] {
-        let path = format!("/v1/items/{key}");
-        let refused = api.put(&path, json!({ "workspace": "ops" })).await;
-        assert_eq!(refused.body["code"], "workspace_archived", "{key}");
     }
+    relate(&api, "web", &[("needs", "db")]).await;
+    let before = read(&api, "/v1/items/db").await;
+    for path in ["/v1/items/db", "/v1/services/db"] {
+        for who in [&api.noor, &api.agent] {
+            let body = json!({ "workspace": "ops", "name": "Elsewhere" });
+            let refused = api.send(who, "PUT", path, &[], body).await;
+            assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+            assert_eq!(refused.body["code"], "workspace_fixed", "{path}");
+        }
+        let refused = api.put(path, json!({ "workspace": "nope" })).await;
+        assert_eq!(refused.body["code"], "unknown_workspace", "{path}");
+    }
+    for tool in ["register_item", "register_service"] {
+        let arguments = json!({ "workspace": "ops", "key": "db" });
+        let (failed, answer) = api.tool(&api.agent, tool, arguments).await;
+        assert!(failed, "{answer}");
+        assert_eq!(answer["code"], "workspace_fixed", "{tool}: {answer}");
+    }
+    // Not the name, the workspace or the relations.
+    assert_eq!(read(&api, "/v1/items/db").await, before);
 }
 
 #[sqlx::test(migrations = false)]
@@ -867,46 +880,4 @@ async fn a_source_only_places_what_is_new(pool: PgPool) {
         "{}",
         refused.body
     );
-}
-
-#[sqlx::test(migrations = false)]
-async fn moving_an_item_removes_only_the_relations_with_what_stays(pool: PgPool) {
-    let api = catalog(pool).await;
-    api.workspace("org_1", "ops").await;
-    for key in ["web", "db", "queue", "box"] {
-        item(&api, key, json!({ "workspace": "general" })).await;
-    }
-    relate(&api, "web", &[("needs", "db")]).await;
-    relate(&api, "db", &[("runs_on", "box")]).await;
-    relate(&api, "queue", &[("needs", "web")]).await;
-    sync(
-        &api,
-        "aws",
-        json!([{ "key": "queue", "relations": [{ "type": "needs", "item": "db" }] }]),
-    )
-    .await;
-    assert_eq!(
-        keys(&read(&api, "/v1/items/db/impact").await),
-        ["queue", "web"]
-    );
-
-    item(&api, "db", json!({ "workspace": "ops" })).await;
-    let moved = read(&api, "/v1/items/db").await;
-    assert_eq!(moved["relations"], json!([]), "{moved}");
-    assert_eq!(moved["incoming"], json!([]), "{moved}");
-    assert_eq!(keys(&read(&api, "/v1/items/db/impact").await), [""; 0]);
-    // The items and what connects the ones that stayed are still there.
-    for key in ["web", "queue", "box"] {
-        assert_eq!(
-            read(&api, &format!("/v1/items/{key}")).await["workspace"],
-            "general"
-        );
-    }
-    let queue = read(&api, "/v1/items/queue").await;
-    assert_eq!(queue["relations"].as_array().unwrap().len(), 1, "{queue}");
-    assert_eq!(queue["relations"][0]["item"], "web");
-    let (_, answer) = api
-        .tool(&api.agent, "what_breaks_if", json!({ "item": "box" }))
-        .await;
-    assert!(!answer.to_string().contains("db"), "{answer}");
 }

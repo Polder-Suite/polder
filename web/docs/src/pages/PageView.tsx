@@ -21,7 +21,6 @@ import {
   useSession,
   type Page,
   useOpenedWorkspace,
-  MoveWorkspace,
   useWorkspaces,
   ReadOnly,
 } from '@polder/ui';
@@ -215,15 +214,6 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
                       <Button variant="quiet" onClick={() => setDialog('move')}>
                         Move
                       </Button>
-                      <MoveWorkspace
-                        what={page.title}
-                        workspace={page.workspace}
-                        along="Pages under this one move along, with their history and suggestions. It goes to the top of the tree."
-                        onMove={async (workspace) => {
-                          await api.patch(pagePath(page.id), { workspace }, { ifMatch: etag ?? undefined });
-                          await reload();
-                        }}
-                      />
                       <Button variant="quiet" onClick={() => setDialog('archive')}>
                         Archive
                       </Button>

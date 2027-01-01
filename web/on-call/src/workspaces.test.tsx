@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { choose, mockApi, WithWorkspaces } from '@polder/ui/testing';
+import { mockApi, WithWorkspaces } from '@polder/ui/testing';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { RotationForm } from './components/RotationForm';
@@ -101,15 +101,5 @@ describe('On-call in one workspace', () => {
     expect(screen.queryByRole('option', { name: /Site/ })).toBeNull();
     // The default of another workspace does not count here.
     screen.getByText('For every service without a policy.');
-  });
-
-  it('moves a policy with everything else as it was, and goes along', async () => {
-    const user = userEvent.setup();
-    const put = show(<PolicyPage id="payments" />);
-    await user.click(await screen.findByRole('button', { name: 'Move to another workspace' }));
-    await choose(user, screen.getByRole('combobox', { name: /To which workspace/ }), 'web');
-    await user.click(screen.getByRole('button', { name: 'Move' }));
-    await waitFor(() => expect(put()).toEqual({ ...policy, workspace: 'web' }));
-    await waitFor(() => expect(localStorage.getItem('polder.workspace.Acme')).toBe('web'));
   });
 });

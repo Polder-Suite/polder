@@ -218,22 +218,17 @@ pub async fn save(
         }
     }
     let asked = new.workspace.as_deref();
-    let moved_to = match (&at, asked) {
-        (None, asked) => Some(workspaces::for_new(&mut transaction, actor, asked).await?),
-        (Some(at), Some(asked)) => workspaces::move_to(&mut transaction, actor, at, asked).await?,
-        (Some(_), None) => None,
-    };
-    let workspace = match (&moved_to, current) {
-        (None, Some(current)) => current,
-        (moved_to, _) => {
-            let id = moved_to.as_ref().map(|workspace| workspace.id.as_str());
-            actor.changeable_workspace(id)?
+    if let Some(at) = &at {
+        workspaces::check_same(&mut transaction, actor, at, asked).await?;
+    }
+    let workspace = match current {
+        Some(current) => current,
+        None => {
+            let new = workspaces::for_new(&mut transaction, actor, asked).await?;
+            actor.changeable_workspace(Some(&new.id))?
         }
     };
     store::save(&mut transaction, organisation, &workspace, &key, &new).await?;
-    if at.is_some() && moved_to.is_some() {
-        relations::leave_behind(&mut transaction, organisation, &workspace, &key).await?;
-    }
     let (item, version) = store::read(&mut transaction, actor, key.as_str())
         .await?
         .ok_or_else(|| unknown(key.as_str()))?;

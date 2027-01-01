@@ -13,7 +13,7 @@ use sqlx::PgPool;
 
 pub use domain::RelationType;
 pub use http::{Reach, Target, impact, replace_needs};
-pub use store::{declared_needs, incoming, leave_behind, outgoing};
+pub use store::{declared_needs, incoming, outgoing};
 
 pub fn routes() -> Router<PgPool> {
     Router::new()

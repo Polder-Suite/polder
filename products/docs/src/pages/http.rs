@@ -164,7 +164,7 @@ pub(super) struct Changes {
     /// Null takes it away.
     #[serde(default, deserialize_with = "nullable")]
     emoji: Option<Option<String>>,
-    /// Moves the page with everything under it. Without a parent it goes to the top.
+    /// Only the one that the page is in.
     #[serde(default, deserialize_with = "nullable")]
     workspace: Option<Option<String>>,
     /// Moves the page with everything under it. Without a parent it goes to the top.
@@ -220,7 +220,7 @@ pub(super) async fn patch(
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, organisation).await?;
     let old = store::read(&mut transaction, &actor, &id).await?;
-    let from = check_editor(&mut transaction, &actor, &old).await?;
+    let at = check_editor(&mut transaction, &actor, &old).await?;
     require_if_match(&headers)?;
     check_not_archived(&old)?;
     check_revision(&headers, old.summary.revision)?;
@@ -247,7 +247,6 @@ pub(super) async fn patch(
         &mut transaction,
         &actor,
         &old.summary,
-        &from,
         workspace,
         collection,
     )
@@ -256,7 +255,7 @@ pub(super) async fn patch(
     put(
         &mut transaction,
         organisation,
-        &from,
+        &at,
         &to,
         &mut new,
         parent,
@@ -264,18 +263,9 @@ pub(super) async fn patch(
     )
     .await?;
     let (action, note) = (Action::Changed, note.as_ref());
-    let page = save(
-        &mut transaction,
-        &actor,
-        &to.workspace,
-        &old,
-        new,
-        action,
-        note,
-    )
-    .await?;
-    if to.collection != old.summary.collection {
-        move_under(&mut transaction, &actor, &id, &to, note).await?;
+    let page = save(&mut transaction, &actor, &at, &old, new, action, note).await?;
+    if to != old.summary.collection {
+        move_under(&mut transaction, &actor, &at, &id, &to, note).await?;
     }
     transaction.commit().await?;
     Ok(answer(page))

@@ -133,7 +133,8 @@ pub(super) async fn end_other_default(
     Ok(())
 }
 
-/// Adds or changes a policy, and returns its version.
+/// Adds a policy to this workspace, or changes it, and returns its version. One that
+/// exists stays where it is.
 pub(super) async fn save(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -149,7 +150,7 @@ pub(super) async fn save(
          VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (organisation_id, id) DO UPDATE
          SET name = excluded.name, steps = excluded.steps, is_default = excluded.is_default,
-             workspace_id = excluded.workspace_id, version = p.version + 1
+             version = p.version + 1
          RETURNING version",
     )
     .bind(&actor.organisation_id)
@@ -207,25 +208,6 @@ pub(super) async fn save_services(
     .execute(connection)
     .await?;
     Ok(())
-}
-
-/// The policies that page a schedule, each with the id of its workspace. Also those that
-/// the actor cannot see.
-pub(crate) async fn using_schedule(
-    connection: &mut PgConnection,
-    actor: &Actor,
-    schedule: &Key,
-) -> Result<Vec<(String, String)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT p.id, p.workspace_id FROM escalation_policies p
-         WHERE p.organisation_id = $1 AND EXISTS
-            (SELECT 1 FROM jsonb_array_elements(p.steps) AS step WHERE step ->> 'schedule' = $2)
-         ORDER BY p.id",
-    )
-    .bind(&actor.organisation_id)
-    .bind(schedule)
-    .fetch_all(connection)
-    .await
 }
 
 /// The policy of a workspace that names the service, or else its default. Never one of

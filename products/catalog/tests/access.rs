@@ -216,12 +216,20 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
     for (method, path, body) in [
         ("DELETE", "/v1/items/opn", Value::Null),
         ("PUT", "/v1/items/opn/relations", json!({ "relations": [] })),
-        // Moving needs the right to change both.
-        ("PUT", "/v1/services/web", json!({ "workspace": "open" })),
     ] {
         let answer = api.send(&api.eva, method, path, &[], body).await;
         assert_code(&answer, StatusCode::FORBIDDEN, "not_a_member");
     }
+    // Nothing moves, and a workspace that is hidden is not given away by that.
+    let path = "/v1/services/web";
+    for who in [&api.eva, &mia, &api.noor] {
+        let body = json!({ "workspace": "open" });
+        let answer = api.send(who, "PUT", path, &[], body).await;
+        assert_code(&answer, StatusCode::CONFLICT, "workspace_fixed");
+    }
+    let body = json!({ "workspace": "{}" });
+    api.same_as_unknown(&api.eva, "PUT", path, "secret", "ghost", body)
+        .await;
     let path = "/v1/sources/scan/services";
     let body = json!({ "services": [{ "key": "opn" }] });
     let answer = api.send(&api.eva, "PUT", path, &[], body).await;

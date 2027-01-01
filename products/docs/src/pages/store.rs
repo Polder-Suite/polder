@@ -347,18 +347,18 @@ pub(super) async fn insert(
     .await
 }
 
-/// Saves the page as the next revision, in this workspace.
+/// Saves the page as the next revision. It stays in its workspace, which this is.
 pub(super) async fn update(
     connection: &mut PgConnection,
     actor: &Actor,
-    workspace: &ChangeableWorkspace,
+    _workspace: &ChangeableWorkspace,
     page: &Page,
 ) -> Result<Page, sqlx::Error> {
     let is = &page.summary;
     sqlx::query_as(concat!(
         "UPDATE pages SET title = $3, body = $4, parent = $5, position = $6, kind = $7,
              services = $8, archived_at = $9, updated_by = $10, updated_actor = $11,
-             updated_at = $12, workspace_id = $13, collection_id = $14, emoji = $15,
+             updated_at = $12, collection_id = $13, emoji = $14,
              revision = revision + 1
          WHERE organisation_id = $1 AND id = $2
          RETURNING body, ",
@@ -376,7 +376,6 @@ pub(super) async fn update(
     .bind(&actor.person_key)
     .bind(actor.kind.as_str())
     .bind(Utc::now())
-    .bind(workspace.id())
     .bind(&is.collection)
     .bind(&is.emoji)
     .fetch_one(connection)

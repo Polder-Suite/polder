@@ -41,7 +41,7 @@ If you run `cargo` directly, load `.env` yourself. Only `just` does it for you.
 
 - API and MCP first: everything the screens can do goes through the public API.
 - Backend: Rust, Axum and SQLx. Postgres is the only datastore, for the job queue too.
-- Who may see and change which workspace is decided in `crates/polder-core/src/access.rs`. Every query on something that is in a workspace filters on it, every write checks it, and something hidden answers like something that does not exist. A new route or tool gets a case in the `tests/access.rs` of its product.
+- Who may see and change which workspace is decided in `crates/polder-core/src/access.rs`. Every query on something that is in a workspace filters on it, every write checks it, and something hidden answers like something that does not exist. Nothing moves from one workspace to another. A new route or tool gets a case in the `tests/access.rs` of its product.
 - A product must work without the other products. It needs Polder Hub for signing in, and nothing else may wait for Hub.
 - Escalation logic is pure functions: no database and no real clock.
 - Code is split by feature, and not by layer. A feature is a folder in `src` of its product with `domain.rs` (the values and rules, without database, clock or HTTP), `store.rs` (the queries), `http.rs` (the routes) and `tools.rs` (its MCP tools). `mod.rs` says what other features may use. A small feature can be one file. `crates/polder-core/src/people` is the example.

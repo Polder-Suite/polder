@@ -21,7 +21,6 @@ import {
   useOpenedWorkspace,
   useWorkspaces,
   ReadOnly,
-  MoveWorkspace,
 } from '@polder/ui';
 import {
   itemHref,
@@ -104,18 +103,6 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
                 <Button variant="secondary" onClick={() => setDialog('edit')}>
                   Edit
                 </Button>
-              )}
-              {canWrite && (
-                <MoveWorkspace
-                  what={found.name}
-                  workspace={found.workspace}
-                  along={movesAlong(found)}
-                  onMove={async (to) => {
-                    await api.put(itemPath(found.key), moveBody(found, to), { ifMatch: item.data!.etag ?? undefined });
-                    await item.refetch();
-                    void impact.refetch();
-                  }}
-                />
               )}
               {canWrite && retired && seenBy.length === 0 && (
                 <Button variant="danger" onClick={() => setDialog('delete')}>
@@ -285,20 +272,6 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
       </Dialog>
     </>
   );
-}
-
-/** What the dialog says about moving: relations stay within one workspace. */
-function movesAlong(item: ItemDetail) {
-  const related = [...new Set([...item.relations, ...item.incoming].map((relation) => relation.item))];
-  return related.length === 0
-    ? 'Its changes move along.'
-    : `Its changes move along. Its relations are removed, with: ${related.join(', ')}.`;
-}
-
-/** A `PUT` replaces what was set by hand, so all of that goes along. */
-function moveBody(item: ItemDetail, workspace: string) {
-  const set = Object.fromEntries(Object.entries(item.set_by_hand).filter(([, value]) => value !== null));
-  return { ...set, workspace };
 }
 
 /** How a relation is known, such as `Declared, seen in traffic by mesh`. */

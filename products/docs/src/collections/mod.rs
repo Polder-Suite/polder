@@ -12,7 +12,7 @@ use axum::{
 };
 use sqlx::PgPool;
 
-pub(crate) use store::{counterpart, find, only};
+pub(crate) use store::{find, only};
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new()

@@ -222,7 +222,7 @@ async fn index(
     search::index(connection, organisation, workspace, id, title, body).await
 }
 
-/// Saves what differs from `old` as one new revision, in this workspace. Without a
+/// Saves what differs from `old` as one new revision. `workspace` is that of the page. Without a
 /// difference there is none. The caller holds the lock of the organisation, has checked
 /// who may do this, and has made room at the new place.
 pub(crate) async fn save(
@@ -236,10 +236,6 @@ pub(crate) async fn save(
 ) -> Result<Page, ApiError> {
     let (was, is) = (&old.summary, &new.summary);
     let changed: Vec<&str> = [
-        (
-            "workspace",
-            Some(was.workspace_id.as_str()) != workspace.id(),
-        ),
         ("collection", was.collection != is.collection),
         ("title", was.title != is.title),
         ("emoji", was.emoji != is.emoji),
@@ -277,74 +273,43 @@ pub(super) async fn leave(
     store::number(connection, organisation_id, workspace, &order).await
 }
 
-/// Where a change puts a page. Often that is where it is.
-pub(super) struct Destination {
-    pub workspace: ChangeableWorkspace,
-    /// The id of a collection.
-    pub collection: String,
-}
-
-/// `from` is the workspace of the page. `workspace` and `collection` are what was asked,
-/// where null is refused.
+/// The id of the collection that a change puts a page in. Often that is where it is.
+/// `workspace` and `collection` are what was asked, where null is refused. Both have to be
+/// of the workspace that the page is in.
 pub(super) async fn destination(
     connection: &mut PgConnection,
     actor: &Actor,
     page: &Summary,
-    from: &ChangeableWorkspace,
     workspace: Option<Option<String>>,
     collection: Option<Option<String>>,
-) -> Result<Destination, ApiError> {
-    let asked = workspace
-        .map(|asked| not_null("workspace", asked))
-        .transpose()?;
-    let named = match collection {
-        Some(id) => {
-            let id = not_null("collection", id)?;
-            Some(collections::find(connection, actor, &id).await?)
-        }
-        None => None,
+) -> Result<String, ApiError> {
+    let at = &page.workspace_id;
+    if let Some(asked) = workspace {
+        let asked = not_null("workspace", asked)?;
+        workspaces::check_same(connection, actor, at, Some(&asked)).await?;
+    }
+    let Some(asked) = collection else {
+        return Ok(page.collection.clone());
     };
-    // A collection says which workspace it is in.
-    let asked = match (asked, &named) {
-        (Some(asked), Some(named)) if asked != named.workspace => {
-            return Err(not_in_workspace(&asked));
-        }
-        (asked, named) => named.as_ref().map(|one| one.workspace.clone()).or(asked),
-    };
-    let moved = match asked {
-        Some(asked) => workspaces::move_to(connection, actor, &page.workspace_id, &asked).await?,
-        None => None,
-    };
-    let to = match &moved {
-        Some(moved) => actor.changeable_workspace(Some(&moved.id))?,
-        None => from.clone(),
-    };
-    let collection = match named {
-        Some(named) => named.id,
-        None if moved.is_some() => {
-            collections::counterpart(connection, actor, &page.collection, &to).await?
-        }
-        None => page.collection.clone(),
-    };
-    Ok(Destination {
-        workspace: to,
-        collection,
-    })
+    let asked = not_null("collection", asked)?;
+    let found = collections::find(connection, actor, &asked).await?;
+    workspaces::check_same(connection, actor, at, Some(&found.workspace)).await?;
+    Ok(found.id)
 }
 
-/// Gives `new` its place at the destination, makes room there and closes the gap that it
-/// leaves. `parent` and `position` are what was asked. The caller saves the page.
+/// Gives `new` its place in the collection `to`, makes room there and closes the gap that
+/// it leaves. `parent` and `position` are what was asked. The caller saves the page.
 pub(super) async fn put(
     connection: &mut PgConnection,
     organisation: &str,
-    from: &ChangeableWorkspace,
-    to: &Destination,
+    workspace: &ChangeableWorkspace,
+    to: &str,
     new: &mut Page,
     parent: Option<Option<String>>,
     position: Option<usize>,
 ) -> Result<(), ApiError> {
     let old = new.summary.clone();
-    let elsewhere = to.collection != old.collection;
+    let elsewhere = to != old.collection;
     // In another collection the old parent is not there, so the page goes to the top.
     let kept = if elsewhere { None } else { old.parent.clone() };
     let parent = parent.unwrap_or(kept);
@@ -352,37 +317,37 @@ pub(super) async fn put(
     if moves {
         if let Some(parent) = &parent {
             let page = Some(old.id.as_str());
-            check_parent(connection, organisation, &to.collection, page, parent).await?;
+            check_parent(connection, organisation, to, page, parent).await?;
         }
-        leave(connection, organisation, from, &old).await?;
+        leave(connection, organisation, workspace, &old).await?;
     }
     if moves || position.is_some() {
-        let siblings =
-            store::siblings(connection, organisation, &to.collection, parent.as_deref()).await?;
+        let siblings = store::siblings(connection, organisation, to, parent.as_deref()).await?;
         let (order, position) = tree::place(siblings, &old.id, position);
-        store::number(connection, organisation, &to.workspace, &order).await?;
+        store::number(connection, organisation, workspace, &order).await?;
         new.summary.parent = parent;
         new.summary.position = position as i32;
-        new.summary.collection = to.collection.clone();
+        new.summary.collection = to.to_owned();
     }
     Ok(())
 }
 
-/// Takes everything under a page along to its collection, also the archived pages.
+/// Takes everything under a page along to the collection `to`, also the archived pages.
 /// Each of them gets a revision. The caller holds the lock of the organisation.
 pub(super) async fn move_under(
     connection: &mut PgConnection,
     actor: &Actor,
+    workspace: &ChangeableWorkspace,
     id: &str,
-    to: &Destination,
+    to: &str,
     note: Option<&Note>,
 ) -> Result<(), ApiError> {
     for id in store::under(connection, &actor.organisation_id, id).await? {
         let old = store::load(connection, &actor.organisation_id, &id).await?;
         let mut new = old.clone();
-        new.summary.collection = to.collection.clone();
+        new.summary.collection = to.to_owned();
         let action = Action::Changed;
-        save(connection, actor, &to.workspace, &old, new, action, note).await?;
+        save(connection, actor, workspace, &old, new, action, note).await?;
     }
     Ok(())
 }

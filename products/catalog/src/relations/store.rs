@@ -128,27 +128,6 @@ pub async fn replace_declared(
     Ok(())
 }
 
-/// For an item that was moved to this workspace: removes its relations with what stays
-/// behind in another one.
-pub async fn leave_behind(
-    connection: &mut PgConnection,
-    organisation_id: &str,
-    workspace: &ChangeableWorkspace,
-    key: &Key,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "DELETE FROM relations r WHERE organisation_id = $1 AND (item = $2 OR target = $2)
-           AND EXISTS (SELECT 1 FROM items i WHERE i.organisation_id = $1
-                AND i.key IN (r.item, r.target) AND i.workspace_id <> $3)",
-    )
-    .bind(organisation_id)
-    .bind(key)
-    .bind(workspace.id())
-    .execute(connection)
-    .await?;
-    Ok(())
-}
-
 /// Every relation in the workspace of this item. Nothing relates two workspaces, so
 /// these are enough to walk from it.
 pub async fn around(

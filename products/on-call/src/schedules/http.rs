@@ -19,17 +19,14 @@ use polder_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 
 use super::{
     domain::{self, CheckedRotation},
     rotation::{Rotation, on_call, plan},
     store,
 };
-use crate::{
-    people::{Person, check_members, not_members},
-    policies,
-};
+use crate::people::{Person, check_members, not_members};
 
 #[derive(Deserialize)]
 pub(super) struct InWorkspace {
@@ -198,27 +195,21 @@ pub(super) async fn put(
     }
     check_version(&headers, current.as_ref().map(|current| current.version))?;
     let asked = new.workspace.as_deref();
-    let moved = match (&current, asked) {
-        (None, _) => Some(workspaces::for_new(&mut transaction, &actor, asked).await?),
-        (Some(_), None) => None,
-        (Some(current), Some(asked)) => {
+    // Who is in it already may stay.
+    let (workspace_id, workspace, there) = match current {
+        Some(current) => {
             let at = &current.workspace_id;
-            let moved = workspaces::move_to(&mut transaction, &actor, at, asked).await?;
-            if moved.is_some() {
-                check_unused(&mut transaction, &actor, &id).await?;
-            }
-            moved
+            workspaces::check_same(&mut transaction, &actor, at, asked).await?;
+            (
+                current.workspace_id,
+                current.workspace,
+                current.rotation.0.people,
+            )
         }
-    };
-    // Who is in it already may stay, unless it moves.
-    let (workspace_id, workspace, there) = match (moved, current) {
-        (None, Some(current)) => (
-            current.workspace_id,
-            current.workspace,
-            current.rotation.0.people,
-        ),
-        (Some(moved), _) => (moved.id, moved.key, Vec::new()),
-        (None, None) => return Err(ApiError::internal("a new schedule without a workspace")),
+        None => {
+            let new = workspaces::for_new(&mut transaction, &actor, asked).await?;
+            (new.id, new.key, Vec::new())
+        }
     };
     let changeable = actor.changeable_workspace(Some(&workspace_id))?;
     check_members(
@@ -329,33 +320,6 @@ pub(super) async fn remove_override(
     .await?;
     transaction.commit().await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// Moving a schedule that a policy pages would change who is paged without saying so.
-async fn check_unused(
-    connection: &mut PgConnection,
-    actor: &Actor,
-    id: &Key,
-) -> Result<(), ApiError> {
-    let used = policies::using_schedule(connection, actor, id).await?;
-    if used.is_empty() {
-        return Ok(());
-    }
-    let named: Vec<&str> = used
-        .iter()
-        .filter(|(_, at)| actor.may_read(Some(at)))
-        .map(|(policy, _)| policy.as_str())
-        .collect();
-    let title = if named.is_empty() {
-        "A policy pages this schedule".to_owned()
-    } else {
-        format!("The schedule is used by the policies {}", named.join(", "))
-    };
-    Err(ApiError::conflict(
-        "in_use_here",
-        title,
-        "Take it out of those policies first, or make a new schedule there",
-    ))
 }
 
 fn unknown(id: &str) -> ApiError {

@@ -6,7 +6,7 @@ use polder_core::{access::ChangeableWorkspace, audit, auth::Actor, error::ApiErr
 use serde_json::json;
 use sqlx::PgConnection;
 
-use super::domain::{Collection, CollectionName, first, same_or_first};
+use super::domain::{Collection, CollectionName, first};
 
 macro_rules! select_collections {
     () => {
@@ -100,22 +100,6 @@ pub(crate) async fn only(
     }
     match found.pop() {
         Some(one) => Ok(one.id),
-        None => Ok(insert(connection, actor, workspace, &first()?).await?),
-    }
-}
-
-/// Where a page goes that moves to another workspace without naming a collection: the
-/// one with the same name as the one it leaves, or else the first. Returns its id.
-pub(crate) async fn counterpart(
-    connection: &mut PgConnection,
-    actor: &Actor,
-    from: &str,
-    workspace: &ChangeableWorkspace,
-) -> Result<String, ApiError> {
-    let left = in_path(connection, actor, from).await?;
-    let found = list(connection, actor, workspace.id()).await?;
-    match same_or_first(&left.name, &found) {
-        Some(one) => Ok(one.id.clone()),
         None => Ok(insert(connection, actor, workspace, &first()?).await?),
     }
 }

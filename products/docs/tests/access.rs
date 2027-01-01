@@ -285,15 +285,39 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
             settings.to_owned(),
             json!({ "agents_edit_directly": true }),
         ),
-        // Moving needs the right to change both.
-        (
-            "PATCH",
-            format!("/v1/pages/{general}"),
-            json!({ "workspace": "open" }),
-        ),
     ] {
         let answer = api.send(&api.eva, method, &path, &any, body).await;
         assert_code(&answer, StatusCode::FORBIDDEN, "not_a_member");
+    }
+    // Nothing moves, and what is hidden is not given away by that.
+    let path = format!("/v1/pages/{general}");
+    let collections = ok(&api, &api.noor, "GET", "/v1/collections", Value::Null).await;
+    let of = |workspace: &str| {
+        let items = collections["items"].as_array().unwrap();
+        let found = items.iter().find(|one| one["workspace"] == workspace);
+        found.unwrap()["id"].as_str().unwrap().to_owned()
+    };
+    for who in [&api.eva, &mia, &api.noor] {
+        for body in [
+            json!({ "workspace": "open" }),
+            json!({ "collection": of("open") }),
+        ] {
+            let answer = api.send(who, "PATCH", &path, &any, body).await;
+            assert_code(&answer, StatusCode::CONFLICT, "workspace_fixed");
+        }
+    }
+    for (field, hidden, unknown) in [
+        ("workspace", "secret".to_owned(), "ghost"),
+        ("collection", of("secret"), "col_nothere"),
+    ] {
+        let mut answers = Vec::new();
+        for value in [hidden.as_str(), unknown] {
+            let body = json!({ field: value });
+            let answer = api.send(&api.eva, "PATCH", &path, &any, body).await;
+            assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.text);
+            answers.push(answer.text.replace(value, "{}"));
+        }
+        assert_eq!(answers[0], answers[1]);
     }
     let path = format!("/v1/suggestions/{suggestion}/accept");
     ok(&api, &mia, "POST", &path, Value::Null).await;
@@ -321,7 +345,7 @@ async fn members_admins_and_services_see_a_private_workspace(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn what_was_written_in_private_stays_there_when_a_page_moves(pool: PgPool) {
+async fn what_was_written_in_private_stays_hidden_of_a_page_that_moved_before(pool: PgPool) {
     let World { api, secret, .. } = world(pool).await;
     let child = page(&api, json!({ "parent": secret, "title": "Password" })).await;
     let path = format!("/v1/pages/{child}/suggestions");
@@ -329,8 +353,24 @@ async fn what_was_written_in_private_stays_there_when_a_page_moves(pool: PgPool)
     let made = ok(&api, &api.noor, "POST", &path, body).await;
     let suggestion = made["id"].as_str().unwrap().to_owned();
     let path = format!("/v1/pages/{child}");
-    let body = json!({ "workspace": "general", "title": "Public" });
-    ok(&api, &api.noor, "PATCH", &path, body).await;
+    // Pages could move between workspaces once. Nothing does that anymore, so here it is
+    // done in the database.
+    for statement in [
+        "UPDATE pages SET parent = NULL, title = 'Public', revision = 2,
+            (workspace_id, collection_id) = (SELECT c.workspace_id, c.id FROM collections c
+                JOIN workspaces w ON w.id = c.workspace_id WHERE w.key = 'general' LIMIT 1)
+         WHERE id = $1",
+        "INSERT INTO revisions (organisation_id, page, revision, action, changed, title, body,
+            position, kind, services, actor, at, written_in)
+         SELECT organisation_id, id, 2, 'changed', '{workspace,title}', title, body, position,
+            kind, services, 'person', now(), workspace_id FROM pages WHERE id = $1",
+    ] {
+        sqlx::query(statement)
+            .bind(&child)
+            .execute(&api.pool)
+            .await
+            .unwrap();
+    }
 
     let history = format!("{path}/revisions");
     let seen = ok(&api, &api.eva, "GET", &history, Value::Null).await;

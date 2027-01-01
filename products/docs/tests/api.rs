@@ -1125,77 +1125,52 @@ async fn a_new_page_needs_to_know_its_workspace(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_page_moves_with_everything_under_it(pool: PgPool) {
+async fn a_page_never_moves_to_another_workspace(pool: PgPool) {
     let api = two_workspaces(pool).await;
-    let general = json!({ "workspace": "general", "title": "A" });
-    let a = create(&api, general).await;
-    let b = create(&api, json!({ "title": "B", "parent": a, "body": "zebra" })).await;
-    let c = create(&api, json!({ "title": "C", "parent": b })).await;
-    let gone = create(&api, json!({ "title": "Gone", "parent": c })).await;
-    act(&api, &api.noor, format!("/v1/pages/{gone}/archive")).await;
-    let z = create(&api, json!({ "workspace": "general", "title": "Z" })).await;
+    let a = create(&api, json!({ "workspace": "general", "title": "A" })).await;
+    create(&api, json!({ "title": "B", "parent": a })).await;
     let target = create(&api, json!({ "workspace": "ops", "title": "T" })).await;
-
-    for token in [&api.agent, &api.service] {
-        let refused = patch(&api, token, &b, 1, json!({ "workspace": "ops" })).await;
-        assert!(refused.status == StatusCode::FORBIDDEN, "{}", refused.body);
-    }
-    // Where agents may edit directly they still do not move.
+    let there = page(&api, &target).await["collection"].clone();
+    // Where agents may edit directly they cannot either.
     api.put(SETTINGS, json!({ "agents_edit_directly": true }))
         .await;
-    let refused = patch(&api, &api.agent, &b, 1, json!({ "workspace": "ops" })).await;
-    assert_eq!(refused.body["code"], "agent_not_allowed");
-    for (body, code) in [
-        (json!({ "workspace": "nope" }), "unknown_workspace"),
-        (json!({ "workspace": null }), "invalid_request"),
-        // The parent has to be in the target.
-        (
-            json!({ "workspace": "ops", "parent": z }),
-            "invalid_request",
-        ),
-        (json!({ "parent": target }), "invalid_request"),
-    ] {
-        let refused = patch(&api, &api.noor, &b, 1, body).await;
-        assert_eq!(refused.body["code"], code, "{}", refused.body);
+    for who in [&api.noor, &api.agent] {
+        for (body, code) in [
+            (json!({ "workspace": "ops" }), "workspace_fixed"),
+            (json!({ "collection": there }), "workspace_fixed"),
+            (
+                json!({ "workspace": "general", "collection": there }),
+                "workspace_fixed",
+            ),
+            (
+                json!({ "workspace": "ops", "collection": there, "parent": target }),
+                "workspace_fixed",
+            ),
+            (json!({ "parent": target }), "invalid_request"),
+            (json!({ "workspace": "nope" }), "unknown_workspace"),
+            (json!({ "workspace": null }), "invalid_request"),
+        ] {
+            let mut body = body;
+            body["title"] = json!("Elsewhere");
+            let refused = patch(&api, who, &a, 1, body).await;
+            assert_eq!(refused.body["code"], code, "{}", refused.body);
+            if code == "workspace_fixed" {
+                assert_eq!(refused.status, StatusCode::CONFLICT);
+            }
+        }
     }
+    assert_eq!(tree(&api).await, "A(B)");
+    assert_eq!(page(&api, &a).await["revision"], 1);
+    // Saying where it is changes nothing else.
+    let body = json!({ "workspace": "general", "title": "Still here" });
+    assert_eq!(change(&api, &a, body).await["workspace"], "general");
 
-    let moved = change(&api, &b, json!({ "workspace": "ops" })).await;
-    assert_eq!(moved["workspace"], "ops");
-    assert_eq!(moved["parent"], Value::Null);
-    assert_eq!(moved["position"], 1);
-    assert_eq!(tree(&api).await, "A Z");
-    let there = api.get("/v1/tree?workspace=ops").await.body;
-    assert_eq!(outline(&there["items"]), "T B(C)");
-    for id in [&c, &gone] {
-        let under = page(&api, id).await;
-        assert_eq!(under["workspace"], "ops");
-        let path = format!("/v1/pages/{id}/revisions?limit=1");
-        let last = api.get(&path).await.body;
-        assert_eq!(
-            last["items"][0]["changed"],
-            json!(["workspace", "collection"])
-        );
-        assert_eq!(last["items"][0]["revision"], under["revision"]);
-    }
-    let found = search(&api, "q=zebra&workspace=ops").await;
-    assert_eq!(found["items"][0]["workspace"], "ops");
-
-    // And back, under a page of the target.
-    let body = json!({ "workspace": "general", "parent": z });
-    change(&api, &b, body).await;
-    assert_eq!(tree(&api).await, "A Z(B(C))");
-    act(&api, &api.noor, format!("/v1/pages/{gone}/unarchive")).await;
-    assert_eq!(tree(&api).await, "A Z(B(C(Gone)))");
-
-    api.archive_workspace("org_1", "ops").await;
-    let refused = patch(&api, &api.noor, &a, 1, json!({ "workspace": "ops" })).await;
-    assert_eq!(refused.body["code"], "workspace_archived");
-    // Postgres itself keeps a page and its parent together.
+    // Postgres itself keeps a page and its collection together.
     let split = sqlx::query(
         "UPDATE pages SET workspace_id = (SELECT id FROM workspaces WHERE key = 'ops')
          WHERE id = $1",
     )
-    .bind(&b)
+    .bind(&a)
     .execute(&api.pool)
     .await;
     assert!(split.is_err());
@@ -1260,6 +1235,8 @@ async fn a_workspace_has_collections_of_pages(pool: PgPool) {
     let second = create(&api, json!({ "title": "B", "collection": guides })).await;
     let under = create(&api, json!({ "title": "C", "parent": second })).await;
     assert_eq!(page(&api, &under).await["collection"], guides);
+    let gone = create(&api, json!({ "title": "Gone", "parent": under })).await;
+    act(&api, &api.noor, format!("/v1/pages/{gone}/archive")).await;
     for body in [
         json!({ "title": "x", "collection": "col_nope" }),
         json!({ "title": "x", "collection": guides, "parent": first }),
@@ -1283,7 +1260,15 @@ async fn a_workspace_has_collections_of_pages(pool: PgPool) {
     let moved = change(&api, &second, json!({ "collection": general })).await;
     assert_eq!(moved["collection"], general);
     assert_eq!(moved["position"], 1);
-    assert_eq!(page(&api, &under).await["collection"], general);
+    // Each of them gets a revision, also the archived one.
+    for id in [&under, &gone] {
+        let along = page(&api, id).await;
+        assert_eq!(along["collection"], general);
+        let path = format!("/v1/pages/{id}/revisions?limit=1");
+        let last = api.get(&path).await.body;
+        assert_eq!(last["items"][0]["changed"], json!(["collection"]));
+        assert_eq!(last["items"][0]["revision"], along["revision"]);
+    }
     assert_eq!(tree(&api).await, "A B(C)");
     let body = json!({ "collection": guides, "workspace": "general" });
     change(&api, &second, body).await;
@@ -1324,34 +1309,6 @@ async fn a_workspace_has_collections_of_pages(pool: PgPool) {
     let (_, listed) = api.tool(&api.agent, "list_collections", json!({})).await;
     assert_eq!(listed["items"][0]["outside_content"]["name"], "General");
     assert_eq!(listed["items"][1]["collection"], guides);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_page_takes_the_collection_of_the_same_name_to_another_workspace(pool: PgPool) {
-    let api = two_workspaces(pool).await;
-    collection(&api, "general", "Alpha").await;
-    let from = collection(&api, "general", "Guides").await;
-    collection(&api, "ops", "Alpha").await;
-    let to = collection(&api, "ops", "guides").await;
-    let id = create(&api, json!({ "collection": from })).await;
-    let moved = change(&api, &id, json!({ "workspace": "ops" })).await;
-    assert_eq!(moved["collection"], to);
-
-    // Naming a collection elsewhere moves there, which an agent cannot.
-    api.put(SETTINGS, json!({ "agents_edit_directly": true }))
-        .await;
-    let id = create(&api, json!({ "collection": from })).await;
-    let refused = patch(&api, &api.agent, &id, 1, json!({ "collection": to })).await;
-    assert_eq!(
-        refused.body["code"], "agent_not_allowed",
-        "{}",
-        refused.body
-    );
-    let body = json!({ "collection": to, "workspace": "general" });
-    let refused = patch(&api, &api.noor, &id, 1, body).await;
-    assert_eq!(refused.body["code"], "invalid_request", "{}", refused.body);
-    let moved = change(&api, &id, json!({ "collection": to })).await;
-    assert_eq!(moved["workspace"], "ops");
 }
 
 /// Spaces that became pages had names without an end, and history is never changed.

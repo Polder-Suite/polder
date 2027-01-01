@@ -131,8 +131,7 @@ pub async fn set_by_hand(
     }))
 }
 
-/// Adds the item to this workspace, or changes it and puts it there. Ask for the
-/// workspace that it was in too.
+/// Adds the item to this workspace, or changes it. One that exists stays where it is.
 pub async fn save(
     connection: &mut PgConnection,
     organisation_id: &str,
@@ -148,8 +147,7 @@ pub async fn save(
          ON CONFLICT (organisation_id, key) DO UPDATE
          SET by_hand = true, name = excluded.name, description = excluded.description,
              owner = excluded.owner, kind = excluded.kind, properties = excluded.properties,
-             lifecycle = excluded.lifecycle, workspace_id = excluded.workspace_id,
-             version = i.version + 1",
+             lifecycle = excluded.lifecycle, version = i.version + 1",
     )
     .bind(organisation_id)
     .bind(key)

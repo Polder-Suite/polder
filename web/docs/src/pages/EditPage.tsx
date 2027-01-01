@@ -50,7 +50,7 @@ const POLL_MS = 15_000;
 export function EditPage({ id }: { id: string }) {
   const { can, person } = useSession();
   const page = usePage(id, POLL_MS);
-  // All pages, so that it can be put under one in another workspace.
+  // All pages, because its workspace is only known when the page is there.
   const tree = useTree(null);
   useOpenedWorkspace(id, page.data?.data.workspace);
   useOpenedCollection(id, page.data?.data.workspace, page.data?.data.collection);

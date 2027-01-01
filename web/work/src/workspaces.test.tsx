@@ -1,10 +1,9 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { choose, WithWorkspaces } from '@polder/ui/testing';
+import { WithWorkspaces } from '@polder/ui/testing';
 import { describe, expect, it } from 'vitest';
 import { ProjectFrame } from './Frame';
-import { SettingsPage } from './pages/SettingsPage';
-import { board, list, mockWork, PAY, SESSION, writes } from './testing';
+import { list, mockWork, PAY, SESSION, writes } from './testing';
 
 const workspaces = list(
   { key: 'general', name: 'General', archived: false },
@@ -53,25 +52,5 @@ describe('Projects in workspaces', () => {
     expect(dialog.queryByRole('combobox')).toBeNull();
     await user.click(dialog.getByRole('button', { name: 'Make project' }));
     await waitFor(() => expect(writes(calls)[0]?.body).toEqual({ name: 'Web', workspace: 'web' }));
-  });
-
-  it('moves a project from its settings, with everything else as it was', async () => {
-    const user = userEvent.setup();
-    const calls = mockWork({
-      'GET /v1/workspaces': workspaces,
-      'GET /v1/projects/PAY/board?limit=1': { body: board([]) },
-      'PUT /v1/projects/PAY': { body: { ...PAY, workspace: 'web', version: 2 } },
-    });
-    render(
-      <WithWorkspaces session={SESSION}>
-        <SettingsPage project={PAY} />
-      </WithWorkspaces>,
-    );
-    await user.click(await screen.findByRole('button', { name: 'Move to another workspace' }));
-    screen.getByText('Its items and cycles move along.');
-    await choose(user, screen.getByRole('combobox', { name: /To which workspace/ }), 'web');
-    await user.click(screen.getByRole('button', { name: 'Move' }));
-    await waitFor(() => expect(chosen()).toBe('web'));
-    expect(writes(calls)[0]!.body).toEqual({ name: PAY.name, workspace: 'web', statuses: PAY.statuses });
   });
 });

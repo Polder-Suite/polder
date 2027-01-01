@@ -131,12 +131,10 @@ pub(super) async fn put(
                 .await?
                 .id
         }
-        Some(current) => match asked {
-            Some(asked) => workspaces::move_to(&mut transaction, &actor, &current, asked)
-                .await?
-                .map_or(current, |moved| moved.id),
-            None => current,
-        },
+        Some(current) => {
+            workspaces::check_same(&mut transaction, &actor, &current, asked).await?;
+            current
+        }
     };
     let workspace = actor.changeable_workspace(Some(&workspace))?;
     store::save(

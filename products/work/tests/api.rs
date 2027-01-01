@@ -1086,21 +1086,17 @@ async fn a_project_is_in_a_workspace_and_its_items_follow(pool: PgPool) {
     let (_, listed) = api.tool(&api.agent, "list_workspaces", json!({})).await;
     assert_eq!(keys(&listed["items"]), ["general", "ops"]);
 
-    // Only a person moves a project, and its items go along.
-    let body = json!({ "name": "Website", "workspace": "general" });
-    let refused = api
-        .send(&api.agent, "PUT", "/v1/projects/WEB", &[], body.clone())
-        .await;
-    assert_eq!(
-        refused.body["code"], "agent_not_allowed",
-        "{}",
-        refused.body
-    );
-    save_project(&api, "WEB", body).await;
-    assert_eq!(
-        api.get("/v1/items/WEB-1").await.body["workspace"],
-        "general"
-    );
+    // A project never moves, and a refused change saves nothing.
+    let body = json!({ "name": "Elsewhere", "workspace": "general" });
+    let refused = api.put("/v1/projects/WEB", body).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.body["code"], "workspace_fixed");
+    let projects = api.get("/v1/projects?workspace=ops").await.body;
+    assert_eq!(projects["items"][0]["name"], "Website");
+    // Saying where it is changes nothing.
+    let body = json!({ "name": "Site", "workspace": "ops" });
+    assert_eq!(save_project(&api, "WEB", body).await["workspace"], "ops");
+    assert_eq!(api.get("/v1/items/WEB-1").await.body["workspace"], "ops");
 }
 
 #[sqlx::test(migrations = false)]
@@ -1119,11 +1115,6 @@ async fn nothing_new_goes_into_an_archived_workspace(pool: PgPool) {
         (
             "PUT",
             "/v1/projects/NEW",
-            json!({ "name": "x", "workspace": "ops" }),
-        ),
-        (
-            "PUT",
-            "/v1/projects/PAY",
             json!({ "name": "x", "workspace": "ops" }),
         ),
     ] {

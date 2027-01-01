@@ -12,7 +12,7 @@ use sqlx::PgPool;
 
 pub(crate) use domain::schedules_in;
 pub(crate) use escalation::{Method, Outcome, Position, Step, Target, advance, run_next_now};
-pub(crate) use store::{route, using_schedule};
+pub(crate) use store::route;
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new()

@@ -163,7 +163,7 @@ pub(super) async fn statuses_in_use(
     .await
 }
 
-/// Adds or changes a project, which is in `workspace` from then on.
+/// Adds a project to this workspace, or changes it. One that exists stays where it is.
 pub(super) async fn save(
     connection: &mut PgConnection,
     organisation_id: &str,
@@ -176,8 +176,7 @@ pub(super) async fn save(
         "INSERT INTO projects AS p (organisation_id, key, name, workspace_id)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (organisation_id, key) DO UPDATE
-         SET name = excluded.name, workspace_id = excluded.workspace_id,
-             version = p.version + 1",
+         SET name = excluded.name, version = p.version + 1",
     )
     .bind(organisation_id)
     .bind(key)

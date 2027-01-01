@@ -267,7 +267,7 @@ GET /v1/workspaces
 - **Nothing connects two workspaces.** A relation, a parent page or a policy step points to something in the same workspace, also for admins and service tokens. A service named as plain text, such as on an alert or a page, stays text.
 - **Making something takes `workspace`,** a key. It can be left out when only one workspace is not archived, and otherwise the answer is `workspace_required`, which names those you can change.
 - **Answers show `workspace`,** and lists take `?workspace={key}`. Without it they show all workspaces that you can see.
-- **Moving** is changing `workspace`. An agent cannot move anything by itself: `agent_not_allowed`.
+- **Nothing moves to another workspace.** Workspaces keep things apart, for admins too. A change that names another `workspace`, or a collection of another one, is refused with 409 `workspace_fixed` and saves nothing. Naming the one it is in is fine. What was made in the wrong workspace is made again in the right one.
 - **Nothing new goes into an archived workspace:** `workspace_archived`. What is in it stays, can be read and can still be changed.
 - **A key that does not exist** is `unknown_workspace` with status 400, also in a filter.
 - **The MCP servers** take the same optional `workspace` where the API does, and have the tool `list_workspaces`.
@@ -276,7 +276,6 @@ GET /v1/workspaces
 
 - **You are always in one workspace,** chosen with the switcher in the top bar. Lists, search, counts, menus and pickers show only that one. It is the one in the address, else the one you used last, else the first by name that you can change, else the first that you can see.
 - **Something new is made in the workspace you are in.** No form asks for it, and the screens send the key.
-- **Moving is its own action,** "Move to another workspace", on a project, page, schedule, policy or item. It says first what moves along or is removed, and the screens go along.
 - **A link to something in another workspace** switches to that one.
 - **Archived workspaces** are folded away at the bottom of the switcher. You can look in them, and there is nothing to make. With one open workspace and no archived ones there is no switcher.
 
@@ -412,7 +411,7 @@ It only looks in one workspace: `&workspace={key}`, which can be left out like f
 - **Schedules and policies** take `workspace` in their `PUT`. Left out keeps them where they are.
 - **Each workspace has its own default policy,** and says for itself which policy handles a service.
 - **Only members of the workspace and organisation admins** can be put in its schedules, overrides and policies: `not_in_workspace`. `GET /v1/people?workspace={key}` lists them. Who leaves stays where they are and is still paged, and the schedule and policy name them in `not_members`. Someone who is not known in Hub is not one of them once roles are there.
-- **A policy pages only schedules of its own workspace.** Another one is refused like one that does not exist. A schedule that a policy uses, and a policy that uses schedules, cannot move: 409 `in_use_here`, which names them.
+- **A policy pages only schedules of its own workspace.** Another one is refused like one that does not exist.
 - **Every alert and incident is in one workspace.** Neither moves. An incident from an alert is in that of the alert, and naming another one is refused: 409 `other_workspace`. Without an alert it takes `workspace`, which can be left out when you can change only one.
 
 An alert moves from `triggered` to `acknowledged` to `resolved`. Two people acknowledging at once is fine: the first one gets it, and the second sees who that is.
@@ -595,7 +594,7 @@ PUT /v1/sources/aws/items
 
 - **`PUT /v1/items/{key}` and `PUT /v1/services/{key}` take `workspace`.** Left out keeps the item where it is.
 - **A sync takes `workspace` for the whole list or per item,** only for items that are new. Where an item is already stays. `workspace_required`, `unknown_workspace` and `workspace_archived` only refuse a sync that has new items.
-- **`GET /v1/items`, `/v1/services` and `/v1/changes` take `?workspace=`.** Relations and impact stay within the workspace of the item. Moving an item removes its relations with the items that stay behind.
+- **`GET /v1/items`, `/v1/services` and `/v1/changes` take `?workspace=`.** Relations and impact stay within the workspace of the item.
 - **A change can still be recorded** for an item in an archived workspace, so a release is not lost.
 
 ### Services
@@ -670,7 +669,7 @@ POST /v1/items
 
 ### Workspaces
 
-`PUT /v1/projects/{key}` takes `workspace`, and moving a project takes its items and cycles along. `GET /v1/items`, `/v1/projects` and `/v1/projects/{key}/board` take `?workspace=`, and so do `find_work` and `what_is_next`. The board of a project in another workspace has empty columns. An archived workspace gets no new projects, items or cycles.
+`PUT /v1/projects/{key}` takes `workspace` for a new project. `GET /v1/items`, `/v1/projects` and `/v1/projects/{key}/board` take `?workspace=`, and so do `find_work` and `what_is_next`. The board of a project in another workspace has empty columns. An archived workspace gets no new projects, items or cycles.
 
 ### MCP tools
 
@@ -788,7 +787,7 @@ Added while building:
 - **The settings of a workspace** are `{ "workspace": "general", "agents_edit_directly": false }`, which is `false` at first. Reading needs `spaces:read`, saving `spaces:write` and a person who is not an agent.
 - **A collection** is `{ "id": "col_01K7", "workspace": "general", "name": "Guides" }`. Who sees and changes it follows from its workspace. A name is used once per workspace, without regard to capitals: `name_taken`. Only a person who is not an agent can make, rename or remove one, and only one without pages, archived ones included, can be removed: `collection_has_pages`.
 - **A new page** needs `title`. It can have `emoji`, `workspace`, `collection`, `body`, `parent`, `position`, `kind`, `services` and `note`. Under a parent it is in the collection of the parent, and naming another one is refused. Without a parent or `collection` it goes to the only collection of the workspace, which is made as `General` when there is none. With more than one the answer is `collection_required`.
-- **A page and its parent are always in the same collection,** and the database enforces it. `PATCH` with `collection` or `workspace` moves a page with everything under it, also the archived pages, to the top or under a `parent` there. Each of them gets a revision. A collection says its workspace. With only `workspace`, the page goes to the collection there with the same name, or else the first by name.
+- **A page and its parent are always in the same collection,** and the database enforces it. `PATCH` with `collection` moves a page with everything under it to another collection of its workspace, also the archived pages, to the top or under a `parent` there. Each of them gets a revision. A collection says its workspace.
 - **The tree** has all workspaces that you can see, one after the other, or with `?workspace=` or `?collection=` one of them. Collections come by name.
 - **The tree comes at once, with `children` in order and without archived pages. `position` counts from 0 among the pages with the same parent in a collection, and leaving it out means last. A page can be 20 deep. A page that shifts because another one moved gets no new revision.
 - **A page can have an `emoji`,** one emoji that is shown in front of its title. It is `null` without one, and `PATCH` with `null` takes it away.
@@ -799,9 +798,9 @@ Added while building:
 - **A revision** holds the whole page. `action` is `created`, `changed`, `suggestion_accepted`, `restored`, `archived` or `unarchived`, and `changed` names the fields that differ from the one before. Postgres refuses to change or remove a revision. Restoring takes the title, emoji, text, kind and services, and not the place in the tree.
 - **A suggestion** has `edits`, a `note` and the `revision` it was written for, which is the current one when it is left out. The edits must fit that revision. `applies` says if they fit the page as it is now.
 - **Accepting applies the edits to the current text.** When they no longer fit, the answer is `suggestion_does_not_apply` and the suggestion stays open. A second decision gets `suggestion_already_decided`. The new revision names the suggestion and the person who accepted it.
-- **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page, move one to another workspace or change settings. The tool `suggest_edit` always makes a suggestion.
+- **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page or change settings. The tool `suggest_edit` always makes a suggestion.
 - **A service token** can create pages and suggest changes, and nothing else that changes.
-- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read`. What someone reads also depends on the workspace, see Roles and private workspaces. A revision that was written in a private workspace stays hidden from others when its page moves.
+- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read`. What someone reads also depends on the workspace, see Roles and private workspaces. A revision that was written in a private workspace stays hidden from others, also of a page that moved to another workspace when that was still possible.
 - **Sizes:** title 200 characters, body 100,000, note 500, 50 edits, 20 services. A request is at most 2 MB.
 
 How search works:
