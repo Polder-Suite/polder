@@ -27,7 +27,9 @@
 
 /* The tree of pages in the menu. */
 .dc-tree { min-width: 0; margin: var(--space-2) 0 0; }
-.dc-tree ul ul { padding-left: var(--space-3); }
+.dc-tree ul { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+/* The line starts under the middle of the parent's chevron. */
+.dc-tree ul ul { margin: 2px 0 0 11px; padding-left: 7px; border-left: 1px solid var(--border); }
 .dc-tree__row { display: flex; align-items: flex-start; gap: 2px; }
 .dc-tree__toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--ink-muted); }
 button.dc-tree__toggle { cursor: pointer; }
@@ -153,6 +155,7 @@ article > [role="status"]:empty { display: none; }
 @media (max-width: 720px) {
   .dc-tree .dc-tree__row a { min-height: 40px; padding-block: 10px; }
   .dc-tree__toggle { width: 32px; height: 40px; }
+  .dc-tree ul ul { margin-left: 15px; }
   .dc-filters > .pl-field { flex-basis: 100%; max-width: none; }
   .dc-filters > .pl-btn { margin-top: 0; }
 }
