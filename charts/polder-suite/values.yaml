@@ -1,0 +1,60 @@
+# The address in the browser: a scheme and a host, without a path. Required.
+publicUrl: ""
+
+# A secret that you made yourself, in the same namespace. Its keys are the names of the
+# settings: DATABASE_URL, and GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or OIDC_ISSUER,
+# OIDC_CLIENT_ID and OIDC_CLIENT_SECRET. With it, leave `databaseUrl`, `github` and `oidc`
+# empty. Restart the deployment after you change it.
+existingSecret: ""
+
+# postgres://user:password@host:5432/database. Every product gets its own database on that
+# server, so the user must be allowed to create databases. Required without existingSecret.
+databaseUrl: ""
+
+# How people log in: GitHub or an OpenID Connect provider, not both. Leave both empty at
+# first, and Polder shows a page with the addresses that the provider asks for.
+github:
+  clientId: ""
+  clientSecret: ""
+oidc:
+  issuer: ""
+  clientId: ""
+  clientSecret: ""
+  # What the button calls the provider, such as "Acme login".
+  name: ""
+
+# true lets anybody who can log in make an organisation.
+openSignUp: false
+
+# More environment variables, as in a pod, such as TERMS_URL.
+extraEnv: []
+
+image:
+  repository: ghcr.io/polder-suite/polder-suite
+  # Empty uses the appVersion of the chart.
+  tag: ""
+  # edge changes, so it is fetched at every start.
+  pullPolicy: Always
+
+service:
+  type: ClusterIP
+  port: 80
+
+# The host comes from publicUrl.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # The secret with the certificate, which you or cert-manager makes. Empty means no TLS here.
+  tlsSecret: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

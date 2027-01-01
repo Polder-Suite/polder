@@ -82,6 +82,10 @@ docker compose exec polder polder hub sign-in noor
 
 All products share one program and one address in the browser: a mistake in the screens of one could reach the data of the others, and running out of memory stops them all. To keep them apart, run each product on its own.
 
+## Run it on Kubernetes
+
+The [Helm chart](charts/polder-suite/README.md) runs the same image, next to a Postgres that you have.
+
 ## Get started
 
 There is no installer yet, so you run it from the source. You need:

@@ -1,0 +1,55 @@
+name: Chart
+
+# Every change is installed in a cluster. `main` publishes the version in Chart.yaml, once.
+on:
+  push:
+    paths:
+      - charts/**
+      - .github/check-chart.sh
+      - .github/workflows/chart.yml
+  pull_request:
+    paths:
+      - charts/**
+      - .github/check-chart.sh
+      - .github/workflows/chart.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chart-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # Helm, kind and kubectl are part of the runner.
+      - run: kind create cluster --wait 120s
+      - run: .github/check-chart.sh
+
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Publish the version when it is new
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          registry=oci://ghcr.io/polder-suite/charts
+          version=$(helm show chart charts/polder-suite | sed -n 's/^version: //p')
+          echo "$TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          if helm show chart "$registry/polder-suite" --version "$version" >/dev/null 2>&1; then
+            echo "$version is there already"
+            exit 0
+          fi
+          helm package charts/polder-suite
+          helm push "polder-suite-$version.tgz" "$registry"
