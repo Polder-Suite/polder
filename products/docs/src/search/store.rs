@@ -1,18 +1,16 @@
-//! Finding passages, with the full text search that is part of every Postgres.
+//! The queries on passages.
 
-use axum::{Json, extract::State};
-use polder_core::{auth::Actor, error::ApiError, http::Query, workspaces};
-use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use polder_core::{access::ChangeableWorkspace, auth::Actor};
+use serde::Serialize;
+use sqlx::PgConnection;
 
-use super::{List, cursor, required};
-use crate::passages::searchable;
+use super::passages::{self, searchable};
 
 /// A cut-off after the words that Postgres picks, for words without an end.
 const MAX_EXCERPT: usize = 300;
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Found {
+pub(super) struct Found {
     pub page: String,
     pub title: String,
     /// The key of the workspace of the page.
@@ -27,29 +25,16 @@ pub struct Found {
     pub link: String,
 }
 
-#[derive(Deserialize)]
-pub struct Question {
-    pub q: String,
-    /// The key of a workspace.
-    pub workspace: Option<String>,
-    pub limit: Option<i64>,
-    pub cursor: Option<String>,
-}
-
 /// Pages with every word in the title first, then by how well a passage fits. A
 /// page gives at most 3 passages. When only the title fits, it gives its first.
-pub async fn find(
-    pool: &PgPool,
+pub(super) async fn find(
+    connection: &mut PgConnection,
     actor: &Actor,
-    question: Question,
-) -> Result<List<Found>, ApiError> {
-    actor.require("pages:read")?;
-    let q = required("q", &question.q, 200)?;
-    let mut connection = pool.acquire().await?;
-    let asked = question.workspace.as_deref();
-    let workspace = workspaces::filter(&mut connection, actor, asked).await?;
-    let limit = question.limit.unwrap_or(20).clamp(1, 50);
-    let skip = cursor(question.cursor.as_deref())?.unwrap_or(0).max(0);
+    words: &str,
+    workspace_id: Option<&str>,
+    limit: i64,
+    skip: i64,
+) -> Result<Vec<Found>, sqlx::Error> {
     let mut found: Vec<Found> = sqlx::query_as(
         r#"WITH asked AS (
              SELECT websearch_to_tsquery('english', $2) AS query,
@@ -82,30 +67,72 @@ pub async fn find(
          ORDER BY in_title DESC, rank DESC, page, position"#,
     )
     .bind(&actor.organisation_id)
-    .bind(searchable(&q))
-    .bind(workspace)
-    .bind(limit + 1)
+    .bind(searchable(words))
+    .bind(workspace_id)
+    .bind(limit)
     .bind(skip)
     .bind(actor.readable())
-    .fetch_all(&mut *connection)
+    .fetch_all(connection)
     .await?;
     for passage in &mut found {
         if passage.excerpt.chars().count() > MAX_EXCERPT {
             passage.excerpt = passage.excerpt.chars().take(MAX_EXCERPT).collect();
         }
     }
-    let more = found.len() as i64 > limit;
-    found.truncate(limit as usize);
-    Ok(List {
-        items: found,
-        next_cursor: more.then(|| (skip + limit).to_string()),
-    })
+    Ok(found)
 }
 
-pub async fn get(
-    State(pool): State<PgPool>,
-    actor: Actor,
-    Query(question): Query<Question>,
-) -> Result<Json<List<Found>>, ApiError> {
-    find(&pool, &actor, question).await.map(Json)
+/// Fills `passages` again from the current title and text of a page. The workspace is
+/// only asked for as the proof that it may be changed.
+pub(crate) async fn index(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    _: &ChangeableWorkspace,
+    page: &str,
+    title: &str,
+    body: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM passages WHERE organisation_id = $1 AND page = $2")
+        .bind(organisation_id)
+        .bind(page)
+        .execute(&mut *connection)
+        .await?;
+    let mut headings = Vec::new();
+    let mut anchors = Vec::new();
+    let mut heading_words = Vec::new();
+    let mut texts = Vec::new();
+    let mut text_words = Vec::new();
+    for passage in passages::split(body) {
+        let mut words = passage.under.join("\n");
+        if let Some(heading) = &passage.heading {
+            words.push('\n');
+            words.push_str(&heading.text);
+        }
+        heading_words.push(passages::searchable(&words));
+        let (heading, anchor) = passage.heading.map(|h| (h.text, h.anchor)).unzip();
+        headings.push(heading);
+        anchors.push(anchor);
+        text_words.push(passages::searchable(&passage.text));
+        texts.push(passage.text);
+    }
+    sqlx::query(
+        "INSERT INTO passages (organisation_id, page, position, heading, anchor, text, words)
+         SELECT $1, $2, new.place - 1, new.heading, new.anchor, new.text,
+             setweight(to_tsvector('english', $3), 'A')
+             || setweight(to_tsvector('english', new.heading_words), 'B')
+             || setweight(to_tsvector('english', new.text_words), 'D')
+         FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
+             WITH ORDINALITY AS new (heading, anchor, heading_words, text, text_words, place)",
+    )
+    .bind(organisation_id)
+    .bind(page)
+    .bind(passages::searchable(title))
+    .bind(headings)
+    .bind(anchors)
+    .bind(heading_words)
+    .bind(texts)
+    .bind(text_words)
+    .execute(connection)
+    .await?;
+    Ok(())
 }

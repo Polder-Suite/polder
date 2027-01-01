@@ -1353,3 +1353,37 @@ async fn a_page_takes_the_collection_of_the_same_name_to_another_workspace(pool:
     let moved = change(&api, &id, json!({ "collection": to })).await;
     assert_eq!(moved["workspace"], "ops");
 }
+
+/// Spaces that became pages had names without an end, and history is never changed.
+#[sqlx::test(migrations = false)]
+async fn text_from_before_the_limits_stays_and_can_come_back(pool: PgPool) {
+    let api = docs(pool).await;
+    let id = create(&api, json!({ "body": "a" })).await;
+    let (title, body) = ("é".repeat(300), "x".repeat(100_001));
+    sqlx::query(
+        "INSERT INTO revisions (organisation_id, page, revision, action, changed, title, body,
+            position, kind, services, actor, at)
+         VALUES ('org_1', $1, 2, 'changed', '{title,body}', $2, $3, 0, 'page', '{}', 'service',
+            now())",
+    )
+    .bind(&id)
+    .bind(&title)
+    .bind(&body)
+    .execute(&api.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE pages SET revision = 2, title = $2 WHERE id = $1")
+        .bind(&id)
+        .bind(&title)
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    // Something else can change while the title stays too long.
+    let changed = change(&api, &id, json!({ "kind": "runbook" })).await;
+    assert_eq!(changed["title"], title);
+    let path = format!("/v1/pages/{id}/revisions/2/restore");
+    let restored = act(&api, &api.noor, path).await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(restored.body["title"], title);
+    assert_eq!(restored.body["body"], body);
+}

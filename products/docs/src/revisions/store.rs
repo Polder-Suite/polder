@@ -1,20 +1,15 @@
-//! What a page was after every change, and going back to it.
+//! The queries on revisions. They are only added, and never changed.
 
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::HeaderMap,
-    response::IntoResponse,
-};
 use chrono::{DateTime, Utc};
-use polder_core::{auth::Actor, error::ApiError, http::Query};
+use polder_core::{access::ChangeableWorkspace, audit, auth::Actor, error::ApiError};
 use serde::Serialize;
-use sqlx::{PgConnection, PgPool};
+use serde_json::json;
+use sqlx::PgConnection;
 
-use super::{
-    List, ListQuery, check_revision, cursor, cut, lock_organisation,
-    pages::{self, Full, Why},
-    revision_etag,
+use super::domain::Action;
+use crate::{
+    pages::{Emoji, Kind, Page, PageBody, Services, Title},
+    shared::Note,
 };
 
 /// `$readable` is the parameter with the ids of the workspaces that may be read.
@@ -38,19 +33,20 @@ macro_rules! entry_columns {
 
 /// A revision without its text, as in lists.
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Entry {
+pub(crate) struct Entry {
     pub revision: i32,
     /// `created`, `changed`, `suggestion_accepted`, `restored`, `archived` or
     /// `unarchived`.
     pub action: String,
     /// The fields that are not the same as in the revision before.
     pub changed: Vec<String>,
-    pub title: String,
-    pub emoji: Option<String>,
+    pub title: Title,
+    pub emoji: Option<Emoji>,
     pub parent: Option<String>,
     pub position: i32,
-    pub kind: String,
-    pub services: Vec<String>,
+    #[sqlx(try_from = "String")]
+    pub kind: Kind,
+    pub services: Services,
     pub note: Option<String>,
     pub suggestion: Option<String>,
     pub restored_from: Option<i32>,
@@ -61,25 +57,22 @@ pub struct Entry {
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-pub struct Revision {
+pub(crate) struct Revision {
     #[serde(flatten)]
     #[sqlx(flatten)]
     pub entry: Entry,
-    pub body: String,
+    pub body: PageBody,
 }
 
-/// Newest first.
-pub async fn list(
-    State(pool): State<PgPool>,
-    actor: Actor,
-    Path(id): Path<String>,
-    Query(query): Query<ListQuery>,
-) -> Result<Json<List<Entry>>, ApiError> {
-    actor.require("pages:read")?;
-    let mut connection = pool.acquire().await?;
-    pages::read(&mut connection, &actor, &id).await?;
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    let entries: Vec<Entry> = sqlx::query_as(concat!(
+/// Those of a page, newest first. `before` is the cursor.
+pub(super) async fn list(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    page: &str,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<Entry>, sqlx::Error> {
+    sqlx::query_as(concat!(
         "SELECT ",
         entry_columns!("$5"),
         " FROM revisions
@@ -88,15 +81,12 @@ pub async fn list(
           ORDER BY revision DESC LIMIT $4"
     ))
     .bind(&actor.organisation_id)
-    .bind(&id)
-    .bind(cursor(query.cursor.as_deref())?)
-    .bind(limit + 1)
+    .bind(page)
+    .bind(before)
+    .bind(limit)
     .bind(actor.readable())
-    .fetch_all(&mut *connection)
-    .await?;
-    Ok(Json(cut(entries, limit, |entry| {
-        entry.revision.to_string()
-    })))
+    .fetch_all(connection)
+    .await
 }
 
 /// `revision` is the number, such as `41`. One that was written in a hidden
@@ -132,47 +122,56 @@ pub(crate) async fn read(
     })
 }
 
-pub async fn get(
-    State(pool): State<PgPool>,
-    actor: Actor,
-    Path((id, revision)): Path<(String, String)>,
-) -> Result<Json<Revision>, ApiError> {
-    actor.require("pages:read")?;
-    let mut connection = pool.acquire().await?;
-    pages::read(&mut connection, &actor, &id).await?;
-    read(&mut connection, &actor, &id, &revision)
-        .await
-        .map(Json)
-}
-
-/// Makes a new revision with the title, emoji, text, kind and services of an old one.
-/// The page stays where it is, because its old parent may be gone.
-pub async fn restore(
-    State(pool): State<PgPool>,
-    actor: Actor,
-    Path((id, revision)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Result<impl IntoResponse, ApiError> {
-    actor.require("pages:write")?;
-    let organisation = &actor.organisation_id;
-    let mut transaction = pool.begin().await?;
-    lock_organisation(&mut transaction, organisation).await?;
-    let old = pages::read(&mut transaction, &actor, &id).await?;
-    pages::check_editor(&mut transaction, &actor, &old).await?;
-    pages::check_not_archived(&old)?;
-    check_revision(&headers, old.summary.revision)?;
-    let wanted = read(&mut transaction, &actor, &id, &revision).await?;
-    let mut new = old.clone();
-    new.body = wanted.body;
-    new.summary.title = wanted.entry.title;
-    new.summary.emoji = wanted.entry.emoji;
-    new.summary.kind = wanted.entry.kind;
-    new.summary.services = wanted.entry.services;
-    let why = Why {
-        restored_from: Some(wanted.entry.revision),
-        ..Why::new("restored", None)
-    };
-    let page = pages::save(&mut transaction, &actor, &old, new, why).await?;
-    transaction.commit().await?;
-    Ok((revision_etag(page.summary.revision), Json(Full::from(page))))
+/// Keeps the whole page as it is now.
+pub(crate) async fn remember(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    workspace: &ChangeableWorkspace,
+    page: &Page,
+    action: Action<'_>,
+    note: Option<&Note>,
+    changed: &[&str],
+) -> Result<(), sqlx::Error> {
+    let Page { summary, body } = page;
+    sqlx::query(
+        "INSERT INTO revisions
+            (organisation_id, page, revision, action, changed, title, body, parent, position, kind,
+             services, note, suggestion, restored_from, person_key, actor, at, written_in, emoji)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+             $18, $19)",
+    )
+    .bind(&actor.organisation_id)
+    .bind(&summary.id)
+    .bind(summary.revision)
+    .bind(action.as_str())
+    .bind(changed)
+    .bind(&summary.title)
+    .bind(body)
+    .bind(&summary.parent)
+    .bind(summary.position)
+    .bind(summary.kind.as_str())
+    .bind(&summary.services)
+    .bind(note)
+    .bind(action.suggestion())
+    .bind(action.restored_from())
+    .bind(&actor.person_key)
+    .bind(actor.kind.as_str())
+    .bind(summary.updated_at)
+    .bind(workspace.id())
+    .bind(&summary.emoji)
+    .execute(&mut *connection)
+    .await?;
+    audit::record(
+        connection,
+        actor,
+        &format!("page.{}", action.as_str()),
+        &summary.id,
+        json!({
+            "revision": summary.revision,
+            "changed": changed,
+            "suggestion": action.suggestion(),
+            "restored_from": action.restored_from(),
+        }),
+    )
+    .await
 }
