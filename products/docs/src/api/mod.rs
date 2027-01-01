@@ -1,5 +1,6 @@
 //! The API. The MCP tools use the same functions.
 
+pub mod collections;
 pub mod pages;
 pub mod revisions;
 pub mod search;

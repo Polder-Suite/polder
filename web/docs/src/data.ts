@@ -13,6 +13,7 @@ export interface Settings {
 export interface Summary {
   id: string;
   workspace: string;
+  collection: string;
   title: string;
   parent: string | null;
   position: number;
@@ -43,6 +44,7 @@ export interface TreeNode {
   kind: Kind;
   link: string;
   workspace: string;
+  collection: string;
   children: TreeNode[];
 }
 

@@ -15,6 +15,7 @@ import {
   useOpenedWorkspace,
   ReadOnly,
 } from '@polder/ui';
+import { useCollections, useOpenedCollection } from '../collections';
 import { PageFields } from '../components/PageFields';
 import { siblingsOf } from '../components/Placement';
 import { pathTo } from '../components/Tree';
@@ -92,6 +93,8 @@ function Writer({ tree, parent, storeKey, start }: {
   const asked = parent ? pathTo(tree, parent)?.at(-1) : undefined;
   // A link to write under a page leads into its workspace.
   useOpenedWorkspace(parent, asked?.workspace);
+  useOpenedCollection(parent, asked?.workspace, asked?.collection);
+  const collection = useCollections().current?.id;
   // Nothing new goes under a page that you cannot change.
   const above = asked && canChange(asked.workspace) ? asked : undefined;
   const draft = useDraft(
@@ -106,8 +109,9 @@ function Writer({ tree, parent, storeKey, start }: {
     start?.typed,
   );
   // Without a workspace to filter on, such as when the list did not load, all pages.
-  const pages = current === null ? tree : tree.filter((node) => node.workspace === current);
-  // Switching the workspace leaves a parent of the other one behind.
+  const here = current === null ? tree : tree.filter((node) => node.workspace === current);
+  const pages = collection ? here.filter((node) => node.collection === collection) : here;
+  // Switching the workspace or collection leaves a parent of the other one behind.
   const under = pages.some((node) => node.id === draft.value('parent')) ? draft.value('parent') : '';
   const [note, setNote] = useState(start?.note ?? '');
   const [busy, setBusy] = useState(false);
@@ -129,6 +133,7 @@ function Writer({ tree, parent, storeKey, start }: {
     const body = {
       // A page under another one goes where that one is.
       ...(current !== null && !under ? { workspace: current } : {}),
+      ...(collection && !under ? { collection } : {}),
       title: draft.value('title').trim(),
       body: draft.value('body'),
       kind: draft.value('kind'),

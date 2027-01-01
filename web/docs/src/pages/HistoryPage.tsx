@@ -34,6 +34,7 @@ import {
   type FullPage,
   type Revision,
 } from '../data';
+import { useOpenedCollection } from '../collections';
 import { diffLines } from '../diff';
 import { DocsFrame } from '../Frame';
 import { Markdown } from '../markdown';
@@ -48,6 +49,7 @@ const FIELDS: Record<string, string> = {
   kind: 'kind',
   services: 'services',
   workspace: 'workspace',
+  collection: 'collection',
 };
 
 /** `Changed the title and text` */
@@ -73,6 +75,7 @@ export function what(entry: Entry): string {
 export function HistoryPage({ id }: { id: string }) {
   const page = usePage(id);
   useOpenedWorkspace(id, page.data?.data.workspace);
+  useOpenedCollection(id, page.data?.data.workspace, page.data?.data.collection);
   if (!page.data) {
     if (page.error instanceof ApiError && page.error.status === 404) return <NotFound id={id} />;
     return (
@@ -219,6 +222,7 @@ function Changes({ before, after }: { before: Revision; after: Revision }) {
         <p>The place in the tree changed.</p>
       )}
       {after.changed.includes('workspace') && <p>The page moved to another workspace.</p>}
+      {after.changed.includes('collection') && !after.changed.includes('workspace') && <p>The page moved to another collection.</p>}
       {after.changed.includes('archived_at') && <p>The page was archived or brought back.</p>}
       <DiffView parts={diffLines(before.body, after.body)} label="Changes in the text" />
     </div>

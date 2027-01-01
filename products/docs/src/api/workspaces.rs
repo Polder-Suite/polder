@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use super::lock_organisation;
+use super::{collections, lock_organisation};
 use crate::tree;
 
 #[derive(Serialize)]
@@ -129,6 +129,7 @@ struct TreePage {
     kind: String,
     link: String,
     workspace: String,
+    collection: String,
     #[serde(skip)]
     parent: Option<String>,
 }
@@ -136,10 +137,12 @@ struct TreePage {
 #[derive(Deserialize)]
 pub struct TreeQuery {
     workspace: Option<String>,
+    /// The id of a collection.
+    collection: Option<String>,
 }
 
 /// Every page at once, without archived pages: of one workspace, or of all of them,
-/// workspace after workspace.
+/// workspace after workspace and collection after collection.
 pub async fn tree(
     State(pool): State<PgPool>,
     actor: Actor,
@@ -150,18 +153,25 @@ pub async fn tree(
     let organisation = &actor.organisation_id;
     let asked = query.workspace.as_deref();
     let workspace = workspaces::filter(&mut connection, &actor, asked).await?;
+    if let Some(id) = &query.collection {
+        collections::find(&mut connection, &actor, id).await?;
+    }
     let pages: Vec<TreePage> = sqlx::query_as(
-        "SELECT p.id, p.title, p.kind, '/pages/' || p.id AS link, w.key AS workspace, p.parent
+        "SELECT p.id, p.title, p.kind, '/pages/' || p.id AS link, w.key AS workspace,
+             p.collection_id AS collection, p.parent
          FROM pages p
          JOIN workspaces w ON w.id = p.workspace_id
+         JOIN collections c ON c.id = p.collection_id
          WHERE p.organisation_id = $1 AND p.archived_at IS NULL
            AND ($2::text IS NULL OR p.workspace_id = $2)
            AND ($3::text[] IS NULL OR p.workspace_id = ANY($3))
-         ORDER BY lower(w.name), w.key, p.position, p.id",
+           AND ($4::text IS NULL OR p.collection_id = $4)
+         ORDER BY lower(w.name), w.key, lower(c.name), c.id, p.position, p.id",
     )
     .bind(organisation)
     .bind(workspace)
     .bind(actor.readable())
+    .bind(query.collection)
     .fetch_all(&mut *connection)
     .await?;
     let pages = pages

@@ -16,10 +16,13 @@ export const PAYMENTS: Workspace = {
   archived: false,
 };
 
+export const COLLECTION = { id: 'col_1', workspace: 'payments', name: 'Handbook' };
+
 export function page(more: Partial<FullPage> = {}): FullPage {
   return {
     id: 'pag_1',
     workspace: 'payments',
+    collection: 'col_1',
     title: 'Card payments failing',
     parent: null,
     position: 0,
@@ -73,8 +76,10 @@ export function mockDocs(routes: Parameters<typeof mockApi>[0] = {}) {
       { id: 'per_2', key: 'eva', name: 'Eva Smit', email: null },
     ),
     'GET /v1/workspaces': list(PAYMENTS),
+    'GET /v1/collections': list(COLLECTION),
+    'GET /v1/collections?workspace=payments': list(COLLECTION),
     'GET /v1/tree': {
-      body: { items: [{ id: 'pag_1', title: 'Card payments failing', kind: 'page', link: '/pages/pag_1', workspace: 'payments', children: [] }] },
+      body: { items: [{ id: 'pag_1', title: 'Card payments failing', kind: 'page', link: '/pages/pag_1', workspace: 'payments', collection: 'col_1', children: [] }] },
     },
     'GET /v1/pages/pag_1': found(page()),
     'GET /v1/pages/pag_1/suggestions?state=open&limit=200': list(),

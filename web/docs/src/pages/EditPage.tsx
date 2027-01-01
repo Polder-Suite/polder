@@ -22,6 +22,7 @@ import {
   ReadOnly,
   useWorkspaces,
 } from '@polder/ui';
+import { useOpenedCollection } from '../collections';
 import { PageFields, type Field } from '../components/PageFields';
 import { siblingsOf } from '../components/Placement';
 import {
@@ -50,6 +51,7 @@ export function EditPage({ id }: { id: string }) {
   // All pages, so that it can be put under one in another workspace.
   const tree = useTree(null);
   useOpenedWorkspace(id, page.data?.data.workspace);
+  useOpenedCollection(id, page.data?.data.workspace, page.data?.data.collection);
   const key = draftKey(person.key, id);
   const { canChange } = useWorkspaces();
   // What this browser had when the page was opened. `null` once that is settled.
@@ -160,7 +162,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
 }) {
   const current = valuesOf(page);
   const draft = useDraft(current, start?.typed);
-  const pages = tree.filter((node) => node.workspace === page.workspace);
+  const pages = tree.filter((node) => node.collection === page.collection);
   const [note, setNote] = useState(start?.note ?? '');
   const [aside, setAside] = useState(start?.aside);
   const [busy, setBusy] = useState<'save' | 'suggest'>();

@@ -26,7 +26,7 @@
 .dc-filters > .pl-btn { margin-top: 24px; min-height: 36px; }
 
 /* The tree of pages in the menu. */
-.dc-tree { min-width: 0; margin: 2px 0 var(--space-2); padding-left: var(--space-1); }
+.dc-tree { min-width: 0; margin: var(--space-2) 0 0; }
 .dc-tree ul ul { padding-left: var(--space-3); }
 .dc-tree__row { display: flex; align-items: flex-start; gap: 2px; }
 .dc-tree__toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--ink-muted); }
@@ -36,7 +36,8 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-tree__toggle--open .pl-icon { transform: none; }
 .dc-tree .dc-tree__row a { flex: 1; display: block; min-height: 32px; padding: 6px 8px; overflow-wrap: anywhere; }
 .dc-tree__none { padding: var(--space-1) 10px; color: var(--ink-muted); }
-.pl-side .dc-tree__archived { min-height: 32px; margin-left: 26px; padding: 0 8px; color: var(--ink-muted); font-size: 12px; text-decoration: underline; }
+.dc-menu { min-width: 0; }
+.pl-side .dc-menu__manage { min-height: 32px; margin-left: 26px; padding: 0 8px; color: var(--ink-muted); font-size: 12px; text-decoration: underline; }
 
 .dc-crumbs ol { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; color: var(--ink-muted); }
 .dc-crumbs li { overflow-wrap: anywhere; min-width: 0; }

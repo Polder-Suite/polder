@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { type NavItem, type Route } from '@polder/ui';
 import { DocsFrame } from './Frame';
-import { SuggestionCount } from './Menu';
+import { CollectionsPage } from './pages/CollectionsPage';
 import { EditPage } from './pages/EditPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
@@ -12,13 +12,8 @@ import { SearchPage } from './pages/SearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SuggestionsPage } from './pages/SuggestionsPage';
 
-/** The tree of pages is in `DocsMenu`. */
-export const nav: NavItem[] = [
-  { label: 'All pages', icon: 'page', href: '/', permission: 'pages:read' },
-  { label: 'Search', icon: 'search', href: '/search', permission: 'pages:read' },
-  { label: 'Suggestions', icon: 'check', href: '/suggestions', permission: 'pages:read', extra: SuggestionCount },
-  { label: 'Runbooks', icon: 'list', href: '/runbooks', permission: 'pages:read' },
-];
+/** All of the menu is in `DocsMenu`, so that the pages of a collection come first. */
+export const nav: NavItem[] = [];
 
 export const settings: NavItem[] = [
   { label: 'Agent settings', icon: 'page', href: '/settings', permission: 'spaces:read' },
@@ -36,5 +31,6 @@ export const routes: Route[] = [
   { path: '/search', render: () => framed(<SearchPage />) },
   { path: '/suggestions', render: () => framed(<SuggestionsPage />) },
   { path: '/runbooks', render: () => framed(<RunbooksPage />) },
+  { path: '/collections', render: () => framed(<CollectionsPage />) },
   { path: '/settings', render: () => <SettingsPage /> },
 ];

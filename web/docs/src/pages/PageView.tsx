@@ -26,6 +26,7 @@ import {
   ReadOnly,
 } from '@polder/ui';
 import { MoreMenu } from '../components/MoreMenu';
+import { useCollections, useOpenedCollection } from '../collections';
 import { MoveDialog } from '../components/MoveDialog';
 import { pathTo } from '../components/Tree';
 import {
@@ -61,6 +62,7 @@ export function NotFound({ id }: { id: string }) {
 export function PageView({ id }: { id: string }) {
   const page = usePage(id);
   useOpenedWorkspace(id, page.data?.data.workspace);
+  useOpenedCollection(id, page.data?.data.workspace, page.data?.data.collection);
   if (!page.data) {
     if (page.error instanceof ApiError && page.error.status === 404) return <NotFound id={id} />;
     return (
@@ -90,6 +92,7 @@ function scrollToSection(anchor: string) {
 export function Breadcrumb({ page, current }: { page: FullPage; current?: string }) {
   const { many, name } = useWorkspaces();
   const tree = useTree(page.workspace);
+  const collection = useCollections().all.find((one) => one.id === page.collection);
   const above = (tree.data && pathTo(tree.data.items, page.id)?.slice(0, -1)) ?? [];
   return (
     <Crumbs>
@@ -97,6 +100,7 @@ export function Breadcrumb({ page, current }: { page: FullPage; current?: string
         <Link key="home" href="/">
           {many ? name(page.workspace) : 'Pages'}
         </Link>,
+        collection && <span key="collection">{collection.name}</span>,
         ...above.map((node) => (
           <Link key={node.id} href={pageHref(node.id)}>
             {node.title}

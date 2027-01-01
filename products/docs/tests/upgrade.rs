@@ -133,6 +133,10 @@ async fn every_space_becomes_a_page(pool: PgPool) {
         (&0.into(), &1.into())
     );
     assert_eq!(page["workspace"], "general");
+    // The pages that were there are in one collection.
+    let collections = read(&api, "/v1/collections?workspace=general").await;
+    assert_eq!(collections["items"][0]["name"], "General");
+    assert_eq!(page["collection"], collections["items"][0]["id"]);
     // The words of the new page are found, also a part of one.
     let found = read(&api, "/v1/search?q=build").await;
     assert_eq!(found["items"][0]["page"], engineering);

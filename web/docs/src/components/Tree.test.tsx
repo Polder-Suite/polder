@@ -10,6 +10,7 @@ const node = (id: string, title: string, children: TreeNode[] = []): TreeNode =>
   kind: 'page',
   link: `/pages/${id}`,
   workspace: 'web',
+  collection: 'col_1',
   children,
 });
 

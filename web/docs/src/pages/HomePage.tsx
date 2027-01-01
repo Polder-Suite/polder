@@ -10,16 +10,25 @@ import {
   useWorkspaces,
   ReadOnly,
 } from '@polder/ui';
+import { useCollections } from '../collections';
 import { actorName, pageHref, useNames, usePaged, type Summary } from '../data';
 import { KindTag, LoadMore } from '../parts';
 
 export function HomePage() {
   const { can } = useSession();
   const { current, many, name, canMake } = useWorkspaces();
-  const list = usePaged<Summary>(can('pages:read') ? inWorkspace('/v1/pages', current) : null);
+  const collections = useCollections();
+  const collection = collections.current;
+  // Not before it is known which collection that is.
+  const path = !can('pages:read') || collections.loading
+    ? null
+    : collection
+      ? `/v1/pages?collection=${encodeURIComponent(collection.id)}`
+      : inWorkspace('/v1/pages', current);
+  const list = usePaged<Summary>(path);
   return (
     <>
-      <PageHeader title={many && current !== null ? name(current) : 'Pages'} />
+      <PageHeader title={collection?.name ?? (many && current !== null ? name(current) : 'Pages')} />
       <ReadOnly />
       {!can('pages:read') ? (
         <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
@@ -28,7 +37,7 @@ export function HomePage() {
           {(pages) =>
             pages.length === 0 ? (
               <EmptyState
-                title={many ? 'This workspace has no pages yet' : 'There are no pages yet'}
+                title={collection ? 'This collection has no pages yet' : many ? 'This workspace has no pages yet' : 'There are no pages yet'}
                 action={
                   can('pages:write') &&
                   canMake && (
@@ -43,7 +52,7 @@ export function HomePage() {
             ) : (
               <section aria-labelledby="all" className="pl-stack">
                 <h2 id="all" className="heading">
-                  All pages, newest first
+                  Pages, newest first
                 </h2>
                 <PageList pages={pages} />
                 <LoadMore list={list} />

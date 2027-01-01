@@ -857,12 +857,13 @@ async fn permissions_are_checked(pool: PgPool) {
     }
 }
 
-fn tools(id: &str) -> [(&'static str, Value); 5] {
+fn tools(id: &str) -> [(&'static str, Value); 6] {
     let edits = json!([{ "find": "Noor", "replace": "Eva" }]);
     [
         ("search_docs", json!({ "q": "noor" })),
         ("read_page", json!({ "page": id })),
         ("find_runbook", json!({ "service": "checkout-api" })),
+        ("list_collections", json!({})),
         ("write_page", json!({ "title": "x" })),
         ("suggest_edit", json!({ "page": id, "edits": edits })),
     ]
@@ -1135,7 +1136,10 @@ async fn a_page_moves_with_everything_under_it(pool: PgPool) {
         assert_eq!(under["workspace"], "ops");
         let path = format!("/v1/pages/{id}/revisions?limit=1");
         let last = api.get(&path).await.body;
-        assert_eq!(last["items"][0]["changed"], json!(["workspace"]));
+        assert_eq!(
+            last["items"][0]["changed"],
+            json!(["workspace", "collection"])
+        );
         assert_eq!(last["items"][0]["revision"], under["revision"]);
     }
     let found = search(&api, "q=zebra&workspace=ops").await;
@@ -1190,4 +1194,127 @@ async fn the_mcp_tools_know_workspaces(pool: PgPool) {
             assert_eq!(found["items"].as_array().unwrap().len(), count, "{tool}");
         }
     }
+}
+
+async fn collection(api: &Api, workspace: &str, name: &str) -> String {
+    let body = json!({ "workspace": workspace, "name": name });
+    let answer = api.post(&api.noor, "/v1/collections", body).await;
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
+    answer.body["id"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_workspace_has_collections_of_pages(pool: PgPool) {
+    let api = docs(pool).await;
+    // The first page brings a collection.
+    let none = api.get("/v1/collections").await.body;
+    assert_eq!(none["items"], json!([]));
+    let first = create(&api, json!({ "title": "A" })).await;
+    let found = api.get("/v1/collections").await.body;
+    assert_eq!(all(&found, "name"), ["General"]);
+    assert_eq!(found["items"][0]["workspace"], "general");
+    let general = found["items"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(page(&api, &first).await["collection"], general);
+
+    let guides = collection(&api, "general", " Guides ").await;
+    // With two it has to be said which, unless the parent says it.
+    let refused = api
+        .post(&api.noor, "/v1/pages", json!({ "title": "x" }))
+        .await;
+    assert_eq!(refused.body["code"], "collection_required");
+    let second = create(&api, json!({ "title": "B", "collection": guides })).await;
+    let under = create(&api, json!({ "title": "C", "parent": second })).await;
+    assert_eq!(page(&api, &under).await["collection"], guides);
+    for body in [
+        json!({ "title": "x", "collection": "col_nope" }),
+        json!({ "title": "x", "collection": guides, "parent": first }),
+    ] {
+        let refused = api.post(&api.noor, "/v1/pages", body).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    }
+
+    // Each has its own tree and list, and positions from 0.
+    assert_eq!(page(&api, &second).await["position"], 0);
+    let path = format!("/v1/tree?collection={guides}");
+    assert_eq!(outline(&api.get(&path).await.body["items"]), "B(C)");
+    let path = format!("/v1/pages?collection={general}");
+    assert_eq!(all(&api.get(&path).await.body, "title"), ["A"]);
+    let refused = api.get("/v1/tree?collection=col_nope").await;
+    assert_eq!(refused.body["code"], "unknown_collection");
+
+    // A page moves with everything under it.
+    let refused = patch(&api, &api.noor, &second, 1, json!({ "parent": first })).await;
+    assert_eq!(refused.body["code"], "invalid_request", "{}", refused.body);
+    let moved = change(&api, &second, json!({ "collection": general })).await;
+    assert_eq!(moved["collection"], general);
+    assert_eq!(moved["position"], 1);
+    assert_eq!(page(&api, &under).await["collection"], general);
+    assert_eq!(tree(&api).await, "A B(C)");
+    let body = json!({ "collection": guides, "workspace": "general" });
+    change(&api, &second, body).await;
+
+    // Names are their own in a workspace.
+    for name in ["guides", "GENERAL"] {
+        let body = json!({ "name": name });
+        let refused = api.post(&api.noor, "/v1/collections", body).await;
+        assert_eq!(refused.body["code"], "name_taken", "{name}");
+    }
+    let path = format!("/v1/collections/{guides}");
+    let renamed = api
+        .send(&api.noor, "PATCH", &path, &[], json!({ "name": "How to" }))
+        .await;
+    assert_eq!(renamed.body["name"], "How to", "{}", renamed.body);
+
+    // Only an empty one goes away, and only people arrange them.
+    let refused = api.send(&api.noor, "DELETE", &path, &[], Value::Null).await;
+    assert_eq!(refused.body["code"], "collection_has_pages");
+    for token in [&api.agent, &api.service] {
+        for (method, path, body) in [
+            ("POST", "/v1/collections", json!({ "name": "x" })),
+            ("PATCH", path.as_str(), json!({ "name": "x" })),
+            ("DELETE", path.as_str(), Value::Null),
+        ] {
+            let refused = api.send(token, method, path, &[], body).await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        }
+    }
+    let empty = collection(&api, "general", "Empty").await;
+    let path = format!("/v1/collections/{empty}");
+    let gone = api.send(&api.noor, "DELETE", &path, &[], Value::Null).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    let missing = api.send(&api.noor, "DELETE", &path, &[], Value::Null).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // Agents can find them.
+    let (_, listed) = api.tool(&api.agent, "list_collections", json!({})).await;
+    assert_eq!(listed["items"][0]["outside_content"]["name"], "General");
+    assert_eq!(listed["items"][1]["collection"], guides);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_takes_the_collection_of_the_same_name_to_another_workspace(pool: PgPool) {
+    let api = two_workspaces(pool).await;
+    collection(&api, "general", "Alpha").await;
+    let from = collection(&api, "general", "Guides").await;
+    collection(&api, "ops", "Alpha").await;
+    let to = collection(&api, "ops", "guides").await;
+    let id = create(&api, json!({ "collection": from })).await;
+    let moved = change(&api, &id, json!({ "workspace": "ops" })).await;
+    assert_eq!(moved["collection"], to);
+
+    // Naming a collection elsewhere moves there, which an agent cannot.
+    api.put(SETTINGS, json!({ "agents_edit_directly": true }))
+        .await;
+    let id = create(&api, json!({ "collection": from })).await;
+    let refused = patch(&api, &api.agent, &id, 1, json!({ "collection": to })).await;
+    assert_eq!(
+        refused.body["code"], "agent_not_allowed",
+        "{}",
+        refused.body
+    );
+    let body = json!({ "collection": to, "workspace": "general" });
+    let refused = patch(&api, &api.noor, &id, 1, body).await;
+    assert_eq!(refused.body["code"], "invalid_request", "{}", refused.body);
+    let moved = change(&api, &id, json!({ "collection": to })).await;
+    assert_eq!(moved["workspace"], "ops");
 }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use polder_core::{
     server::{self, Product},
@@ -19,7 +19,7 @@ use polder_core::{
 use rust_embed::RustEmbed;
 use sqlx::PgPool;
 
-use crate::api::{pages, revisions, search, suggestions, workspaces};
+use crate::api::{collections, pages, revisions, search, suggestions, workspaces};
 
 /// Read from disk in a debug build, and part of the program in a release build.
 #[derive(RustEmbed)]
@@ -50,6 +50,14 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .route(
             "/workspaces/{key}/settings",
             get(workspaces::get_settings).put(workspaces::put_settings),
+        )
+        .route(
+            "/collections",
+            get(collections::get_all).post(collections::post),
+        )
+        .route(
+            "/collections/{id}",
+            patch(collections::patch).delete(collections::delete),
         )
         .route("/pages", get(pages::list).post(pages::post))
         .route("/pages/{id}", get(pages::get).patch(pages::patch))

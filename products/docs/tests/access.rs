@@ -392,3 +392,58 @@ async fn a_token_of_a_service_reaches_only_its_workspace(pool: PgPool) {
     .await;
     assert_eq!(made["workspace"], "secret", "{made}");
 }
+
+#[sqlx::test(migrations = false)]
+async fn collections_are_seen_and_changed_with_their_workspace(pool: PgPool) {
+    let World {
+        api, mia, agent, ..
+    } = world(pool).await;
+    let found = ok(&api, &api.noor, "GET", "/v1/collections", Value::Null).await;
+    let of = |workspace: &str| {
+        let items = found["items"].as_array().unwrap();
+        let one = items.iter().find(|one| one["workspace"] == workspace);
+        one.unwrap()["id"].as_str().unwrap().to_owned()
+    };
+    let (secret, open) = (of("secret"), of("open"));
+
+    for who in [&api.eva, &agent] {
+        let seen = ok(&api, who, "GET", "/v1/collections", Value::Null).await;
+        assert!(!seen.to_string().contains(&secret), "{seen}");
+        let (failed, seen) = api.tool(who, "list_collections", json!({})).await;
+        assert!(!failed && !seen.to_string().contains(&secret), "{seen}");
+        for path in ["/v1/pages?collection={}", "/v1/tree?collection={}"] {
+            api.same_as_unknown(who, "GET", path, &secret, "col_nothere", Value::Null)
+                .await;
+        }
+        let new = json!({ "title": "x", "collection": "{}" });
+        api.same_as_unknown(who, "POST", "/v1/pages", &secret, "col_nothere", new)
+            .await;
+        let names = (secret.as_str(), "col_nothere");
+        let new = json!({ "title": "x", "collection": "{}" });
+        same_tool(&api, who, "write_page", new, names).await;
+    }
+    api.same_as_unknown(
+        &api.eva,
+        "GET",
+        "/v1/collections?workspace={}",
+        "secret",
+        "nothere",
+        Value::Null,
+    )
+    .await;
+    for (method, body) in [("PATCH", json!({ "name": "x" })), ("DELETE", Value::Null)] {
+        let path = "/v1/collections/{}";
+        api.same_as_unknown(&api.eva, method, path, &secret, "col_nothere", body.clone())
+            .await;
+        // Seen, and not theirs to change.
+        let path = format!("/v1/collections/{open}");
+        let refused = api.send(&api.eva, method, &path, &[], body).await;
+        assert_code(&refused, StatusCode::FORBIDDEN, "not_a_member");
+    }
+    let body = json!({ "workspace": "open", "name": "x" });
+    let refused = api
+        .send(&api.eva, "POST", "/v1/collections", &[], body.clone())
+        .await;
+    assert_code(&refused, StatusCode::FORBIDDEN, "not_a_member");
+    ok(&api, &mia, "POST", "/v1/collections", body).await;
+}

@@ -704,11 +704,12 @@ Added while building:
 
 Docs stores pages that people edit in a rich editor and that machines read and write as Markdown.
 
-**Main things:** page, revision, suggestion. Pages are in a workspace.
+**Main things:** collection, page, revision, suggestion. A workspace has collections, and every page is in one of them.
 
 | Call | What it does |
 | --- | --- |
 | `GET /v1/search?q={text}&workspace={key}` | Finds passages, with a link to the exact section |
+| `GET /v1/collections?workspace={key}` | Lists the collections |
 | `GET /v1/pages/{id}` | Reads a page as Markdown |
 | `POST /v1/pages` | Creates a page |
 | `PATCH /v1/pages/{id}` | Changes part of a page |
@@ -745,6 +746,7 @@ If-Match: "rev-41"
 | `find_runbook` | What should I do when this service breaks? |
 | `write_page` | Create a new page |
 | `suggest_edit` | Propose a change to an existing page |
+| `list_collections` | Which collections are there? |
 
 Agents suggest changes to existing pages and don’t edit them directly. A person accepts with one click. Teams can allow direct edits per workspace.
 
@@ -753,7 +755,8 @@ Added while building:
 | Call | What it does |
 | --- | --- |
 | `GET /v1/workspaces/{key}/settings` and `PUT` | Reads and saves if agents may edit directly there |
-| `GET /v1/pages?workspace=&kind=&service=&archived=` | Lists pages without their text, newest first |
+| `POST /v1/collections`, `PATCH` and `DELETE /v1/collections/{id}` | Makes, renames and removes a collection |
+| `GET /v1/pages?workspace=&collection=&kind=&service=&archived=` | Lists pages without their text, newest first |
 | `POST /v1/pages/{id}/archive` and `POST /v1/pages/{id}/unarchive` | Hides a page, and brings it back |
 | `GET /v1/pages/{id}/revisions/{number}` | Shows one revision with its text |
 | `POST /v1/pages/{id}/revisions/{number}/restore` | Makes a new revision from an old one |
@@ -763,11 +766,12 @@ Added while building:
 | `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the organisation |
 
 - **The settings of a workspace** are `{ "workspace": "general", "agents_edit_directly": false }`, which is `false` at first. Reading needs `spaces:read`, saving `spaces:write` and a person who is not an agent.
-- **A new page** needs `title`. It can have `workspace`, `body`, `parent`, `position`, `kind`, `services` and `note`. Under a parent it is in the workspace of the parent, and naming another one is refused.
-- **A page and its parent are always in the same workspace,** and the database enforces it. `PATCH` with `workspace` moves a page with everything under it, also the archived pages, to the top or under a `parent` of that workspace. Each of them gets a revision.
-- **The tree** has all workspaces that you can see, one after the other, or with `?workspace=` one of them.
-- **The tree comes at once, with `children` in order and without archived pages. `position` counts from 0 among the pages with the same parent, and leaving it out means last. A page can be 20 deep. A page that shifts because another one moved gets no new revision.
-- **`PATCH` changes `edits`, `title`, `workspace`, `parent`, `position`, `kind` and `services`,** all in one revision with the `note`. `If-Match` is required: without it the answer is 428. A change without a difference makes no revision.
+- **A collection** is `{ "id": "col_01K7", "workspace": "general", "name": "Guides" }`. Who sees and changes it follows from its workspace. A name is used once per workspace, without regard to capitals: `name_taken`. Only a person who is not an agent can make, rename or remove one, and only one without pages, archived ones included, can be removed: `collection_has_pages`.
+- **A new page** needs `title`. It can have `workspace`, `collection`, `body`, `parent`, `position`, `kind`, `services` and `note`. Under a parent it is in the collection of the parent, and naming another one is refused. Without a parent or `collection` it goes to the only collection of the workspace, which is made as `General` when there is none. With more than one the answer is `collection_required`.
+- **A page and its parent are always in the same collection,** and the database enforces it. `PATCH` with `collection` or `workspace` moves a page with everything under it, also the archived pages, to the top or under a `parent` there. Each of them gets a revision. A collection says its workspace. With only `workspace`, the page goes to the collection there with the same name, or else the first by name.
+- **The tree** has all workspaces that you can see, one after the other, or with `?workspace=` or `?collection=` one of them. Collections come by name.
+- **The tree comes at once, with `children` in order and without archived pages. `position` counts from 0 among the pages with the same parent in a collection, and leaving it out means last. A page can be 20 deep. A page that shifts because another one moved gets no new revision.
+- **`PATCH` changes `edits`, `title`, `workspace`, `collection`, `parent`, `position`, `kind` and `services`,** all in one revision with the `note`. `If-Match` is required: without it the answer is 428. A change without a difference makes no revision.
 - **An edit** has a `find` that must occur exactly once. Edits apply in order, each on the result of the one before. `edit_does_not_apply` says which edit failed, and then nothing is saved. An empty `find` only works on an empty page. To replace a whole page, send its whole text as `find`.
 - **Text is stored as it was sent,** except that line endings become `\n`. Docs never makes or stores HTML. Who shows a page must make its Markdown safe.
 - **Archiving** counts as a revision. It is refused with `page_has_children` while there are pages under it. A page comes back as the last one under its old parent, or at the top of the workspace when that parent is archived.
@@ -789,6 +793,8 @@ How search works:
 - **Words joined by a dot, slash, colon, hyphen or underscore are also found apart,** so `deploy` finds `deploy.sh`.
 
 **Spaces are gone.** When Docs was upgraded, every space became a page at the top of `general`, with its name as title and its description as text, and its pages under it in the same order. Agents may edit directly in `general` only where every space allowed it. `/v1/spaces` and the `space` fields no longer exist.
+
+**Collections came later.** The pages that were there went into one collection per workspace, `General`.
 
 **Not built yet:** a rich editor, comments, attachments, deleting a page for good, suggestions for a title or place, and links with the other products.
 
