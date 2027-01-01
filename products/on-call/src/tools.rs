@@ -1,6 +1,6 @@
-//! The MCP tools. They use the same functions and permissions as the API.
+//! The MCP tools of every feature together, and those that cover alerts and incidents at
+//! once. They use the same functions and permissions as the API.
 
-use axum::http::HeaderMap;
 use polder_core::{
     auth::Actor,
     error::ApiError,
@@ -10,20 +10,11 @@ use polder_core::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::api::{
-    alerts::{self, Alert, Filter},
-    incidents,
-    on_call::{self, Question},
-};
+use crate::{alerts, incidents, on_call};
 
 #[derive(Clone)]
 pub struct Tools {
     pub pool: PgPool,
-}
-
-#[derive(serde::Deserialize)]
-struct AlertId {
-    alert_id: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -40,19 +31,6 @@ struct Which {
     incident_key: Option<String>,
 }
 
-#[derive(serde::Deserialize)]
-struct PostUpdate {
-    incident_key: String,
-    #[serde(flatten)]
-    update: Value,
-}
-
-#[derive(serde::Deserialize)]
-struct FollowUp {
-    incident_key: String,
-    text: String,
-}
-
 impl ToolServer for Tools {
     fn name(&self) -> &'static str {
         "polder-on-call"
@@ -64,34 +42,8 @@ impl ToolServer for Tools {
     }
 
     fn tools(&self) -> Vec<Tool> {
-        let alert_id = json!({
-            "type": "object",
-            "properties": { "alert_id": { "type": "string", "description": "For example alr_01K7" } },
-            "required": ["alert_id"],
-        });
-        vec![
-            Tool {
-                name: "who_is_on_call",
-                description: "Who is on duty for a service, now or at another moment? \
-                              Shows every escalation step.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "service": { "type": "string", "description": "For example checkout-api" },
-                        "workspace": {
-                            "type": "string",
-                            "description": "The key of a workspace. Left out is the only one you can change.",
-                        },
-                        "at": {
-                            "type": "string",
-                            "format": "date-time",
-                            "description": "RFC 3339. Leave it out for now.",
-                        },
-                    },
-                    "required": ["service"],
-                }),
-                read_only: true,
-            },
+        let mut tools = vec![
+            on_call::tool(),
             Tool {
                 name: "list_open",
                 description: "Which alerts and incidents are open, and how serious are they? \
@@ -126,85 +78,16 @@ impl ToolServer for Tools {
                 }),
                 read_only: true,
             },
-            Tool {
-                name: "acknowledge_alert",
-                description: "Take an alert for the person you act for. This stops the paging, \
-                              so only do it when that person asked for it.",
-                input_schema: alert_id,
-                read_only: false,
-            },
-            Tool {
-                name: "declare_incident",
-                description: "Start an incident, from an alert or from nothing. The person you \
-                              act for becomes lead. You cannot declare severity 1.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "title": { "type": "string" },
-                        "severity": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 4,
-                            "description": "1 is the most serious",
-                        },
-                        "services": { "type": "array", "items": { "type": "string" } },
-                        "from_alert": { "type": "string", "description": "For example alr_01K7" },
-                        "workspace": {
-                            "type": "string",
-                            "description": "The key of a workspace. Leave it out with from_alert.",
-                        },
-                    },
-                    "required": ["title", "severity"],
-                }),
-                read_only: false,
-            },
-            Tool {
-                name: "post_update",
-                description: "Add an internal update to an incident, and move its status if it \
-                              changed. Public updates and ending an incident need a person.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "incident_key": { "type": "string" },
-                        "text": { "type": "string", "description": "What changed, and why" },
-                        "status": {
-                            "type": "string",
-                            "enum": ["investigating", "fixing", "monitoring", "resolved"],
-                        },
-                        "audience": { "type": "string", "enum": ["internal", "public"] },
-                        "corrects": {
-                            "type": "string",
-                            "description": "The id of an entry that was wrong",
-                        },
-                    },
-                    "required": ["incident_key", "text"],
-                }),
-                read_only: false,
-            },
-            Tool {
-                name: "add_follow_up",
-                description: "Remember something to fix later, on an incident.",
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "incident_key": { "type": "string" },
-                        "text": { "type": "string" },
-                    },
-                    "required": ["incident_key", "text"],
-                }),
-                read_only: false,
-            },
-            workspaces::tool(),
-        ]
+            alerts::acknowledge_tool(),
+        ];
+        tools.extend(incidents::tools());
+        tools.push(workspaces::tool());
+        tools
     }
 
     async fn call(&self, actor: &Actor, tool: &str, arguments: Value) -> Result<Value, ApiError> {
         match tool {
-            "who_is_on_call" => {
-                let question: Question = parse(arguments)?;
-                let answer = on_call::answer(&self.pool, actor, question).await?;
-                Ok(json!(answer))
-            }
+            "who_is_on_call" => on_call::tool_answer(&self.pool, actor, arguments).await,
             "list_open" => self.open(actor, parse(arguments)?).await,
             "list_workspaces" => workspaces::tool_answer(&self.pool, actor).await,
             "get_details" => match parse(arguments)? {
@@ -214,7 +97,7 @@ impl ToolServer for Tools {
                 } => {
                     let alert = alerts::one(&self.pool, actor, &alert_id).await?;
                     let timeline = alerts::timeline(&self.pool, actor, &alert_id).await?;
-                    Ok(json!({ "alert": mark_outside(alert), "timeline": timeline }))
+                    Ok(json!({ "alert": alerts::mark_outside(alert), "timeline": timeline }))
                 }
                 Which {
                     alert_id: None,
@@ -222,41 +105,19 @@ impl ToolServer for Tools {
                 } => {
                     let detail = incidents::one(&self.pool, actor, &key).await?;
                     let timeline = incidents::timeline(&self.pool, actor, &key).await?;
-                    let timeline: Vec<Value> = timeline.into_iter().map(mark_entry).collect();
-                    Ok(json!({ "incident": mark_detail(detail), "timeline": timeline }))
+                    let timeline: Vec<Value> =
+                        timeline.into_iter().map(incidents::mark_entry).collect();
+                    Ok(json!({ "incident": incidents::mark_detail(detail), "timeline": timeline }))
                 }
                 _ => Err(ApiError::invalid(
                     "Say which alert or incident",
                     "Give alert_id or incident_key, not both",
                 )),
             },
-            "declare_incident" => {
-                let new: incidents::Declare = parse(arguments)?;
-                let detail = incidents::open(&self.pool, actor, new).await?;
-                Ok(mark_detail(detail))
-            }
-            "post_update" => {
-                let PostUpdate {
-                    incident_key,
-                    update,
-                } = parse(arguments)?;
-                let update: incidents::Update = parse(update)?;
-                let headers = HeaderMap::new();
-                let entry =
-                    incidents::update(&self.pool, actor, &incident_key, &headers, update).await?;
-                Ok(mark_entry(entry))
-            }
-            "add_follow_up" => {
-                let FollowUp { incident_key, text } = parse(arguments)?;
-                let new = incidents::NewFollowUp { text };
-                let item = incidents::add_follow_up(&self.pool, actor, &incident_key, new).await?;
-                Ok(json!({ "id": item.id, "outside_content": { "text": item.text } }))
-            }
-            "acknowledge_alert" => {
-                let AlertId { alert_id } = parse(arguments)?;
-                let alert = alerts::acknowledge(&self.pool, actor, &alert_id).await?;
-                Ok(mark_outside(alert))
-            }
+            "acknowledge_alert" => alerts::acknowledge(&self.pool, actor, arguments).await,
+            "declare_incident" => incidents::declare(&self.pool, actor, arguments).await,
+            "post_update" => incidents::post_update(&self.pool, actor, arguments).await,
+            "add_follow_up" => incidents::add_follow_up(&self.pool, actor, arguments).await,
             _ => Err(ApiError::not_found("Unknown tool", "Use tools/list")),
         }
     }
@@ -271,7 +132,7 @@ impl Tools {
         }
         let mut answer = json!({});
         if may("alerts:read") {
-            let filter = Filter {
+            let filter = alerts::Filter {
                 status: Some("open".to_owned()),
                 service: open.service.clone(),
                 workspace: open.workspace.clone(),
@@ -279,7 +140,7 @@ impl Tools {
                 cursor: open.cursor,
             };
             let page = alerts::find(&self.pool, actor, filter).await?;
-            let items: Vec<Value> = page.items.into_iter().map(mark_outside).collect();
+            let items: Vec<Value> = page.items.into_iter().map(alerts::mark_outside).collect();
             answer["items"] = json!(items);
             answer["next_cursor"] = json!(page.next_cursor);
         }
@@ -292,67 +153,14 @@ impl Tools {
                 ..Default::default()
             };
             let page = incidents::find(&self.pool, actor, filter).await?;
-            let items: Vec<Value> = page.items.into_iter().map(mark_incident).collect();
+            let items: Vec<Value> = page
+                .items
+                .into_iter()
+                .map(incidents::mark_incident)
+                .collect();
             answer["incidents"] = json!(items);
             answer["incidents_next_cursor"] = json!(page.next_cursor);
         }
         Ok(answer)
     }
-}
-
-/// The title and services were typed by someone, or came from an alert.
-fn mark_incident(incident: incidents::Incident) -> Value {
-    let mut value = json!(incident);
-    let outside = json!({ "title": incident.title, "services": incident.services });
-    if let Some(fields) = value.as_object_mut() {
-        fields.remove("title");
-        fields.remove("services");
-    }
-    value["outside_content"] = outside;
-    value
-}
-
-fn mark_detail(detail: incidents::Detail) -> Value {
-    let mut value = mark_incident(detail.incident);
-    value["outside_content"]["alerts"] = json!(detail.alerts);
-    value["outside_content"]["follow_ups"] = json!(detail.follow_ups);
-    value
-}
-
-fn mark_entry(entry: incidents::Entry) -> Value {
-    let mut value = json!(entry);
-    let mut outside = serde_json::Map::new();
-    if let Some(details) = value["details"].as_object_mut() {
-        for field in ["title", "services", "text"] {
-            if let Some(found) = details.remove(field) {
-                outside.insert(field.to_owned(), found);
-            }
-        }
-    }
-    if !outside.is_empty() {
-        value["outside_content"] = Value::Object(outside);
-    }
-    value
-}
-
-/// The service, title, details and links were written by another system.
-fn mark_outside(alert: Alert) -> Value {
-    json!({
-        "id": alert.id,
-        "workspace": alert.workspace,
-        "status": alert.status,
-        "severity": alert.severity,
-        "event_count": alert.event_count,
-        "triggered_at": alert.triggered_at,
-        "acknowledged_at": alert.acknowledged_at,
-        "acknowledged_by": alert.acknowledged_by,
-        "resolved_at": alert.resolved_at,
-        "next_step_at": alert.next_step_at,
-        "outside_content": {
-            "service": alert.service,
-            "title": alert.title,
-            "details": alert.details,
-            "links": alert.links,
-        },
-    })
 }
