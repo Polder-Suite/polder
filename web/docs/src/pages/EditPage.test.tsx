@@ -14,6 +14,8 @@ const show = () =>
     </WithSession>,
   );
 const field = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Text' });
+/** The tests type in the Markdown. The editor that shows the text has its own tests. */
+const markdown = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole('tab', { name: 'Markdown' }));
 const BASE = 'one\n\ntwo\n\nthree\n';
 const KEY = 'polder-docs.draft.noor.pag_1';
 
@@ -37,7 +39,7 @@ describe('Editing a page', () => {
       },
     });
     show();
-    await screen.findByRole('textbox', { name: 'Text' });
+    await markdown(user);
     await replace(user, 'one', 'MINE');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -69,7 +71,7 @@ describe('Editing a page', () => {
       },
     });
     show();
-    await screen.findByRole('textbox', { name: 'Text' });
+    await markdown(user);
     await replace(user, 'one', 'MINE');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: 'Use their text' }));
@@ -87,13 +89,14 @@ describe('Editing a page', () => {
       'PATCH /v1/pages/pag_1': found(page({ revision: 2 })),
     });
     const first = show();
-    await screen.findByRole('textbox', { name: 'Text' });
+    await markdown(user);
     await replace(user, 'two', 'kept');
     await user.type(screen.getByLabelText('Note about this change'), 'Why');
     first.unmount();
 
     show();
     await user.click(await screen.findByRole('button', { name: 'Continue with them' }));
+    await markdown(user);
     expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Text' })).value).toContain('kept');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
@@ -106,6 +109,7 @@ describe('Editing a page', () => {
     mockDocs({ 'GET /v1/pages/pag_1': found(page({ body: BASE, sections: [] })) });
     window.history.replaceState(null, '', '/pages/pag_1/edit');
     show();
+    await markdown(user);
     await user.type(await screen.findByRole('textbox', { name: 'Text' }), 'more');
     const ask = vi.fn(() => false);
     vi.stubGlobal('confirm', ask);
@@ -127,7 +131,7 @@ describe('Editing a page', () => {
       'POST /v1/pages/pag_1/suggestions': { status: 201, body: {} },
     });
     show();
-    await screen.findByRole('textbox', { name: 'Text' });
+    await markdown(user);
     await replace(user, 'two', 'better');
     await user.click(screen.getByRole('button', { name: 'Suggest changes' }));
     await waitFor(() => expect(writes(calls)).toHaveLength(1));

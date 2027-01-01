@@ -303,7 +303,6 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
         draft={draft}
         tree={pages}
         page={page.id}
-        base={href}
         note={note}
         onNote={setNote}
       />

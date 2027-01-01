@@ -161,7 +161,6 @@ function Writer({ tree, parent, storeKey, start }: {
       <PageFields
         draft={draft}
         tree={pages}
-        base="/new"
         note={note}
         onNote={setNote}
         autoFocus

@@ -11,13 +11,12 @@ interface Fields {
   set: (field: Field, value: string) => void;
 }
 
-export function PageFields({ draft, tree, page, base, note, onNote, autoFocus }: {
+export function PageFields({ draft, tree, page, note, onNote, autoFocus }: {
   draft: Fields;
   /** The pages of the workspace of the page. */
   tree: TreeNode[];
   /** Not there yet for a new page. */
   page?: string;
-  base: string;
   note: string;
   onNote: (note: string) => void;
   autoFocus?: boolean;
@@ -32,7 +31,7 @@ export function PageFields({ draft, tree, page, base, note, onNote, autoFocus }:
         required
         autoFocus={autoFocus}
       />
-      <MarkdownEditor value={draft.value('body')} onChange={(value) => draft.set('body', value)} base={base} />
+      <MarkdownEditor value={draft.value('body')} onChange={(value) => draft.set('body', value)} />
       <div className="dc-pair">
         <Select
           label="Kind"
