@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { api, Banner, ErrorState, Gate, LinkButton, LoadingState, useData, useLinkSecret, type DoorProps } from '@polder/ui';
-import { GitHubButton, useGitHub } from '../github';
-import { GoogleButton } from '../google';
+import { OtherProviders, ProviderButton, useProvider, useProviderSignIn } from '../provider';
 import { AcceptTerms, type Terms } from './AcceptTerms';
 
 export const INVITATION_PATH = '/invitation';
@@ -21,7 +20,8 @@ export function InvitationScreen({ product, current }: DoorProps) {
     api.post<Invitation>('/v1/sign-in-links/look-up', { secret }, { signal }),
   );
   const [accepted, setAccepted] = useState(false);
-  const github = useGitHub({ returnTo: '/', invitation: secret, acceptTerms: accepted || undefined });
+  const signIn = useProviderSignIn({ returnTo: '/', invitation: secret, acceptTerms: accepted || undefined });
+  const provider = useProvider();
   const title = 'Accept your invitation';
 
   if (!link.data) {
@@ -51,10 +51,15 @@ export function InvitationScreen({ product, current }: DoorProps) {
           log in.
         </Banner>
       )}
-      {github.error !== undefined && <ErrorState error={github.error} />}
+      {signIn.error !== undefined && <ErrorState error={signIn.error} />}
       {terms && <AcceptTerms terms={terms} accepted={accepted} onChange={setAccepted} />}
-      <GitHubButton busy={github.busy} disabled={Boolean(terms) && !accepted} onClick={() => void github.start()} />
-      <GoogleButton />
+      <ProviderButton
+        provider={provider}
+        busy={signIn.busy}
+        disabled={Boolean(terms) && !accepted}
+        onClick={() => void signIn.start()}
+      />
+      <OtherProviders provider={provider} />
     </Gate>
   );
 }

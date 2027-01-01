@@ -10,6 +10,7 @@ use axum::{
 };
 use polder_core::{
     auth,
+    config::Provider,
     domain::Name,
     error::ApiError,
     http::Body,
@@ -22,8 +23,9 @@ use sqlx::PgPool;
 
 use super::{
     accounts::{self, Entered, SignedIn, already_set_up},
-    client,
+    current,
     domain::{Wanted, Who},
+    github, oidc,
 };
 use crate::{
     invitations::LinkHash,
@@ -32,11 +34,17 @@ use crate::{
 };
 
 /// Keeps these flows apart from signing in to a product.
-const PURPOSE: &str = "github";
-/// Someone new who came back from GitHub and has not named their organisation yet.
+const PURPOSE: &str = "provider";
+/// Someone new who came back from the provider and has not named their organisation yet.
 const NAMING: &str = "organisation";
-/// The page of Hub that GitHub sends people back to.
-const RETURN_PATH: &str = "/github";
+
+/// The page of Hub that the provider sends people back to.
+fn return_path(provider: &Provider) -> &'static str {
+    match provider {
+        Provider::GitHub(_) => "/github",
+        Provider::Oidc(_) => "/oidc",
+    }
+}
 
 pub(super) async fn get_setup(
     State(pool): State<PgPool>,
@@ -44,9 +52,14 @@ pub(super) async fn get_setup(
 ) -> Result<Json<Value>, ApiError> {
     let needed = sign_in.setup_needed(&pool).await?;
     let sign_up = sign_in.is_sign_up_allowed();
-    let github = sign_in.github().is_some();
+    let provider = current(&sign_in)?;
+    let kind = match provider {
+        Provider::GitHub(_) => "github",
+        Provider::Oidc(_) => "oidc",
+    };
+    let provider = json!({ "kind": kind, "name": provider.name() });
     Ok(Json(
-        json!({ "needed": needed, "sign_up": sign_up, "github": github }),
+        json!({ "needed": needed, "sign_up": sign_up, "provider": provider }),
     ))
 }
 
@@ -81,7 +94,7 @@ pub(super) async fn start(
     Body(asked): Body<Start>,
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
-    let app = client::app(&sign_in)?;
+    let provider = current(&sign_in)?;
     let wanted = match (asked.setup, asked.invitation) {
         (None, None) => Wanted::SignIn,
         (None, Some(secret)) => {
@@ -125,8 +138,14 @@ pub(super) async fn start(
         nonce: wanted.to_string(),
     };
     let state = auth::new_secret()?;
-    let redirect_uri = format!("{}{RETURN_PATH}", sign_in.address(&headers)?);
-    let url = client::sign_in_url(app, &redirect_uri, &state, &flow.verifier);
+    let redirect_uri = format!("{}{}", sign_in.address(&headers)?, return_path(provider));
+    // Before anything is kept, so that a provider that is down leaves nothing behind.
+    let url = match provider {
+        Provider::GitHub(app) => github::sign_in_url(app, &redirect_uri, &state, &flow.verifier),
+        Provider::Oidc(app) => {
+            oidc::sign_in_url(app, &redirect_uri, state.clone(), &flow.verifier).await?
+        }
+    };
     let cookie = flow
         .save(&pool, &sign_in, &headers, PURPOSE, &state)
         .await?;
@@ -141,7 +160,7 @@ pub(super) struct Finish {
     code: String,
 }
 
-/// The page [`RETURN_PATH`] calls this with what was in its address.
+/// The page that the provider sends people back to calls this with what was in its address.
 pub(super) async fn finish(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
@@ -150,14 +169,21 @@ pub(super) async fn finish(
     Body(asked): Body<Finish>,
 ) -> Result<Response, ApiError> {
     sign_in.check_same_origin(&headers)?;
-    let app = client::app(&sign_in)?;
+    let provider = current(&sign_in)?;
     let flow = match Flow::take(&pool, &sign_in, &headers, PURPOSE, &asked.state).await? {
         Ok(flow) => flow,
         Err(refusal) => return Ok(refusal),
     };
-    let redirect_uri = format!("{}{RETURN_PATH}", sign_in.address(&headers)?);
-    // Before the database is locked, because GitHub can be slow.
-    let who = client::who_is(app, &redirect_uri, &flow.verifier, &asked.code).await?;
+    let redirect_uri = format!("{}{}", sign_in.address(&headers)?, return_path(provider));
+    // Before the database is locked, because the provider can be slow.
+    let who = match provider {
+        Provider::GitHub(app) => {
+            github::who_is(app, &redirect_uri, &flow.verifier, &asked.code).await?
+        }
+        Provider::Oidc(app) => {
+            oidc::who_is(app, &redirect_uri, &flow.verifier, &asked.code).await?
+        }
+    };
     let wanted = Wanted::read(&flow.nonce).map_err(|_| ApiError::internal("cannot read a flow"))?;
     match accounts::sign_in_as(&pool, &sign_in, terms.as_ref().as_ref(), &who, wanted).await? {
         SignedIn::As(entered) => {
@@ -190,7 +216,7 @@ async fn signed_in(
     Ok(response)
 }
 
-/// Keeps who GitHub said this is, for this browser and for a short while, until the
+/// Keeps who the provider said this is, for this browser and for a short while, until the
 /// organisation has a name. Nothing else is made before that.
 async fn ask_for_organisation(
     pool: &PgPool,
@@ -203,8 +229,7 @@ async fn ask_for_organisation(
     let flow = Flow {
         return_to,
         verifier: String::new(),
-        nonce: serde_json::to_string(&who)
-            .map_err(|_| client::unavailable("the answer cannot be kept"))?,
+        nonce: serde_json::to_string(&who).map_err(|_| ApiError::internal("cannot keep a flow"))?,
     };
     let state = auth::new_secret()?;
     let cookie = flow.save(pool, sign_in, headers, NAMING, &state).await?;
@@ -247,7 +272,9 @@ pub(super) async fn make_organisation(
     let mut transaction = pool.begin().await?;
     organisations::lock_accounts(&mut transaction).await?;
     // They can have got an account in the meantime, such as in another tab.
-    let entered = match organisations::last_used(&mut transaction, who.id).await? {
+    let entered = match organisations::last_used(&mut transaction, &who.provider, &who.subject)
+        .await?
+    {
         Some(person_id) => accounts::enter(&mut transaction, &sign_in, &person_id).await?,
         None => match accounts::new_organisation(&mut transaction, &sign_in, &who, &name).await {
             Ok(entered) => {

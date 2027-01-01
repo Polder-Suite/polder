@@ -154,7 +154,8 @@ fn setup() -> Result<()> {
 fn with_fake_github(env: &str) -> String {
     let names = ["HUB_GITHUB_CLIENT_ID", "HUB_GITHUB_CLIENT_SECRET"];
     let is_set = |name: &&str| variable(env, name).is_some_and(|value| !value.is_empty());
-    if names.iter().any(is_set) {
+    // With another provider, Hub refuses to start with these too.
+    if names.iter().any(is_set) || is_set(&"HUB_OIDC_ISSUER") {
         return env.to_owned();
     }
     let address = variable(env, "HUB_LISTEN_ADDR").unwrap_or_default();
@@ -204,6 +205,10 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
             "OPEN_SIGN_UP",
             "GITHUB_CLIENT_ID",
             "GITHUB_CLIENT_SECRET",
+            "OIDC_ISSUER",
+            "OIDC_CLIENT_ID",
+            "OIDC_CLIENT_SECRET",
+            "OIDC_NAME",
             "TERMS_URL",
             "PRIVACY_URL",
         ] {
@@ -256,6 +261,10 @@ fn suite_variables(lookup: impl Fn(&str) -> Option<String>) -> Result<Vec<(Strin
         "OPEN_SIGN_UP",
         "GITHUB_CLIENT_ID",
         "GITHUB_CLIENT_SECRET",
+        "OIDC_ISSUER",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_NAME",
         "TERMS_URL",
         "PRIVACY_URL",
     ] {
@@ -506,6 +515,8 @@ mod tests {
         assert_eq!(with_fake_github(&env), env);
         assert_eq!(ports_in(&env), [4104]);
 
+        let oidc = "HUB_OIDC_ISSUER=https://login.acme.example\n";
+        assert_eq!(with_fake_github(oidc), oidc);
         let real = "HUB_GITHUB_CLIENT_ID=an-id\n";
         assert_eq!(with_fake_github(real), real);
     }

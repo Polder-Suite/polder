@@ -1,7 +1,7 @@
-//! Who gets in with a GitHub account, and the accounts that are made for it.
+//! Who gets in with an account at the provider, and the accounts that are made for it.
 //!
 //! Every function here works in the transaction of its caller, and the order matters: the
-//! lock on all GitHub accounts first, then the one on an organisation, then the checks.
+//! lock on all linked accounts first, then the one on an organisation, then the checks.
 
 use polder_core::{
     accounts::{self, end_sessions},
@@ -92,15 +92,18 @@ pub(super) async fn sign_in_as(
         Wanted::Invitation { hash, accepted } => {
             accept(&mut transaction, sign_in, terms, who, &hash, accepted).await?
         }
-        Wanted::SignIn => match organisations::last_used(&mut transaction, who.id).await? {
-            Some(person_id) => enter(&mut transaction, sign_in, &person_id).await?,
-            None => {
-                check_sign_up(sign_in)?;
-                let suggested_name = store::free_name(&mut transaction, &who.login.short()).await?;
-                transaction.commit().await?;
-                return Ok(SignedIn::Nobody { suggested_name });
+        Wanted::SignIn => {
+            match organisations::last_used(&mut transaction, &who.provider, &who.subject).await? {
+                Some(person_id) => enter(&mut transaction, sign_in, &person_id).await?,
+                None => {
+                    check_sign_up(sign_in)?;
+                    let suggested_name =
+                        store::free_name(&mut transaction, &who.login.short()).await?;
+                    transaction.commit().await?;
+                    return Ok(SignedIn::Nobody { suggested_name });
+                }
             }
-        },
+        }
     };
     transaction.commit().await?;
     Ok(SignedIn::As(entered))
@@ -119,7 +122,13 @@ async fn accept(
         .ok_or_else(invitations::not_valid)?;
     // Someone who is in this organisation already gets no second account there, also
     // not when they are blocked. The invitation then stays.
-    let here = organisations::person_in(connection, who.id, &invited.organisation_id).await?;
+    let here = organisations::person_in(
+        connection,
+        &who.provider,
+        &who.subject,
+        &invited.organisation_id,
+    )
+    .await?;
     if let Some(person_id) = here {
         return enter(connection, sign_in, &person_id).await;
     }
@@ -133,7 +142,7 @@ async fn accept(
     Ok(entered)
 }
 
-/// Uses up the invitation and links GitHub to the invited person. Makes their account
+/// Uses up the invitation and links the account at the provider to the invited person. Makes their account
 /// when they have none.
 async fn join(
     connection: &mut PgConnection,
@@ -154,7 +163,7 @@ async fn join(
         .await?
         .ok_or_else(invitations::not_valid)?;
     if blocking::is_blocked(connection, person_id).await?
-        || store::is_linked(connection, person_id).await?
+        || store::is_linked(connection, person_id, &who.provider).await?
     {
         return Err(invitations::not_valid());
     }
@@ -172,7 +181,11 @@ async fn join(
     };
     let (actor, secret) = sign_in::start_session(connection, sign_in, account, key).await?;
     store::link(connection, who, &actor).await?;
-    let details = json!({ "github": who.login });
+    // Both keys are forgotten with the person.
+    let details = match who.provider.as_str() {
+        "github" => json!({ "github": who.login }),
+        _ => json!({ "account": who.login }),
+    };
     let action = if is_new {
         "account.made"
     } else {
@@ -182,7 +195,7 @@ async fn join(
     Ok(Entered::new((actor, secret)))
 }
 
-// Not limited here: GitHub already limits who gets this far.
+// Not limited here: the provider already limits who gets this far.
 fn check_sign_up(sign_in: &SignIn) -> Result<(), ApiError> {
     if sign_in.is_sign_up_allowed() {
         return Ok(());

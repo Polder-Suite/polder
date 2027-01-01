@@ -1,6 +1,6 @@
 //! Deleting your own account.
 //!
-//! One GitHub account is a person in every organisation that it is in, and all of those
+//! One account at the sign-in provider is a person in every organisation that it is in, and all of those
 //! go. An organisation with nobody else who has an account goes as a whole. In the others
 //! the person stays as "Deleted person", and the work of the team stays.
 //!

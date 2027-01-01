@@ -108,7 +108,7 @@ async fn only_one_of_two_uses_at_once_wins(pool: PgPool) {
     let mut statuses = [a.status, b.status];
     statuses.sort();
     assert_eq!(statuses, [StatusCode::OK, StatusCode::NOT_FOUND]);
-    let linked: i64 = sqlx::query_scalar("SELECT count(*) FROM github_accounts")
+    let linked: i64 = sqlx::query_scalar("SELECT count(*) FROM linked_accounts")
         .fetch_one(&site.pool)
         .await
         .unwrap();
@@ -138,7 +138,7 @@ async fn an_account_that_exists_gets_no_link(pool: PgPool) {
 /// As after the update that removed passwords: an account with no GitHub account on it.
 async fn unlink(site: &Site, key: &str) {
     sqlx::query(
-        "DELETE FROM github_accounts g USING people p WHERE p.id = g.person_id AND p.key = $1",
+        "DELETE FROM linked_accounts g USING people p WHERE p.id = g.person_id AND p.key = $1",
     )
     .bind(key)
     .execute(&site.pool)
@@ -162,7 +162,7 @@ async fn an_account_without_github_is_invited_and_keeps_its_permissions(pool: Pg
     some_permissions(&site, "tom", "{accounts:write,products:use}").await;
     unlink(&site, "eva").await;
     let without = site
-        .send("GET", "/v1/people/without-github", &noor, Value::Null)
+        .send("GET", "/v1/people/unlinked", &noor, Value::Null)
         .await;
     assert_eq!(
         without.body["items"],
@@ -344,7 +344,7 @@ async fn a_stranger_cannot_block_a_link_or_look_at_one_from_another_site(pool: P
     let secret = site.secret(&noor, "eva", json!({ "role": "member" })).await;
     for (path, body) in [
         ("/v1/sign-in-links/look-up", json!({ "secret": secret })),
-        ("/v1/github/start", json!({ "invitation": secret })),
+        ("/v1/login/start", json!({ "invitation": secret })),
     ] {
         for headers in [vec![], vec![("sec-fetch-site", "cross-site")]] {
             let answer = send(&site.router, "POST", path, &headers, body.clone()).await;

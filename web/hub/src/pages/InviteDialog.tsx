@@ -17,6 +17,7 @@ import {
   type Workspace,
 } from '@polder/ui';
 import { ROLE_MEANS, ROLE_OPTIONS, type Role } from '../roles';
+import { useProvider } from '../provider';
 import { INVITATION_PATH } from './InvitationScreen';
 
 /** The body of `PUT /v1/people/{key}/sign-in-link`. */
@@ -35,7 +36,7 @@ export function InviteDialog({
   role,
   self,
   blocked,
-  withoutGitHub,
+  unlinked,
   onClose,
   onChanged,
 }: {
@@ -45,12 +46,13 @@ export function InviteDialog({
   /** This is you, so only the role can change. */
   self: boolean;
   blocked: boolean;
-  /** Has an account from before, and no GitHub account to log in to it with. */
-  withoutGitHub: boolean;
+  /** Has an account from before, and no account at the sign-in provider linked to it. */
+  unlinked: boolean;
   onClose: () => void;
   /** Runs after every try, because someone else may have changed it too. */
   onChanged: () => void;
 }) {
+  const providerName = useProvider()?.name ?? 'sign-in';
   const [link, setLink] = useState<NewLink>();
   const [confirmingBlock, setConfirmingBlock] = useState(false);
   const [newRole, setNewRole] = useState<Role>('member');
@@ -113,7 +115,7 @@ export function InviteDialog({
           hint={`Works once, until ${formatDateTime(link.expires_at)}. You cannot see it again after this.`}
           onDone={onClose}
         >
-          Send this link to {person.name} privately. Whoever opens it can log in with their GitHub account as{' '}
+          Send this link to {person.name} privately. Whoever opens it can log in with their {providerName} account as{' '}
           {person.name}.
         </ShownOnce>
       </Dialog>
@@ -153,7 +155,7 @@ export function InviteDialog({
   }
 
   const until = person.link_expires_at && <Time value={person.link_expires_at} />;
-  const linking = !hasAccount || withoutGitHub;
+  const linking = !hasAccount || unlinked;
   return (
     <Dialog
       open
@@ -173,10 +175,10 @@ export function InviteDialog({
             </p>
           ) : (
             <>
-              {hasAccount && !withoutGitHub && <p>{person.name} has an account and logs in with GitHub.</p>}
-              {withoutGitHub && (
+              {hasAccount && !unlinked && <p>{person.name} has an account and logs in with {providerName}.</p>}
+              {unlinked && (
                 <p>
-                  {person.name} has an account but no GitHub account is linked to it, so they cannot log in. A link
+                  {person.name} has an account but no {providerName} account is linked to it, so they cannot log in. A link
                   lets them link one. What they may do stays the same.
                 </p>
               )}

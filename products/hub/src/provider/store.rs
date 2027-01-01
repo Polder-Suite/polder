@@ -1,4 +1,4 @@
-//! The queries to make an account and to link a GitHub account to it.
+//! The queries to make an account and to link an account at the provider to it.
 
 use polder_core::{
     accounts::Permissions,
@@ -15,25 +15,31 @@ pub(super) async fn save_login(
     connection: &mut PgConnection,
     who: &Who,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE github_accounts SET login = $2 WHERE github_id = $1")
-        .bind(who.id)
+    sqlx::query("UPDATE linked_accounts SET login = $3 WHERE provider = $1 AND subject = $2")
+        .bind(&who.provider)
+        .bind(&who.subject)
         .bind(&who.login)
         .execute(connection)
         .await?;
     Ok(())
 }
 
-/// Links this GitHub account to the person who was just signed in.
+/// Links this account to the person who was just signed in. Someone who was linked to
+/// another provider is now linked to this one.
 pub(super) async fn link(
     connection: &mut PgConnection,
     who: &Who,
     actor: &Actor,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO github_accounts (github_id, person_id, login)
-         SELECT $1, id, $2 FROM people WHERE organisation_id = $3 AND key = $4",
+        "INSERT INTO linked_accounts (provider, subject, person_id, login)
+         SELECT $1, $2, id, $3 FROM people WHERE organisation_id = $4 AND key = $5
+         ON CONFLICT (person_id) DO UPDATE
+         SET provider = excluded.provider, subject = excluded.subject,
+             login = excluded.login, used_at = now()",
     )
-    .bind(who.id)
+    .bind(&who.provider)
+    .bind(&who.subject)
     .bind(&who.login)
     .bind(&actor.organisation_id)
     .bind(&actor.person_key)
@@ -42,15 +48,19 @@ pub(super) async fn link(
     Ok(())
 }
 
-/// Whether this person has a GitHub account, whichever it is.
+/// Whether this person has an account at this provider, whichever it is.
 pub(super) async fn is_linked(
     connection: &mut PgConnection,
     person_id: &str,
+    provider: &str,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM github_accounts WHERE person_id = $1)")
-        .bind(person_id)
-        .fetch_one(connection)
-        .await
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM linked_accounts WHERE person_id = $1 AND provider = $2)",
+    )
+    .bind(person_id)
+    .bind(provider)
+    .fetch_one(connection)
+    .await
 }
 
 /// Makes an account with these permissions. Returns false for someone who has one.

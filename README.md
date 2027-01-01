@@ -14,7 +14,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 | Product | What it does | Status |
 | --- | --- | --- |
-| **Polder Hub** | Holds accounts and invitations for the whole installation. People log in with GitHub. | Runs |
+| **Polder Hub** | Holds accounts and invitations for the whole installation. People log in with GitHub or your own OpenID Connect provider. | Runs |
 | <img src="assets/on-call.svg" width="20" height="20" alt=""> **On-call** | Receives alerts, knows who is on call, escalates, and guides the team through an incident | Runs, does not deliver pages yet |
 | <img src="assets/catalog.svg" width="20" height="20" alt=""> **Catalog** | Knows your services, servers, databases and more, who owns them, how they depend on each other and what changed | Runs |
 | <img src="assets/work.svg" width="20" height="20" alt=""> **Work** | Tasks, bugs and sprints | Runs |
@@ -32,7 +32,7 @@ The [API design](docs/api-design.md) describes the calls and the choices behind 
 
 ## Run everything in one container
 
-The image `ghcr.io/polder-suite/polder-suite:edge` runs every product under one address: Polder Hub at the root, and the others at `/on-call`, `/catalog`, `/work` and `/docs`. First [make an OAuth app](#github-sign-in) at GitHub with the callback URL `{PUBLIC_URL}/github`, here `http://localhost:4100/github`. Then save this as `compose.yaml`, set the two GitHub values in your environment and run `docker compose up`:
+The image `ghcr.io/polder-suite/polder-suite:edge` runs every product under one address: Polder Hub at the root, and the others at `/on-call`, `/catalog`, `/work` and `/docs`. People log in with [your own OpenID Connect provider](#openid-connect-sign-in) or with [GitHub](#github-sign-in), so first make a client or OAuth app there. This example uses a provider, with the redirect URL `http://localhost:4100/oidc`. Save it as `compose.yaml`, set the three `OIDC_` values in your environment and run `docker compose up`:
 
 ```yaml
 services:
@@ -41,8 +41,9 @@ services:
     environment:
       DATABASE_URL: postgres://polder:polder@postgres:5432/polder
       PUBLIC_URL: http://localhost:4100
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET}
+      OIDC_ISSUER: ${OIDC_ISSUER}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
     ports:
       - "127.0.0.1:4100:4100"
     restart: unless-stopped
@@ -64,7 +65,9 @@ The log shows the setup code for the first account. For others than yourself, pu
 | --- | --- |
 | `DATABASE_URL` | Required. The Postgres server and how to log in. Every product gets its own database there: `polder_hub`, `polder_on_call`, `polder_catalog`, `polder_work` and `polder_docs`. They are created when missing, if the user may do that. |
 | `PUBLIC_URL` | Required. The address in the browser: a scheme and a host, without a path. |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Required. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | To log in with an OpenID Connect provider. |
+| `OIDC_NAME` | What the button calls that provider, such as `Acme login`. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | To log in with GitHub instead. Set these or the `OIDC_` ones, not both. |
 | `OPEN_SIGN_UP` | `true` lets anybody make an organisation. |
 | `TERMS_URL`, `PRIVACY_URL` | Your terms of service and privacy statement, if you run this for others. With both set, a new account needs them accepted. |
 | `LISTEN_ADDR` | The image uses `0.0.0.0:4100`. |
@@ -94,7 +97,7 @@ just run hub
 just run on-call
 ```
 
-People log in with GitHub, so first [make an OAuth app](#github-sign-in) and put its two values in `.env`. Then open the address of Hub and press "Log in with GitHub". The address is `HUB_LISTEN_ADDR` in `.env`. Then open On-call and sign in: there is nothing to connect. `just run catalog`, `just run work` and `just run docs` start the other products in the same way.
+People log in with GitHub or an OpenID Connect provider, so first [make an OAuth app](#github-sign-in) or [a client](#openid-connect-sign-in) and put its values in `.env`. Then open the address of Hub and press the button to log in. The address is `HUB_LISTEN_ADDR` in `.env`. Then open On-call and sign in: there is nothing to connect. `just run catalog`, `just run work` and `just run docs` start the other products in the same way.
 
 ## Development
 
@@ -113,7 +116,7 @@ While a product runs, `/health` on its port answers with `{"status":"ok"}`. [AGE
 
 Start Hub with `just run hub`, then the products you want. Their addresses are in `.env`. `just setup` lets anybody sign up, so logging in for the first time makes your organisation.
 
-To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. Whoever opens it logs in with GitHub and joins your organisation. It works once, for 7 days. Whoever has an account in your organisation can then sign in to every product.
+To invite others, add someone on the People page in Hub, choose "Invite" and pass on the link. Whoever opens it logs in at the provider and joins your organisation. It works once, for 7 days. Whoever has an account in your organisation can then sign in to every product.
 
 People are managed in Hub only. Everybody is a member or an admin of the organisation: a member uses every product, an admin also invites people, gives roles and manages every workspace. A workspace is open, so everyone reads it and its members change it, or private, so only its members and organisation admins see that it exists.
 
@@ -134,20 +137,34 @@ Every product needs `HUB_URL`, the address where people open Hub. Hub needs the 
 
 To let anybody make an organisation, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_SIGN_UP` in `.env`). It is off by default. Then only invited people get in, and on an empty installation Hub prints a setup code in its log for the first account. Organisations do not see each other.
 
+### OpenID Connect sign-in
+
+Hub works with a provider that has OpenID Connect discovery, such as Keycloak, Authentik, Google or Microsoft Entra ID. Make a client (also called an application) there:
+
+- Type: web application with a client secret, using the authorization code flow
+- Redirect URL: `{PUBLIC_URL}/oidc`, such as `https://hub.acme.example/oidc`
+- Scopes: `openid` and `profile`
+
+Give Hub the issuer of the provider in `OIDC_ISSUER`, written exactly as the provider writes it, and the client in `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. The issuer must be an https address, or on the same computer. In `.env` these have the `HUB_` prefix.
+
+Who may log in at your provider is not who gets in: people still need an invitation, unless `OPEN_SIGN_UP` is on. With a provider that anybody can make an account at, such as Google, keep it off.
+
+An installation has one provider. After a change, people log in again with an invitation to link their new account, and keep what they had.
+
 ### GitHub sign-in
 
-People log in to Hub only with GitHub, so Hub does not start without an OAuth app. Make one at GitHub under Settings, Developer settings, OAuth Apps, New OAuth App:
+To log in with GitHub, make an OAuth app. Hub does not start without a sign-in provider. Make one at GitHub under Settings, Developer settings, OAuth Apps, New OAuth App:
 
 - Homepage URL: the address of Hub, such as `https://hub.acme.example`
 - Authorization callback URL: `{PUBLIC_URL}/github`, such as `https://hub.acme.example/github`
 
-Give Hub the client ID in `GITHUB_CLIENT_ID` and a client secret in `GITHUB_CLIENT_SECRET`, and set `PUBLIC_URL` to the same address. In development these are `HUB_GITHUB_CLIENT_ID` and `HUB_GITHUB_CLIENT_SECRET` in `.env`, and the callback URL is `http://{HUB_LISTEN_ADDR}/github`. `just setup` writes fake values there, so that Hub starts; GitHub refuses them until you replace them.
+Give Hub the client ID in `GITHUB_CLIENT_ID` and a client secret in `GITHUB_CLIENT_SECRET`, and set `PUBLIC_URL` to the same address. In development these are `HUB_GITHUB_CLIENT_ID` and `HUB_GITHUB_CLIENT_SECRET` in `.env`, and the callback URL is `http://{HUB_LISTEN_ADDR}/github`. Unless `HUB_OIDC_ISSUER` is set, `just setup` writes fake values there, so that Hub starts; GitHub refuses them until you replace them. Remove them when you use another provider.
 
 To link to Hub from your own pages, use `/sign-in` and `/sign-up`. These always show the button, also to someone who is signed in already.
 
 In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). Running Hub directly or as an image, use `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`.
 
-Updating from a version with passwords: accounts stay, but passwords are gone, and an account without a linked GitHub account cannot log in until it accepts an invitation. An administrator who is still logged in can make one for the others on the People page. For the first one, run this on the server of Hub, open the link that it prints within 10 minutes and log in with GitHub:
+Updating from a version with passwords: accounts stay, but passwords are gone, and an account without a linked account cannot log in until it accepts an invitation. An administrator who is still logged in can make one for the others on the People page. For the first one, run this on the server of Hub, open the link that it prints within 10 minutes and log in at the provider:
 
 ```
 polder-hub sign-in noor
@@ -202,7 +219,7 @@ Without `--workspace`, a token for a service is of the oldest workspace.
 
 Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp`.
 
-In Hub, a token like this is also the way back in when nobody can log in anymore, for example because the only administrator lost their GitHub account. Make one for a person with all permissions, and invite a new person with it:
+In Hub, a token like this is also the way back in when nobody can log in anymore, for example because the only administrator lost their account at the provider. Make one for a person with all permissions, and invite a new person with it:
 
 ```
 just run hub token acme person noor all
@@ -235,7 +252,7 @@ docker buildx bake
 .github/check-images.sh
 ```
 
-The image of one product needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Hub also needs [`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`](#github-sign-in). Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
+The image of one product needs `DATABASE_URL` and `SUITE_SECRET`, and listens on port 4100. Hub also needs [a sign-in provider](#openid-connect-sign-in). Give every product (and Hub) its own database name. On the first start the program creates that database, if the user in `DATABASE_URL` may do that. Behind https it also needs [`PUBLIC_URL`](#behind-a-proxy). A product image also needs `HUB_URL`, and Hub the addresses of the products. The connection to Postgres is not encrypted, so keep it on a private network.
 
 ## Contributing
 

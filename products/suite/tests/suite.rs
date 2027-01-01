@@ -26,7 +26,10 @@ mod world {
 use std::{collections::BTreeMap, time::Duration};
 
 use axum::{Router, http::StatusCode};
-use polder_core::{config::GitHubApp, database, server};
+use polder_core::{
+    config::{GitHubApp, Provider},
+    database, server,
+};
 use polder_suite::{PRODUCTS, Settings, Suite};
 use polder_testing::{Answer, send};
 use serde_json::{Value, json};
@@ -67,7 +70,7 @@ fn start(databases: [PgConnectOptions; 5], github: GitHubApp) -> Suite {
         public_url: PUBLIC_URL.to_owned(),
         listen_addr: "127.0.0.1:0".parse().unwrap(),
         databases,
-        github,
+        provider: Provider::GitHub(github),
         open_sign_up: true,
     })
     .unwrap()
@@ -105,18 +108,18 @@ impl Browser {
 
     /// Signs up in Hub with GitHub, and keeps the suggested name for the organisation.
     async fn sign_up(&mut self, router: &Router, github: &GitHub, login: &str) {
-        let start = self.ok(router, "POST", "/v1/github/start", json!({})).await;
+        let start = self.ok(router, "POST", "/v1/login/start", json!({})).await;
         let callback = "redirect_uri=https%3A%2F%2Fapp.invalid%2Fgithub&";
         assert!(redirect(&start).contains(callback), "{start}");
         let back = github.approve(&start, id_of(login), login);
-        let answer = self.ok(router, "POST", "/v1/github/finish", back).await;
+        let answer = self.ok(router, "POST", "/v1/login/finish", back).await;
         let needed = &answer["organisation_needed"];
         if !needed.is_null() {
             let body = json!({
                 "state": needed["state"],
                 "organisation": needed["suggested_name"],
             });
-            self.ok(router, "POST", "/v1/github/organisation", body)
+            self.ok(router, "POST", "/v1/login/organisation", body)
                 .await;
         }
     }
@@ -219,6 +222,7 @@ async fn sign_in_once_and_use_every_product(database: PgPool) {
         &on_call,
         &pool,
         "https://app.invalid/on-call",
+        None,
         &["token", "noor", "service", "monitoring", "events:write"],
     )
     .await

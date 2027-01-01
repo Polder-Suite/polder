@@ -14,7 +14,7 @@ const button = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Crea
 describe('the terms at sign-up', () => {
   it('have to be ticked, and are linked', async () => {
     const user = userEvent.setup();
-    const calls = mockApi({ 'POST /v1/github/organisation': { body: {} } });
+    const calls = mockApi({ 'POST /v1/login/organisation': { body: {} } });
     show(terms);
     const box = screen.getByLabelText<HTMLInputElement>('I accept the terms of service');
     expect(box.checked).toBe(false);

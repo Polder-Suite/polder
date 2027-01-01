@@ -50,8 +50,8 @@ pub(crate) async fn check_admin_stays(
         "SELECT EXISTS (
             SELECT 1 FROM local_accounts a
             JOIN people p ON p.id = a.person_id
-            -- Without GitHub they cannot sign in.
-            JOIN github_accounts g ON g.person_id = p.id
+            -- Without a linked account they cannot sign in.
+            JOIN linked_accounts g ON g.person_id = p.id
             LEFT JOIN blocked_people b ON b.person_id = p.id
             WHERE p.organisation_id = $1 AND p.id <> $2 AND b.person_id IS NULL
               AND (a.permissions IS NULL OR ($3 AND 'accounts:write' = ANY (a.permissions))))",

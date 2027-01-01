@@ -19,7 +19,7 @@ use tracing::Instrument;
 use crate::{
     audit,
     auth::{self, Actor, ActorKind, NewToken, create_token},
-    config::{Config, SuiteSecret},
+    config::{Config, Provider, SuiteSecret},
     database,
     domain::{Key, Name},
     erasure::Erasure,
@@ -157,6 +157,7 @@ where
             database,
             &pool,
             &address,
+            config.provider.as_ref().map(Provider::id),
             &arguments,
         )
         .await?;
@@ -164,8 +165,8 @@ where
         return Ok(());
     }
 
-    if product.is_hub() && config.github.is_none() {
-        bail!("{}", github_missing(&address));
+    if product.is_hub() && config.provider.is_none() {
+        bail!("{}", provider_missing(&address));
     }
     let products = suite::from_env(product.command)?;
     let secret = SuiteSecret::from_env()?;
@@ -176,8 +177,8 @@ where
     if config.open_sign_up {
         sign_in.allow_sign_up();
     }
-    if let Some(app) = config.github {
-        sign_in.use_github(app);
+    if let Some(provider) = config.provider {
+        sign_in.use_provider(provider);
     }
     let server = axum::serve(listener, (product.router)(pool.clone(), sign_in.clone()));
     let worker = worker(pool.clone());
@@ -247,13 +248,15 @@ pub fn is_command(arguments: &[&str]) -> bool {
 }
 
 /// Runs `token` or `sign-in` and returns what to print. `program` is how this product was
-/// started, for the usage, and `address` is where the product is.
+/// started, for the usage, `address` is where the product is and `provider` is the sign-in
+/// provider of Hub, as [`Provider::id`].
 pub async fn command(
     product: &Product,
     program: &str,
     options: &PgConnectOptions,
     pool: &PgPool,
     address: &str,
+    provider: Option<&str>,
     arguments: &[&str],
 ) -> anyhow::Result<String> {
     if !is_command(arguments) {
@@ -272,21 +275,24 @@ pub async fn command(
             };
             make_token(product, program, pool, asked).await
         }
-        ["sign-in", key] => make_sign_in_link(product, pool, address, key, None).await,
+        ["sign-in", key] => make_sign_in_link(product, pool, address, provider, key, None).await,
         ["sign-in", key, organisation] => {
-            make_sign_in_link(product, pool, address, key, Some(organisation)).await
+            make_sign_in_link(product, pool, address, provider, key, Some(organisation)).await
         }
         _ => bail!("{}", usage(product, program)),
     }
 }
 
 /// Hub cannot sign anybody in without it. Only the names of the settings, never a value.
-pub fn github_missing(address: &str) -> String {
+pub fn provider_missing(address: &str) -> String {
     format!(
-        "GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are not set. People sign in to Polder Hub \
-         with GitHub. Make an OAuth app at https://github.com/settings/developers with the \
-         homepage URL {address} and the authorization callback URL {address}/github, and set \
-         both. Set PUBLIC_URL when the address in the browser is another one."
+        "No sign-in provider is set. People sign in to Polder Hub with GitHub or with an OpenID \
+         Connect provider. For GitHub, make an OAuth app at \
+         https://github.com/settings/developers with the homepage URL {address} and the \
+         authorization callback URL {address}/github, and set GITHUB_CLIENT_ID and \
+         GITHUB_CLIENT_SECRET. For another provider, make a client there with the redirect URL \
+         {address}/oidc, and set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET. Set \
+         PUBLIC_URL when the address in the browser is another one."
     )
 }
 
@@ -418,11 +424,13 @@ async fn make_token(
 }
 
 /// The way in for whoever runs the server. In a product it signs someone in, for when Hub
-/// is lost. In Hub it is an invitation, for an account that has no GitHub account linked.
+/// is lost. In Hub it is an invitation, for an account that has none linked at `provider`.
+/// Without a provider, any linked account counts.
 pub async fn make_sign_in_link(
     product: &Product,
     pool: &PgPool,
     address: &str,
+    provider: Option<&str>,
     key: &str,
     organisation: Option<&str>,
 ) -> anyhow::Result<String> {
@@ -433,7 +441,7 @@ pub async fn make_sign_in_link(
          JOIN local_accounts a ON a.person_id = p.id
          JOIN organisations o ON o.id = p.organisation_id
          WHERE a.permissions IS NULL
-           AND NOT EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM linked_accounts g WHERE g.person_id = p.id AND ($1::text IS NULL OR g.provider = $1))
            AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)
          ORDER BY p.key, o.name"
     } else {
@@ -442,8 +450,12 @@ pub async fn make_sign_in_link(
          JOIN organisations o ON o.id = p.organisation_id
          WHERE a.permissions IS NULL ORDER BY p.key, o.name"
     };
+    let mut query = sqlx::query_as(query);
+    if product.is_hub() {
+        query = query.bind(provider);
+    }
     let administrators: Vec<(String, String, String, String)> =
-        sqlx::query_as(query).fetch_all(&mut *transaction).await?;
+        query.fetch_all(&mut *transaction).await?;
     let found: Vec<_> = administrators
         .iter()
         .filter(|(other, _, _, name)| other == key && organisation.is_none_or(|o| o == name))
@@ -456,7 +468,7 @@ pub async fn make_sign_in_link(
                 .map(|(key, ..)| key.as_str())
                 .collect();
             let which = if product.is_hub() {
-                " and without a GitHub account"
+                " and without an account at the sign-in provider"
             } else {
                 ""
             };
@@ -509,12 +521,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hub_says_what_to_set_and_where_github_comes_back() {
-        let message = github_missing("https://hub.acme.example");
+    fn hub_says_what_to_set_and_where_the_provider_comes_back() {
+        let message = provider_missing("https://hub.acme.example");
         for part in [
             "GITHUB_CLIENT_ID",
             "GITHUB_CLIENT_SECRET",
             "https://hub.acme.example/github",
+            "OIDC_ISSUER",
+            "https://hub.acme.example/oidc",
         ] {
             assert!(message.contains(part), "{message}");
         }

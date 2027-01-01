@@ -7,9 +7,9 @@ import { HubDoor } from './pages/HubDoor';
 import { account, entrances, gates, nav, routes } from './routes';
 
 const REDIRECT = 'https://github.example/authorize?state=s';
-const ON = { body: { needed: false, sign_up: true, github: true } };
-const CLOSED = { body: { needed: false, sign_up: false, github: true } };
-const NEEDED = { body: { needed: true, sign_up: false, github: true } };
+const ON = { body: { needed: false, sign_up: true, provider: { kind: 'github', name: 'GitHub' } } };
+const CLOSED = { body: { needed: false, sign_up: false, provider: { kind: 'github', name: 'GitHub' } } };
+const NEEDED = { body: { needed: true, sign_up: false, provider: { kind: 'github', name: 'GitHub' } } };
 const BACK = '/github?code=c&state=s';
 const finished = (return_to = '/') => ({ body: { ...TEST_SESSION, return_to, is_new: true } });
 const refusal = (status: number, code: string) => ({ status, body: { code, title: 'Refused', fix: 'Ask' } });
@@ -27,7 +27,7 @@ function show(address: string, others: Record<string, Reply | (() => Reply)> = {
     'GET /v1/setup': ON,
     'GET /v1/session': { status: 401 },
     'GET /v1/products': { body: { items: [], next_cursor: null } },
-    'POST /v1/github/start': { body: { redirect: REDIRECT } },
+    'POST /v1/login/start': { body: { redirect: REDIRECT } },
     ...others,
   });
   render(
@@ -42,7 +42,7 @@ function show(address: string, others: Record<string, Reply | (() => Reply)> = {
       gates={gates}
     />,
   );
-  const starts = () => calls.filter((call) => call.path === '/v1/github/start').map((call) => call.body);
+  const starts = () => calls.filter((call) => call.path === '/v1/login/start').map((call) => call.body);
   return { calls, starts };
 }
 
@@ -91,7 +91,7 @@ describe('the pages with the button', () => {
 
   it('shows a mistake and offers the button again', async () => {
     const user = userEvent.setup();
-    const { starts } = show('/sign-in', { 'POST /v1/github/start': refusal(500, 'internal') });
+    const { starts } = show('/sign-in', { 'POST /v1/login/start': refusal(500, 'internal') });
     await user.click(await button());
     await screen.findByRole('alert');
     await user.click(await button());
@@ -112,7 +112,7 @@ describe('first-time setup', () => {
     let wrong = true;
     const { starts } = show('/sign-up', {
       'GET /v1/setup': NEEDED,
-      'POST /v1/github/start': () => (wrong ? refusal(403, 'wrong_code') : { body: { redirect: REDIRECT } }),
+      'POST /v1/login/start': () => (wrong ? refusal(403, 'wrong_code') : { body: { redirect: REDIRECT } }),
     });
     await fillIn(user);
     await screen.findByRole('alert');
@@ -122,12 +122,12 @@ describe('first-time setup', () => {
     await user.click(await button());
     await waitFor(() => expect(go).toHaveBeenCalledWith(REDIRECT));
     expect(starts().at(-1)).toEqual({ return_to: '/', setup: { code: 'abc', organisation: 'Acme' } });
-    expect(window.sessionStorage.getItem('polder.hub.github')).not.toContain('abc');
+    expect(window.sessionStorage.getItem('polder.hub.sign-in')).not.toContain('abc');
   });
 
   it('goes to logging in when someone else was first', async () => {
     const user = userEvent.setup();
-    show('/', { 'GET /v1/setup': NEEDED, 'POST /v1/github/start': refusal(409, 'already_set_up') });
+    show('/', { 'GET /v1/setup': NEEDED, 'POST /v1/login/start': refusal(409, 'already_set_up') });
     await fillIn(user);
     await screen.findByText('This server is already set up. Log in.');
     expect(screen.queryByLabelText('Setup code')).toBeNull();
@@ -136,16 +136,16 @@ describe('first-time setup', () => {
 
 describe('coming back from GitHub', () => {
   it('signs in and takes the code out of the address', async () => {
-    const { calls } = show(BACK, { 'POST /v1/github/finish': finished() });
+    const { calls } = show(BACK, { 'POST /v1/login/finish': finished() });
     await screen.findByRole('heading', { name: 'Products' });
     expect(window.location.href).not.toContain('code=');
-    expect(calls.find((call) => call.path === '/v1/github/finish')!.body).toEqual({ state: 's', code: 'c' });
+    expect(calls.find((call) => call.path === '/v1/login/finish')!.body).toEqual({ state: 's', code: 'c' });
   });
 
   it('goes on to /authorize', async () => {
     const redirect = 'https://work.example/signed-in?code=x';
     show(BACK, {
-      'POST /v1/github/finish': finished('/authorize?client_id=work'),
+      'POST /v1/login/finish': finished('/authorize?client_id=work'),
       'PUT /v1/oauth/authorize': { body: { redirect } },
     });
     await waitFor(() => expect(go).toHaveBeenCalledWith(redirect));
@@ -153,31 +153,31 @@ describe('coming back from GitHub', () => {
 
   it('says that access was denied, and tries again with the same page', async () => {
     const user = userEvent.setup();
-    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/people', from: 'page' }));
+    window.sessionStorage.setItem('polder.hub.sign-in', JSON.stringify({ return_to: '/people', from: 'page' }));
     const { calls, starts } = show('/github?error=access_denied&state=s');
     await screen.findByText(/did not allow access/);
-    expect(calls.some((call) => call.path === '/v1/github/finish')).toBe(false);
+    expect(calls.some((call) => call.path === '/v1/login/finish')).toBe(false);
     expect(starts()).toEqual([]);
     await user.click(await button());
     await waitFor(() => expect(starts()).toEqual([{ return_to: '/people' }]));
   });
 
   it('does not try again without the invitation', async () => {
-    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/', from: 'invitation' }));
+    window.sessionStorage.setItem('polder.hub.sign-in', JSON.stringify({ return_to: '/', from: 'invitation' }));
     show('/github?error=access_denied');
     await screen.findByText(/Open your invitation link again/);
     expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull();
   });
 
   it('does not try again without the setup code', async () => {
-    window.sessionStorage.setItem('polder.hub.github', JSON.stringify({ return_to: '/', from: 'setup' }));
+    window.sessionStorage.setItem('polder.hub.sign-in', JSON.stringify({ return_to: '/', from: 'setup' }));
     show('/github?error=access_denied');
     await screen.findByRole('link', { name: 'Go to Polder Hub' });
     expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull();
   });
 
   it('shows a failure with a button to try again', async () => {
-    show(BACK, { 'POST /v1/github/finish': refusal(502, 'github_failed') });
+    show(BACK, { 'POST /v1/login/finish': refusal(502, 'github_failed') });
     await screen.findByRole('alert');
     await button();
   });
@@ -187,7 +187,7 @@ describe('coming back from GitHub', () => {
     ['already_set_up', 409, 'This server is already set up'],
     ['sign_up_closed', 403, 'Sign-up is closed'],
   ])('explains %s', async (code, status, title) => {
-    show(BACK, { 'POST /v1/github/finish': refusal(status, code) });
+    show(BACK, { 'POST /v1/login/finish': refusal(status, code) });
     await screen.findByRole('heading', { name: title });
     expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull();
   });
@@ -210,7 +210,7 @@ describe('an invitation', () => {
     await waitFor(() => expect(go).toHaveBeenCalledWith(REDIRECT));
     expect(starts()).toEqual([{ return_to: '/', invitation: 'polder_abc' }]);
     expect(calls.every((call) => !call.path.includes('polder_abc'))).toBe(true);
-    expect(window.sessionStorage.getItem('polder.hub.github')).not.toContain('polder_abc');
+    expect(window.sessionStorage.getItem('polder.hub.sign-in')).not.toContain('polder_abc');
   });
 
   it('can be accepted by someone who is signed in', async () => {
@@ -263,8 +263,8 @@ describe('someone new who comes back from GitHub', () => {
     const user = userEvent.setup();
     let taken = true;
     const { calls } = show(BACK, {
-      'POST /v1/github/finish': NEEDED_NAME,
-      'POST /v1/github/organisation': () => (taken ? refusal(409, 'name_taken') : finished()),
+      'POST /v1/login/finish': NEEDED_NAME,
+      'POST /v1/login/organisation': () => (taken ? refusal(409, 'name_taken') : finished()),
     });
     const field = await screen.findByLabelText<HTMLInputElement>('Organisation name');
     expect(field.value).toBe('eva');
@@ -278,10 +278,28 @@ describe('someone new who comes back from GitHub', () => {
     await user.type(field, 'Globex');
     await user.click(screen.getByRole('button', { name: 'Create organisation' }));
     await screen.findByRole('heading', { name: 'Products' });
-    const sent = calls.filter((call) => call.path === '/v1/github/organisation').map((call) => call.body);
+    const sent = calls.filter((call) => call.path === '/v1/login/organisation').map((call) => call.body);
     expect(sent).toEqual([
       { state: 'n', organisation: 'Acme' },
       { state: 'n', organisation: 'Globex' },
     ]);
+  });
+});
+
+describe('an installation with its own OpenID Connect provider', () => {
+  const OWN = { body: { needed: false, sign_up: true, provider: { kind: 'oidc', name: 'Acme login' } } };
+
+  it('names that provider on the button, and offers no other', async () => {
+    const user = userEvent.setup();
+    const { starts } = show('/sign-in', { 'GET /v1/setup': OWN });
+    await user.click(await screen.findByRole('button', { name: 'Log in with Acme login' }));
+    expect(starts()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /GitHub|Google/ })).toBeNull();
+  });
+
+  it('finishes on its own return address', async () => {
+    const { calls } = show('/oidc?code=c&state=s', { 'GET /v1/setup': OWN, 'POST /v1/login/finish': finished() });
+    await waitFor(() => expect(calls.some((call) => call.path === '/v1/login/finish')).toBe(true));
+    expect(calls.find((call) => call.path === '/v1/login/finish')!.body).toEqual({ state: 's', code: 'c' });
   });
 });

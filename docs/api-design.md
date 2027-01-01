@@ -58,7 +58,7 @@ Polder Hub holds the logins for the whole installation. It is our own small Rust
 
 | Setup | How people log in |
 | --- | --- |
-| Every installation | Polder Hub (required), using OpenID Connect code flow with PKCE. People log in to Hub with GitHub; there are no passwords. |
+| Every installation | Polder Hub (required), using OpenID Connect code flow with PKCE. People log in to Hub with the sign-in provider of the installation, GitHub or an OpenID Connect provider; there are no passwords. |
 | Later | Other outside identity managers (Google, Microsoft) configured once in Polder Hub |
 
 - **One secret joins the suite.** Hub and every product get the same `SUITE_SECRET`. Products have `HUB_URL`, and Hub has the address of each product. There is nothing to approve or connect.
@@ -90,14 +90,14 @@ Calls on Polder Hub:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), whether anybody can sign up (`sign_up`), and that Hub signs in with GitHub (`github`) |
-| `POST /v1/github/start` | Starts logging in with GitHub. All fields are optional: `return_to`, a path in Hub; `invitation`, the secret of an invitation, with `accept_terms` when there are terms; or `setup` with `code` (from the server log) and `organisation`, for the first account. Returns `redirect` and sets a cookie for this browser. `wrong_code` and `already_set_up` for setup. |
-| `POST /v1/github/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. Someone without an account gets `{ "organisation_needed": { "state", "suggested_name" } }` instead, and nothing is made yet. |
-| `POST /v1/github/organisation` | Takes that `state`, the `organisation` name and `accept_terms`, makes the organisation and signs in, answering like the call above. Only in the same browser, within 15 minutes. `name_taken` keeps the `state` for another name. |
-| `GET /v1/session/organisations` | The organisations of your GitHub account, with `name` and `current`. Needs a browser session. |
+| `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), whether anybody can sign up (`sign_up`), and what Hub signs in with (`provider`: its `kind`, `github` or `oidc`, and its `name`) |
+| `POST /v1/login/start` | Starts logging in at the provider. All fields are optional: `return_to`, a path in Hub; `invitation`, the secret of an invitation, with `accept_terms` when there are terms; or `setup` with `code` (from the server log) and `organisation`, for the first account. Returns `redirect` and sets a cookie for this browser. `wrong_code` and `already_set_up` for setup, `provider_unavailable` when the provider does not answer. |
+| `POST /v1/login/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. Someone without an account gets `{ "organisation_needed": { "state", "suggested_name" } }` instead, and nothing is made yet. |
+| `POST /v1/login/organisation` | Takes that `state`, the `organisation` name and `accept_terms`, makes the organisation and signs in, answering like the call above. Only in the same browser, within 15 minutes. `name_taken` keeps the `state` for another name. |
+| `GET /v1/session/organisations` | The organisations of your account at the provider, with `name` and `current`. Needs a browser session. |
 | `PUT /v1/session/organisation` | Ends this session and starts one in the organisation with the name in `organisation`. Needs a browser session. |
-| `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked GitHub account, and returns the secret of the link once. `role` is `member` (when left out) or `admin`. `workspaces` are the keys of those they become a member of; left out with one workspace that is not archived, it is that one. `has_account` for someone who has GitHub. An account that exists keeps its role and workspaces, and both fields are ignored. |
-| `GET /v1/people/without-github` | Lists who has an account and no linked GitHub account, and so cannot log in |
+| `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked account at the provider, and returns the secret of the link once. `role` is `member` (when left out) or `admin`. `workspaces` are the keys of those they become a member of; left out with one workspace that is not archived, it is that one. `has_account` for someone who has one. An account that exists keeps its role and workspaces, and both fields are ignored. |
+| `GET /v1/people/unlinked` | Lists who has an account and no linked account at the provider, and so cannot log in |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open invitation |
 | `POST /v1/sign-in-links/look-up` | Shows which person and organisation an invitation is for, and the `terms` to accept. Needs no token. |
 | `GET /v1/people/blocked` | Lists blocked people in Hub |
@@ -116,18 +116,20 @@ Calls on Polder Hub:
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
 | `GET /v1/oauth/keys` | Returns Hub's public signing keys (JWKS) |
 
+- **The provider is GitHub or an OpenID Connect provider,** chosen by the settings of Hub, one per installation. The browser comes back to `/github` or `/oidc`, and every flow uses PKCE.
 - **GitHub says who someone is by its numeric id only,** never by login, name or email. Hub asks for no scopes and does not keep the token.
-- **One GitHub account can be a person in several organisations,** one in each. Logging in goes to the one used last. Someone with a new id names a new organisation when sign-up is open (`sign_up_closed` otherwise). The login is suggested, with a number when that name is taken. With an invitation it joins that organisation, also when it has an account elsewhere; someone who is in that organisation already keeps the account they have. `no_access` when blocked.
+- **An OpenID Connect provider says it by `sub`,** never by name or email. Hub asks for the scopes `openid profile`, checks the signature, issuer, audience, nonce and end of the ID token, and keeps no token. Accounts are kept per issuer.
+- **One account at the provider can be a person in several organisations,** one in each. Logging in goes to the one used last. Someone with a new id names a new organisation when sign-up is open (`sign_up_closed` otherwise). The login is suggested, with a number when that name is taken. With an invitation it joins that organisation, also when it has an account elsewhere; someone who is in that organisation already keeps the account they have. `no_access` when blocked.
 - **An installation can have terms,** with `TERMS_URL` and `PRIVACY_URL` on Hub. Without both there are none, and `terms` is null. With them, `organisation_needed` and the look-up of an invitation have `terms` with `terms_url` and `privacy_url`, and a new account needs `accept_terms: true`, or the answer is `terms_not_accepted`. Hub keeps who accepted which addresses, and when; deleting the account removes that. The first account, made with the setup code, is whoever runs Hub and is not asked.
-- **The screens of Hub never go to GitHub by themselves.** `/sign-in` and `/sign-up` show the button to everybody, also with a live session, so link to those from outside. A product that sends a signed-in person to Hub gets them straight back. The screens of a product go to Hub by themselves, at most once in 30 seconds. Signing out of a product also ends the session at Hub when both are at the same address, and ends on `/sign-in`; otherwise only the product's session ends.
+- **The screens of Hub never go to the provider by themselves.** `/sign-in` and `/sign-up` show the button to everybody, also with a live session, so link to those from outside. A product that sends a signed-in person to Hub gets them straight back. The screens of a product go to Hub by themselves, at most once in 30 seconds. Signing out of a product also ends the session at Hub when both are at the same address, and ends on `/sign-in`; otherwise only the product's session ends.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
 - **Only Hub has invitations.** Whoever makes one passes on `/invitation#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
 - **Managing Hub accounts needs `accounts:write`.** Nobody can give permissions they do not have, or make a link for someone who has more. `people:write` is not enough, and agents and services are refused.
-- **An account without a linked GitHub account,** from before GitHub was the only way in, cannot log in. An invitation links one. Whoever runs Hub can print such a link for someone with all permissions with `polder-hub sign-in <key> [organisation]`. It is valid for a few minutes.
+- **An account without a linked account at the provider,** such as after a change of provider, cannot log in. An invitation links one. Whoever runs Hub can print such a link for someone with all permissions with `polder-hub sign-in <key> [organisation]`. It is valid for a few minutes.
 - **Blocking someone** also deletes the open links that they made.
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
-- **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [organisation]` for someone with all permissions and no linked GitHub account. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
+- **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [organisation]` for someone with all permissions and no linked account at the provider. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
 - **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
 - **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` is of one workspace. A personal or agent token never does more than its person may do now. Blocking someone revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
@@ -142,7 +144,7 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 
 | Data | Kept in |
 | --- | --- |
-| GitHub account, invitations | Polder Hub |
+| Accounts at the provider, invitations | Polder Hub |
 | Name, key | Polder Hub, copied into each product at the first sign-in |
 | Email | Each product (optional) |
 | Roles, private workspaces and their members | Polder Hub, copied into each product |
@@ -158,9 +160,9 @@ Polder Hub decides who someone is. Each product keeps its own small list of the 
 
 Someone deletes their own account in Hub. It cannot be undone. There is no export of their data yet.
 
-- **It is for the GitHub account,** so for every organisation that it is in.
+- **It is for the account at the provider,** so for every organisation that it is in.
 - **An organisation where nobody else has an account is deleted** with everything in it, in Hub and every product.
-- **In the others the work of the team stays.** The person is shown as "Deleted person". Their key becomes `deleted-person`, or `deleted-person-2` and so on, also in history and the audit log. Their email address, GitHub link, sessions, personal and agent tokens, theme, invitations they made and workspace memberships are removed. Service tokens belong to their workspace and keep working.
+- **In the others the work of the team stays.** The person is shown as "Deleted person". Their key becomes `deleted-person`, or `deleted-person-2` and so on, also in history and the audit log. Their email address, the link with the provider, sessions, personal and agent tokens, theme, invitations they made and workspace memberships are removed. Service tokens belong to their workspace and keep working.
 - **Text that people typed is not changed,** such as a name in a page, a comment or a title. The name of an organisation stays too.
 - **The only admin of an organisation with others** makes someone else an admin first.
 - **Nobody is paged for them.** Their place in a rotation or escalation policy stays, and their turn goes to the next step.
@@ -173,7 +175,7 @@ Polder Hub is our own small, required program written in Rust. It does not inclu
 
 - **Hub signs OpenID Connect ID tokens** with Ed25519 keys stored in Postgres so keys survive container restarts.
 - **Products speak OpenID Connect (authorization code flow with PKCE)** and check ID tokens against the public keys that Hub publishes.
-- **Outside identity managers** are sign-in methods inside Hub, so teams configure them once instead of per product. GitHub is the only one now; Google and Microsoft are planned.
+- **Outside identity managers** are sign-in methods inside Hub, so teams configure them once instead of per product. GitHub and any OpenID Connect provider, such as Google, Microsoft Entra ID, Keycloak or Authentik.
 
 ### Asking and telling
 

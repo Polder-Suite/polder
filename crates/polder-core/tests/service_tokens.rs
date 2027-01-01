@@ -120,7 +120,10 @@ async fn the_command_takes_a_workspace(pool: PgPool) {
     let (site, [noor, ..]) = world(pool).await;
     let run = async |arguments: &[&str]| {
         let options = site.pool.connect_options();
-        command(&PRODUCT, "x", &options, &site.pool, "http://x", arguments).await
+        command(
+            &PRODUCT, "x", &options, &site.pool, "http://x", None, arguments,
+        )
+        .await
     };
     let token = ["token", "acme", "service", "old", "people:read"];
     run(&token).await.unwrap();

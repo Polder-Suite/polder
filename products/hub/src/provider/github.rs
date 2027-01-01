@@ -1,20 +1,17 @@
-//! Asking GitHub who someone is.
+//! Asking GitHub who someone is, over OAuth with PKCE. No scopes: Hub only asks who someone
+//! is. The token of GitHub is used for that one question and then forgotten.
 
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{Method, Request, header};
 use openidconnect::{PkceCodeChallenge, PkceCodeVerifier, url::form_urlencoded};
-use polder_core::{config::GitHubApp, error::ApiError, hub::call, sign_in::SignIn};
+use polder_core::{config::GitHubApp, error::ApiError, hub::call};
 use serde::{Deserialize, de::DeserializeOwned};
 
-use super::domain::{Login, Who};
+use super::{
+    domain::{Login, Who},
+    refused,
+};
 
 const USER_AGENT: &str = "polder-hub";
-
-/// The server does not start without it.
-pub(super) fn app(sign_in: &SignIn) -> Result<&GitHubApp, ApiError> {
-    sign_in
-        .github()
-        .ok_or_else(|| ApiError::internal("GitHub is not set up"))
-}
 
 /// Where the browser goes to sign in at GitHub.
 pub(super) fn sign_in_url(
@@ -50,14 +47,8 @@ struct User {
     name: Option<String>,
 }
 
-pub(super) fn unavailable(cause: &str) -> ApiError {
-    tracing::warn!(cause, "Could not use GitHub");
-    ApiError::new(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "github_unavailable",
-        "GitHub did not give the expected answer",
-        "Try again later. The log of this server says what went wrong.",
-    )
+fn unavailable(cause: &str) -> ApiError {
+    super::unavailable("GitHub", cause)
 }
 
 /// Neither the request nor the answer goes into an error, because they hold the secret
@@ -103,11 +94,7 @@ pub(super) async fn who_is(
     let token: Token = ask(&app.site, request, form).await?;
     // GitHub answers 200 with an error when it refuses the code.
     let Some(token) = token.access_token else {
-        return Err(ApiError::forbidden(
-            "github_refused",
-            "GitHub did not accept this sign-in",
-            "Start again",
-        ));
+        return Err(refused("GitHub"));
     };
     let request = Request::builder()
         .method(Method::GET)
@@ -117,7 +104,8 @@ pub(super) async fn who_is(
     let user: User = ask(&app.api, request, String::new()).await?;
     let login = Login::try_from(user.login).map_err(|_| unavailable("there is no login"))?;
     Ok(Who {
-        id: user.id,
+        provider: "github".to_owned(),
+        subject: user.id.to_string(),
         login,
         name: user.name,
     })

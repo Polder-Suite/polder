@@ -82,7 +82,7 @@ async fn a_shared_organisation_stays_and_your_own_goes(pool: PgPool) {
     let found = naming(rows(&hub.pool).await, &["luuk"], &[]);
     assert_eq!(found, []);
     assert_eq!(
-        hub.text("SELECT count(*)::text FROM github_accounts").await,
+        hub.text("SELECT count(*)::text FROM linked_accounts").await,
         "1"
     );
     let people = noor.get(&hub, "/v1/people").await;

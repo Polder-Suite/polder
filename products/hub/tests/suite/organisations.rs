@@ -45,7 +45,7 @@ async fn sign_up_is_closed_unless_the_server_opens_it(pool: PgPool) {
     let setup = eva.get(&hub, "/v1/setup").await;
     assert_eq!(
         setup,
-        json!({ "needed": true, "sign_up": false, "github": true })
+        json!({ "needed": true, "sign_up": false, "provider": { "kind": "github", "name": "GitHub" } })
     );
     assert!(!hub.code.is_empty());
     assert_eq!(
@@ -61,11 +61,11 @@ async fn the_very_first_person_signs_up_and_opens_every_product(pool: PgPool) {
     let setup = eva.get(&hub, "/v1/setup").await;
     assert_eq!(
         setup,
-        json!({ "needed": false, "sign_up": true, "github": true })
+        json!({ "needed": false, "sign_up": true, "provider": { "kind": "github", "name": "GitHub" } })
     );
     assert_eq!(hub.code, "");
     let start = json!({ "setup": { "code": "x", "organisation": "a" } });
-    let answer = eva.send(&hub, "POST", "/v1/github/start", start).await;
+    let answer = eva.send(&hub, "POST", "/v1/login/start", start).await;
     assert_code(&answer, "already_set_up");
 
     let answer = eva.sign_up(&hub, "Globex").await;
@@ -196,7 +196,7 @@ async fn without_account(hub: &Server, browser: &Browser, login: &str) -> Value 
 
 async fn count(hub: &Server) -> String {
     let sql = "SELECT (SELECT count(*) FROM organisations) || ' ' ||
-        (SELECT count(*) FROM people) || ' ' || (SELECT count(*) FROM github_accounts)";
+        (SELECT count(*) FROM people) || ' ' || (SELECT count(*) FROM linked_accounts)";
     hub.text(sql).await
 }
 

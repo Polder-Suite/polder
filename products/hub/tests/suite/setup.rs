@@ -30,7 +30,7 @@ async fn setup_works_once(pool: PgPool) {
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
     assert_eq!(
         needed.body,
-        json!({ "needed": true, "sign_up": false, "github": true })
+        json!({ "needed": true, "sign_up": false, "provider": { "kind": "github", "name": "GitHub" } })
     );
 
     let answer = site.set_up().await;
@@ -59,7 +59,7 @@ async fn setup_works_once(pool: PgPool) {
     let needed = site.send("GET", "/v1/setup", "", Value::Null).await;
     assert_eq!(
         needed.body,
-        json!({ "needed": false, "sign_up": false, "github": true })
+        json!({ "needed": false, "sign_up": false, "provider": { "kind": "github", "name": "GitHub" } })
     );
     let answer = site.github("eva", site.setup()).await;
     assert_code(&answer, StatusCode::CONFLICT, "already_set_up");
@@ -144,8 +144,8 @@ async fn before_the_tables_exist_the_server_is_not_ready(pool: PgPool) {
     let finish = json!({ "state": "x", "code": "x" });
     for (method, path, body) in [
         ("GET", "/v1/setup", Value::Null),
-        ("POST", "/v1/github/start", setup),
-        ("POST", "/v1/github/finish", finish),
+        ("POST", "/v1/login/start", setup),
+        ("POST", "/v1/login/finish", finish),
     ] {
         let answer = send(&router, method, path, &[SAME_SITE], body).await;
         assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
@@ -173,7 +173,7 @@ async fn behind_https_the_cookie_is_secure(pool: PgPool) {
         ("http://10.0.0.1:4100", StatusCode::FORBIDDEN),
     ] {
         let headers = [("host", "10.0.0.1:4100"), ("origin", origin)];
-        let path = "/v1/github/start";
+        let path = "/v1/login/start";
         let answer = send(&site.router, "POST", path, &headers, json!({})).await;
         assert_eq!(answer.status, status, "{origin}");
     }

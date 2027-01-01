@@ -23,9 +23,16 @@ async fn world(pool: &PgPool) -> (Server, Server, Browser, Browser) {
 }
 
 async fn link(server: &Server, product: &polder_core::server::Product, key: &str) -> String {
-    make_sign_in_link(product, &server.pool, &server.address(), key, None)
-        .await
-        .unwrap()
+    make_sign_in_link(
+        product,
+        &server.pool,
+        &server.address(),
+        Some("github"),
+        key,
+        None,
+    )
+    .await
+    .unwrap()
 }
 
 #[sqlx::test(migrations = false)]
@@ -59,7 +66,7 @@ async fn whoever_runs_the_server_gets_in_without_hub(pool: PgPool) {
     let (mut hub, work, _, _) = world(&pool).await;
     hub.stop().await;
     for key in ["eva", "ghost"] {
-        let error = make_sign_in_link(&WORK, &work.pool, "", key, None)
+        let error = make_sign_in_link(&WORK, &work.pool, "", None, key, None)
             .await
             .unwrap_err();
         let error = error.to_string();
@@ -123,14 +130,18 @@ async fn whoever_runs_hub_lets_an_administrator_without_github_back_in(pool: PgP
     noor.set_up(&hub, "noor").await;
     let product = &polder_hub::PRODUCT;
     let make = async |organisation| {
-        make_sign_in_link(product, &hub.pool, &hub.address(), "noor", organisation).await
+        let (address, provider) = (hub.address(), Some("github"));
+        make_sign_in_link(product, &hub.pool, &address, provider, "noor", organisation).await
     };
     // Not for an account that can log in: that would hand it to someone else.
     let error = make(None).await.unwrap_err().to_string();
-    assert!(error.contains("without a GitHub account"), "{error}");
+    assert!(
+        error.contains("without an account at the sign-in provider"),
+        "{error}"
+    );
 
     // As after the update that removed passwords.
-    hub.sql("DELETE FROM github_accounts").await;
+    hub.sql("DELETE FROM linked_accounts").await;
     assert!(make(Some("other")).await.is_err());
     let url = make(None).await.unwrap();
     let (page, secret) = url.split_once('#').unwrap();

@@ -1,4 +1,4 @@
-//! The organisations of one GitHub account. It is another person in each of them, and a
+//! The organisations of one account at the sign-in provider. It is another person in each of them, and a
 //! session is for one of those.
 
 mod http;

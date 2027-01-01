@@ -10,10 +10,10 @@ import {
   type Route,
 } from '@polder/ui';
 import type { ComponentType } from 'react';
-import { GITHUB_PATH } from './github';
+import { RETURN_PATHS, useProvider } from './provider';
 import { AuthorizePage } from './pages/AuthorizePage';
 import { DELETE_ACCOUNT_PATH, DeleteAccountPage } from './pages/DeleteAccountPage';
-import { GitHubPage } from './pages/GitHubPage';
+import { ReturnPage } from './pages/ReturnPage';
 import { HubDoor } from './pages/HubDoor';
 import { INVITATION_PATH, InvitationScreen } from './pages/InvitationScreen';
 import { InviteDialog } from './pages/InviteDialog';
@@ -32,12 +32,13 @@ interface BlockedPerson {
 
 export function HubPeoplePage() {
   const { person: own } = useSession();
+  const provider = useProvider()?.name ?? 'sign-in';
   const blocked = useData('/v1/people/blocked', (signal) =>
     api.all<BlockedPerson>('/v1/people/blocked', { signal }),
   );
   const blockedKeys = new Set((blocked.data ?? []).map((entry) => entry.key));
-  const unlinked = useData('/v1/people/without-github', (signal) =>
-    api.all<{ key: string }>('/v1/people/without-github', { signal }),
+  const unlinked = useData('/v1/people/unlinked', (signal) =>
+    api.all<{ key: string }>('/v1/people/unlinked', { signal }),
   );
   const unlinkedKeys = new Set((unlinked.data ?? []).map((entry) => entry.key));
   const roles = useData('/v1/people/roles', (signal) =>
@@ -59,9 +60,10 @@ export function HubPeoplePage() {
           title: 'Sign-in',
           render: (person) => (
             <SignInTag
+              provider={provider}
               person={person}
               blocked={blockedKeys.has(person.key)}
-              withoutGitHub={unlinkedKeys.has(person.key)}
+              unlinked={unlinkedKeys.has(person.key)}
             />
           ),
         },
@@ -77,7 +79,7 @@ export function HubPeoplePage() {
           role={roleOf.get(person.key)}
           self={person.key === own.key}
           blocked={blockedKeys.has(person.key)}
-          withoutGitHub={unlinkedKeys.has(person.key)}
+          unlinked={unlinkedKeys.has(person.key)}
           onClose={dialog.onClose}
           onChanged={() => {
             dialog.onChanged();
@@ -94,11 +96,21 @@ export function HubPeoplePage() {
   );
 }
 
-function SignInTag({ person, blocked, withoutGitHub }: { person: Person; blocked: boolean; withoutGitHub: boolean }) {
+function SignInTag({
+  person,
+  blocked,
+  unlinked,
+  provider,
+}: {
+  person: Person;
+  blocked: boolean;
+  unlinked: boolean;
+  provider: string;
+}) {
   if (person.deleted) return <StatusTag>Deleted</StatusTag>;
   if (blocked) return <StatusTag tone="danger">Blocked</StatusTag>;
-  if (withoutGitHub) {
-    return <StatusTag tone="warning">{person.link_expires_at ? 'Invited' : 'No GitHub account'}</StatusTag>;
+  if (unlinked) {
+    return <StatusTag tone="warning">{person.link_expires_at ? 'Invited' : `No ${provider} account`}</StatusTag>;
   }
   if (person.sign_in === 'active') return <StatusTag tone="success">Has an account</StatusTag>;
   if (person.sign_in === 'invited') return <StatusTag tone="warning">Invited</StatusTag>;
@@ -138,7 +150,7 @@ export const gates: Route[] = [{ path: '/authorize', render: () => <AuthorizePag
 /** Pages that show whoever is signed in now. */
 export const entrances: Record<string, ComponentType<DoorProps>> = {
   [INVITATION_PATH]: InvitationScreen,
-  [GITHUB_PATH]: GitHubPage,
+  ...Object.fromEntries(RETURN_PATHS.map((path) => [path, ReturnPage])),
   [SIGN_IN_PATH]: HubDoor,
   [SIGN_UP_PATH]: HubDoor,
 };

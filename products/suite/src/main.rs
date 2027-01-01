@@ -20,7 +20,8 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-/// `token` or `sign-in` of one product. It needs no GitHub app, unlike the server.
+/// `token` or `sign-in` of one product. It needs no sign-in provider, unlike the
+/// server.
 async fn command(
     id: &str,
     arguments: &[&str],
@@ -30,12 +31,20 @@ async fn command(
         bail!("{}", usage());
     };
     let product = PRODUCTS[at];
-    let (public_url, databases) = polder_suite::places(lookup)?;
+    let (public_url, databases) = polder_suite::places(&lookup)?;
     let options = &databases[at];
     let pool = database::pool(options.clone());
     let program = format!("polder-suite {}", product.id());
     let address = polder_suite::address(product, &public_url);
-    server::command(product, &program, options, &pool, &address, arguments).await
+    // Which accounts at a provider count, when one is set.
+    let set = |name| lookup(name).filter(|value: &String| !value.is_empty());
+    let provider =
+        set("OIDC_ISSUER").or_else(|| set("GITHUB_CLIENT_ID").map(|_| "github".to_owned()));
+    let provider = provider.as_deref();
+    server::command(
+        product, &program, options, &pool, &address, provider, arguments,
+    )
+    .await
 }
 
 async fn serve(settings: Settings) -> anyhow::Result<()> {

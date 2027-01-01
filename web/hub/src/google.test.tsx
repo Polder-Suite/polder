@@ -17,9 +17,9 @@ beforeEach(() => {
 function show(address: string, others: Record<string, Reply> = {}) {
   window.history.replaceState(null, '', address);
   const calls = mockApi({
-    'GET /v1/setup': { body: { needed: false, sign_up: true, github: true } },
+    'GET /v1/setup': { body: { needed: false, sign_up: true, provider: { kind: 'github', name: 'GitHub' } } },
     'GET /v1/session': { status: 401 },
-    'POST /v1/github/start': { body: { redirect: 'https://github.example/authorize' } },
+    'POST /v1/login/start': { body: { redirect: 'https://github.example/authorize' } },
     ...others,
   });
   render(
@@ -57,7 +57,7 @@ describe('the Google button', () => {
     ['/sign-in', {}],
     ['/sign-up', {}],
     ['/', {}],
-    ['/sign-up', { 'GET /v1/setup': { body: { needed: false, sign_up: false, github: true } } }],
+    ['/sign-up', { 'GET /v1/setup': { body: { needed: false, sign_up: false, provider: { kind: 'github', name: 'GitHub' } } } }],
     ['/sign-in', { 'GET /v1/session': { body: TEST_SESSION } }],
   ])('is not available on %s', async (address, others) => {
     await expectUnavailable(show(address, others));
@@ -65,7 +65,7 @@ describe('the Google button', () => {
 
   it('is not available during first-time setup, also with the form filled in', async () => {
     const user = userEvent.setup();
-    const calls = show('/', { 'GET /v1/setup': { body: { needed: true, sign_up: false, github: true } } });
+    const calls = show('/', { 'GET /v1/setup': { body: { needed: true, sign_up: false, provider: { kind: 'github', name: 'GitHub' } } } });
     await user.type(await screen.findByLabelText('Setup code'), 'abc');
     await user.type(screen.getByLabelText('Organisation name'), 'Acme');
     await expectUnavailable(calls);

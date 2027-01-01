@@ -24,7 +24,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::{
     access, audit,
     auth::{self, Actor, ActorKind, NewToken},
-    config::{self, GitHubApp, SuiteSecret},
+    config::{self, GitHubApp, OidcApp, Provider, SuiteSecret},
     error::ApiError,
     limiter::Limiter,
     server::Product,
@@ -47,7 +47,7 @@ pub struct SignIn {
     suite_secret: OnceLock<SuiteSecret>,
     setup_code: OnceLock<String>,
     open_sign_up: AtomicBool,
-    github: OnceLock<GitHubApp>,
+    provider: OnceLock<Provider>,
     local_hub: OnceLock<Router>,
     pub limiter: Limiter,
     /// Held while Hub is asked for the workspaces. Says whether the last time worked.
@@ -72,7 +72,7 @@ impl SignIn {
             suite_secret: OnceLock::new(),
             setup_code: OnceLock::new(),
             open_sign_up: AtomicBool::new(false),
-            github: OnceLock::new(),
+            provider: OnceLock::new(),
             local_hub: OnceLock::new(),
             limiter: Limiter::default(),
             refreshing: Arc::default(),
@@ -88,14 +88,22 @@ impl SignIn {
         self.open_sign_up.load(Ordering::Relaxed)
     }
 
-    /// Only for Hub: people sign up and in with GitHub. Set it before the server answers.
-    pub fn use_github(&self, app: GitHubApp) {
+    /// Only for Hub: where people sign up and in. Set it before the server answers.
+    pub fn use_provider(&self, provider: Provider) {
         // Set once, so a second call changes nothing.
-        let _ = self.github.set(app);
+        let _ = self.provider.set(provider);
     }
 
-    pub fn github(&self) -> Option<&GitHubApp> {
-        self.github.get()
+    pub fn use_github(&self, app: GitHubApp) {
+        self.use_provider(Provider::GitHub(app));
+    }
+
+    pub fn use_oidc(&self, app: OidcApp) {
+        self.use_provider(Provider::Oidc(app));
+    }
+
+    pub fn provider(&self) -> Option<&Provider> {
+        self.provider.get()
     }
 
     /// Only for a product that runs in one program with Hub: the router of Hub. Calls to

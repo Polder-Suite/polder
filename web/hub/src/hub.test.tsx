@@ -19,7 +19,7 @@ beforeEach(() => {
 
 function show(address: string, session: Reply, others: Record<string, Reply> = {}) {
   window.history.replaceState(null, '', address);
-  const calls = mockApi({ 'GET /v1/setup': { body: { needed: false } }, 'GET /v1/session': session, ...others });
+  const calls = mockApi({ 'GET /v1/setup': { body: { needed: false, provider: { kind: 'github', name: 'GitHub' } } }, 'GET /v1/session': session, ...others });
   render(
     <PolderApp
       product="hub"
@@ -42,14 +42,14 @@ describe('signing in to a product', () => {
     const calls = show(asked, { body: PERSON }, { 'PUT /v1/oauth/authorize': { body: { redirect } } });
     await waitFor(() => expect(go).toHaveBeenCalledWith(redirect));
     expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull();
-    expect(calls.some((call) => call.path === '/v1/github/start')).toBe(false);
+    expect(calls.some((call) => call.path === '/v1/login/start')).toBe(false);
     expect(calls.at(-1)!.body).toEqual({ client_id: 'work', state: 's' });
   });
 
   it('shows the button without a session, and comes back to the same request', async () => {
     const user = userEvent.setup();
     const calls = show(asked, { status: 401 }, {
-      'POST /v1/github/start': { body: { redirect: 'https://github.example/authorize' } },
+      'POST /v1/login/start': { body: { redirect: 'https://github.example/authorize' } },
     });
     const button = await screen.findByRole('button', { name: 'Log in with GitHub' });
     expect(go).not.toHaveBeenCalled();

@@ -244,9 +244,9 @@ async fn rewrite_audit_log(
     .bind(&renamed.old_key)
     .execute(&mut *connection)
     .await?;
-    // Their name, email and GitHub login.
+    // Their name, email and login at the sign-in provider.
     sqlx::query(
-        "UPDATE audit_log SET target = $3, details = details - '{name,email,github,as}'::text[]
+        "UPDATE audit_log SET target = $3, details = details - '{name,email,github,account,as}'::text[]
          WHERE organisation_id = $1 AND target = $2 AND action = ANY ($4)",
     )
     .bind(&renamed.organisation_id)

@@ -19,7 +19,7 @@ pub(super) struct Person {
     permissions: Permissions,
 }
 
-/// The person of this session and those of the same GitHub account, in the order in
+/// The person of this session and those of the same account at the provider, in the order in
 /// which their organisations are locked.
 pub(super) async fn mine(
     connection: &mut PgConnection,
@@ -32,8 +32,9 @@ pub(super) async fn mine(
          JOIN local_accounts a ON a.person_id = p.id
          WHERE (p.organisation_id = $1 AND p.key = $2)
             OR p.id IN (SELECT other.person_id FROM people me
-                JOIN github_accounts mine ON mine.person_id = me.id
-                JOIN github_accounts other ON other.github_id = mine.github_id
+                JOIN linked_accounts mine ON mine.person_id = me.id
+                JOIN linked_accounts other
+                    ON other.provider = mine.provider AND other.subject = mine.subject
                 WHERE me.organisation_id = $1 AND me.key = $2)
          ORDER BY p.organisation_id",
     )

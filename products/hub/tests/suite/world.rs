@@ -7,7 +7,7 @@ use std::{
 
 use axum::{Router, extract::Request, http::StatusCode};
 use polder_core::{
-    config::{GitHubApp, SuiteSecret},
+    config::{GitHubApp, OidcApp, SuiteSecret},
     server::Product,
     sign_in::SignIn,
     suite,
@@ -38,6 +38,8 @@ pub struct Server {
     /// The GitHub of this Hub. Unused in a product.
     pub github: GitHub,
     app: Option<GitHubApp>,
+    /// In place of GitHub.
+    oidc: Option<OidcApp>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -82,6 +84,7 @@ impl Server {
             open_sign_up,
             github,
             app,
+            oidc: None,
             task: None,
         };
         let sign_in = server.sign_in(product);
@@ -108,7 +111,9 @@ impl Server {
         if self.open_sign_up {
             sign_in.allow_sign_up();
         }
-        if let Some(app) = &self.app {
+        if let Some(app) = &self.oidc {
+            sign_in.use_oidc(app.clone());
+        } else if let Some(app) = &self.app {
             sign_in.use_github(app.clone());
         }
         sign_in
@@ -123,6 +128,12 @@ impl Server {
     /// Hub starts again without `OPEN_SIGN_UP`.
     pub async fn close_sign_up(&mut self) {
         self.open_sign_up = false;
+        self.restart(&polder_hub::PRODUCT).await;
+    }
+
+    /// Hub starts again with this provider in place of GitHub.
+    pub async fn use_oidc(&mut self, app: OidcApp) {
+        self.oidc = Some(app);
         self.restart(&polder_hub::PRODUCT).await;
     }
 
@@ -330,14 +341,14 @@ impl Browser {
     }
 
     /// Goes to GitHub and back, as the account there with this number. The answer is the
-    /// one to `/v1/github/start` when that is refused.
+    /// one to `/v1/login/start` when that is refused.
     pub async fn github(&self, hub: &Server, id: i64, login: &str, start: Value) -> Answer {
-        let start = self.send(hub, "POST", "/v1/github/start", start).await;
+        let start = self.send(hub, "POST", "/v1/login/start", start).await;
         if !start.status.is_success() {
             return start;
         }
         let back = hub.github.approve(&start.body, id, login);
-        self.send(hub, "POST", "/v1/github/finish", back).await
+        self.send(hub, "POST", "/v1/login/finish", back).await
     }
 
     /// The first account, in the organisation "acme".
@@ -367,8 +378,7 @@ impl Browser {
     /// Sends the form that someone new gets.
     pub async fn name_organisation(&self, hub: &Server, needed: &Value, name: &str) -> Answer {
         let body = json!({ "state": needed["state"], "organisation": name });
-        self.send(hub, "POST", "/v1/github/organisation", body)
-            .await
+        self.send(hub, "POST", "/v1/login/organisation", body).await
     }
 
     /// Accepts an invitation.

@@ -52,14 +52,14 @@ impl Site {
     }
 
     /// Goes to GitHub and back with this login. The answer is the one to
-    /// `/v1/github/start` when that is refused.
+    /// `/v1/login/start` when that is refused.
     pub async fn github(&self, login: &str, start: Value) -> Answer {
-        let start = self.send("POST", "/v1/github/start", "", start).await;
+        let start = self.send("POST", "/v1/login/start", "", start).await;
         if !start.status.is_success() {
             return start;
         }
         let back = self.github.approve(&start.body, id_of(login), login);
-        self.send("POST", "/v1/github/finish", &cookies(&start), back)
+        self.send("POST", "/v1/login/finish", &cookies(&start), back)
             .await
     }
 

@@ -12,7 +12,7 @@ use crate::{
 };
 
 async fn finish(browser: &Browser, hub: &Server, back: Value) -> Answer {
-    browser.send(hub, "POST", "/v1/github/finish", back).await
+    browser.send(hub, "POST", "/v1/login/finish", back).await
 }
 
 fn assert_ok(answer: &Answer) -> &Value {
@@ -24,7 +24,7 @@ async fn count(hub: &Server) -> String {
     hub.text(
         "SELECT concat_ws(' ', (SELECT count(*) FROM organisations),
             (SELECT count(*) FROM people), (SELECT count(*) FROM local_accounts),
-            (SELECT count(*) FROM github_accounts))",
+            (SELECT count(*) FROM linked_accounts))",
     )
     .await
 }
@@ -37,7 +37,7 @@ async fn someone_new_gets_a_organisation_and_opens_a_product(pool: PgPool) {
     let setup = noor.get(&hub, "/v1/setup").await;
     assert_eq!(
         setup,
-        json!({ "needed": false, "sign_up": true, "github": true })
+        json!({ "needed": false, "sign_up": true, "provider": { "kind": "github", "name": "GitHub" } })
     );
     let start = json!({ "return_to": "/authorize?client_id=work" });
     let answer = noor.sign_up_as(&hub, 1, "Noor-Dev", start).await;
@@ -210,7 +210,7 @@ async fn signing_in_again_replaces_the_session_of_this_browser(pool: PgPool) {
     // A sign-in that is refused leaves it.
     hub.github.set_down(true);
     let answer = noor.sign_up_as(&hub, 1, "noor", json!({})).await;
-    assert_code(&answer, "github_unavailable");
+    assert_code(&answer, "provider_unavailable");
     assert!(noor.is_in(&hub).await);
 }
 
@@ -318,7 +318,7 @@ async fn nobody_gets_a_second_account_in_a_organisation(pool: PgPool) {
 async fn a_flow_works_once_and_only_in_its_browser(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
-    let start = noor.ok(&hub, "POST", "/v1/github/start", json!({})).await;
+    let start = noor.ok(&hub, "POST", "/v1/login/start", json!({})).await;
     let back = hub.github.approve(&start, 1, "noor");
     let mut wrong = back.clone();
     wrong["state"] = json!("another");
@@ -329,14 +329,14 @@ async fn a_flow_works_once_and_only_in_its_browser(pool: PgPool) {
     assert_code(&finish(&noor, &hub, back).await, "invalid_request");
 
     // Too late.
-    let start = noor.ok(&hub, "POST", "/v1/github/start", json!({})).await;
+    let start = noor.ok(&hub, "POST", "/v1/login/start", json!({})).await;
     let back = hub.github.approve(&start, 1, "noor");
     hub.sql("UPDATE sign_in_flows SET expires_at = now()").await;
     assert_code(&finish(&noor, &hub, back).await, "invalid_request");
 
     for page in ["//evil.example", "https://evil.example"] {
         let body = json!({ "return_to": page });
-        let answer = noor.send(&hub, "POST", "/v1/github/start", body).await;
+        let answer = noor.send(&hub, "POST", "/v1/login/start", body).await;
         assert_code(&answer, "invalid_request");
     }
 }
@@ -345,16 +345,16 @@ async fn a_flow_works_once_and_only_in_its_browser(pool: PgPool) {
 async fn github_that_refuses_or_is_down_makes_nothing(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
-    let start = noor.ok(&hub, "POST", "/v1/github/start", json!({})).await;
+    let start = noor.ok(&hub, "POST", "/v1/login/start", json!({})).await;
     let mut back = hub.github.approve(&start, 1, "noor");
     back["code"] = json!("made-up");
     let refused = finish(&noor, &hub, back).await;
-    assert_code(&refused, "github_refused");
+    assert_code(&refused, "provider_refused");
 
     hub.github.set_down(true);
     let down = noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     assert_eq!(down.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_code(&down, "github_unavailable");
+    assert_code(&down, "provider_unavailable");
     for answer in [refused, down] {
         assert!(!answer.text.contains(CLIENT_SECRET), "{}", answer.text);
         assert!(!answer.text.contains(TOKEN), "{}", answer.text);
@@ -400,7 +400,7 @@ async fn the_upgrade_from_passwords_keeps_the_accounts(pool: PgPool) {
         .unwrap();
     let kept: String = sqlx::query_scalar(
         "SELECT concat_ws(' ', (SELECT count(*) FROM local_accounts),
-            (SELECT count(*) FROM github_accounts),
+            (SELECT count(*) FROM linked_accounts),
             (SELECT string_agg(person_id, ',') FROM sign_in_links),
             (SELECT count(*) FROM information_schema.columns
              WHERE table_schema = 'public' AND column_name IN ('password_hash', 'is_reset')))",

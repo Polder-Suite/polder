@@ -55,16 +55,14 @@ async fn an_organisation_needs_the_terms_accepted(pool: PgPool) {
         json!({ "state": needed["state"], "organisation": "Globex" }),
         json!({ "state": needed["state"], "organisation": "Globex", "accept_terms": false }),
     ] {
-        let answer = eva
-            .send(&hub, "POST", "/v1/github/organisation", body)
-            .await;
+        let answer = eva.send(&hub, "POST", "/v1/login/organisation", body).await;
         assert_code(&answer, "terms_not_accepted");
         assert!(!eva.is_in(&hub).await);
     }
     assert_eq!(accepted(&hub).await, "");
 
     let body = json!({ "state": needed["state"], "organisation": "Globex", "accept_terms": true });
-    eva.ok(&hub, "POST", "/v1/github/organisation", body).await;
+    eva.ok(&hub, "POST", "/v1/login/organisation", body).await;
     assert_eq!(accepted(&hub).await, "eva https://polder.example/terms");
 
     // Deleting the account removes the record, with the organisation.

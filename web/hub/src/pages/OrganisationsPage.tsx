@@ -1,5 +1,7 @@
 import { api, browser, Button, ErrorState, Loaded, PageHeader, StatusTag, useData, useSubmit } from '@polder/ui';
 
+import { useProvider } from '../provider';
+
 export const ORGANISATIONS_PATH = '/organisations';
 
 /** One item of `GET /v1/session/organisations`. */
@@ -8,15 +10,16 @@ interface Organisation {
   current: boolean;
 }
 
-/** The organisations that this GitHub account is in. */
+/** The organisations that your account at the sign-in provider is in. */
 export function OrganisationsPage() {
+  const provider = useProvider();
   const organisations = useData('/v1/session/organisations', (signal) =>
     api.all<Organisation>('/v1/session/organisations', { signal }),
   );
   return (
     <>
       <PageHeader title="Organisations">
-        The organisations you are in with your GitHub account. A product stays in the old organisation until you log out
+        The organisations you are in with your {provider?.name ?? 'sign-in'} account. A product stays in the old organisation until you log out
         there.
       </PageHeader>
       <Loaded data={organisations}>

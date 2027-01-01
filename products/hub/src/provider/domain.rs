@@ -1,4 +1,4 @@
-//! Who GitHub says someone is, and what they came for.
+//! Who the provider says someone is, and what they came for.
 
 use std::fmt::{self, Display};
 
@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::invitations::LinkHash;
 
-/// What someone is called at GitHub. It can change and be taken by somebody else, so it
-/// never says who someone is.
+/// What someone is called at the provider. It can change and be taken by somebody else,
+/// so it never says who someone is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(try_from = "String")]
 #[sqlx(transparent)]
@@ -26,10 +26,13 @@ impl TryFrom<String> for Login {
 }
 
 impl Login {
-    /// A valid key for a person.
+    /// A valid key for a person. Of an email address only the part before the @.
     pub fn key(&self) -> Result<Key, Invalid> {
         let key: String = self
             .0
+            .split('@')
+            .next()
+            .unwrap_or_default()
             .to_ascii_lowercase()
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -44,16 +47,18 @@ impl Login {
     }
 }
 
-/// Someone at GitHub. Only the id says who.
+/// Someone at the provider. Only the subject says who.
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Who {
-    pub id: i64,
+    /// The provider, as [`polder_core::config::Provider::id`].
+    pub provider: String,
+    pub subject: String,
     pub login: Login,
     pub name: Option<String>,
 }
 
 impl Who {
-    /// The name of the person here: the one at GitHub, or else the login.
+    /// The name of the person here: the one at the provider, or else the login.
     pub fn name(&self) -> Result<Name, Invalid> {
         let name = self.name.as_deref().map(str::trim).unwrap_or_default();
         let key = self.login.key()?;
@@ -65,7 +70,7 @@ impl Who {
     }
 }
 
-/// What a flow is for, kept with it on the server while the browser is at GitHub.
+/// What a flow is for, kept with it on the server while the browser is at the provider.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Wanted {
     SignIn,
@@ -115,7 +120,8 @@ mod tests {
 
     fn who(login: &str, name: Option<&str>) -> Who {
         Who {
-            id: 1,
+            provider: "github".to_owned(),
+            subject: "1".to_owned(),
             login: Login::try_from(login.to_owned()).unwrap(),
             name: name.map(str::to_owned),
         }
@@ -128,6 +134,7 @@ mod tests {
             ("noor", Some("  "), "noor", "noor"),
             ("noor", Some(" Noor de Vries "), "noor", "Noor de Vries"),
             ("é", None, "user", "é"),
+            ("noor@acme.example", None, "noor", "noor@acme.example"),
         ] {
             let who = who(login, name);
             assert_eq!(who.login.key().unwrap().as_str(), key);
@@ -143,11 +150,17 @@ mod tests {
     #[test]
     fn who_someone_is_survives_naming_the_organisation() {
         let stored = serde_json::to_string(&who("noor", Some("Noor"))).unwrap();
-        // As it was before, for someone who is halfway during an upgrade.
-        assert_eq!(stored, r#"{"id":1,"login":"noor","name":"Noor"}"#);
         let read: Who = serde_json::from_str(&stored).unwrap();
-        assert_eq!((read.id, read.login.short().as_str()), (1, "noor"));
-        assert!(serde_json::from_str::<Who>(r#"{"id":1,"login":"","name":null}"#).is_err());
+        assert_eq!(
+            (read.subject.as_str(), read.login.short().as_str()),
+            ("1", "noor")
+        );
+        assert!(
+            serde_json::from_str::<Who>(
+                r#"{"provider":"github","subject":"1","login":"","name":null}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

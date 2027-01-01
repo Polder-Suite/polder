@@ -1,15 +1,16 @@
 //! Polder Hub: where people sign in to every product.
 //!
 //! It knows who people are and whether they may sign in, and nothing about what they
-//! may do in a product. They sign in with GitHub, and only Hub has invitations.
+//! may do in a product. They sign in with GitHub or with an OpenID Connect
+//! provider, and only Hub has invitations.
 
 mod blocking;
 mod deletion;
-mod github;
 mod invitations;
 mod oauth;
 mod organisations;
 mod products;
+mod provider;
 mod roles;
 mod terms;
 mod workspaces;
@@ -66,7 +67,7 @@ pub fn router_with(pool: PgPool, sign_in: Arc<SignIn>, terms: Option<Terms>) -> 
         .merge(products::public_routes())
         .merge(oauth::public_routes())
         .merge(invitations::public_routes())
-        .merge(github::public_routes())
+        .merge(provider::public_routes())
         .layer(Extension(Arc::new(terms)));
     server::base(pool, sign_in, api, public, oauth::outside_routes())
 }

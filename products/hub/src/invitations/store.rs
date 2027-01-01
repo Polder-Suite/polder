@@ -20,7 +20,7 @@ pub(super) struct Target {
     pub person_id: String,
     pub has_account: bool,
     account_permissions: Permissions,
-    pub has_github: bool,
+    pub is_linked: bool,
     pub has_link: bool,
     link_permissions: Permissions,
 }
@@ -31,11 +31,13 @@ pub(super) async fn find_target(
     actor: &Actor,
     manager: &Manager,
     key: &str,
+    provider: &str,
 ) -> Result<Target, ApiError> {
     let target: Option<Target> = sqlx::query_as(
         "SELECT p.id AS person_id, a.person_id IS NOT NULL AS has_account,
             a.permissions AS account_permissions,
-            EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id) AS has_github,
+            EXISTS (SELECT 1 FROM linked_accounts g
+                WHERE g.person_id = p.id AND g.provider = $3) AS is_linked,
             l.person_id IS NOT NULL AS has_link, l.permissions AS link_permissions
          FROM people p
          LEFT JOIN local_accounts a ON a.person_id = p.id
@@ -44,6 +46,7 @@ pub(super) async fn find_target(
     )
     .bind(&actor.organisation_id)
     .bind(key)
+    .bind(provider)
     .fetch_optional(connection)
     .await?;
     let target = target.ok_or_else(|| {
@@ -150,22 +153,25 @@ pub(crate) async fn end_for_and_made_by(
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-pub(super) struct WithoutGitHub {
+pub(super) struct Unlinked {
     key: String,
 }
 
-pub(super) async fn without_github(
+pub(super) async fn unlinked(
     pool: &PgPool,
     organisation_id: &str,
-) -> Result<Vec<WithoutGitHub>, sqlx::Error> {
+    provider: &str,
+) -> Result<Vec<Unlinked>, sqlx::Error> {
     sqlx::query_as(
         "SELECT p.key FROM people p
          JOIN local_accounts a ON a.person_id = p.id
          WHERE p.organisation_id = $1
-           AND NOT EXISTS (SELECT 1 FROM github_accounts g WHERE g.person_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM linked_accounts g
+                           WHERE g.person_id = p.id AND g.provider = $2)
          ORDER BY p.key",
     )
     .bind(organisation_id)
+    .bind(provider)
     .fetch_all(pool)
     .await
 }

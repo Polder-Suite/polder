@@ -37,10 +37,11 @@ function show(
   const calls = mockApi({
     'GET /v1/people': () => ({ body: { items: people(), next_cursor: null } }),
     'GET /v1/people/blocked': () => ({ body: { items: blocked(), next_cursor: null } }),
-    'GET /v1/people/without-github': () => ({
+    'GET /v1/people/unlinked': () => ({
       body: { items: withoutGitHub.map((key) => ({ key })), next_cursor: null },
     }),
     'GET /v1/people/roles': list({ key: 'noor', role: 'admin' }, { key: 'eva', role: 'member' }),
+    'GET /v1/setup': { body: { provider: { kind: 'github', name: 'GitHub' } } },
     'GET /v1/workspaces': list(WORKSPACE('general', 'General'), WORKSPACE('old', 'Old', { archived: true })),
     ...routes,
   });

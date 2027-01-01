@@ -11,15 +11,14 @@ import {
   type DoorProps,
   withBase,
 } from '@polder/ui';
-import { GITHUB_PATH, GitHubButton, started, useGitHub } from '../github';
-import { GoogleButton } from '../google';
+import { OtherProviders, ProviderButton, started, useProvider, useProviderSignIn } from '../provider';
 import { NameOrganisation, type Finished, type Needed } from './NameOrganisation';
 
 /** Refusals that trying again does not change. */
 const REFUSED: Record<string, { title: string; text: string }> = {
   no_access: {
     title: 'You cannot sign in',
-    text: 'The account for this GitHub account is blocked or removed. Ask whoever manages your organisation.',
+    text: 'Your account is blocked or removed. Ask whoever manages your organisation.',
   },
   already_set_up: {
     title: 'This server is already set up',
@@ -31,12 +30,13 @@ const REFUSED: Record<string, { title: string; text: string }> = {
   },
 };
 
-/** Where GitHub sends people back to, with a code or an error in the address. */
-export function GitHubPage({ product, onDone }: DoorProps) {
+/** Where the provider sends people back to, with a code or an error in the address. */
+export function ReturnPage({ product, onDone }: DoorProps) {
   const [was] = useState(started);
   const [failure, setFailure] = useState<{ error?: unknown; denied?: boolean }>();
   const [needed, setNeeded] = useState<Needed>();
-  const retry = useGitHub({ returnTo: was.return_to });
+  const retry = useProviderSignIn({ returnTo: was.return_to });
+  const provider = useProvider();
   const once = useRef(false);
 
   useEffect(() => {
@@ -45,13 +45,13 @@ export function GitHubPage({ product, onDone }: DoorProps) {
     once.current = true;
     const asked = new URLSearchParams(window.location.search);
     // Out of the address bar and the history.
-    window.history.replaceState(null, '', withBase(GITHUB_PATH));
+    window.history.replaceState(null, '', withBase(window.location.pathname.endsWith('/oidc') ? '/oidc' : '/github'));
     const [state, code] = [asked.get('state'), asked.get('code')];
     if (asked.has('error') || !state || !code) {
       setFailure({ denied: asked.get('error') === 'access_denied' });
       return;
     }
-    api.post<Finished | { organisation_needed: Needed }>('/v1/github/finish', { state, code }).then(
+    api.post<Finished | { organisation_needed: Needed }>('/v1/login/finish', { state, code }).then(
       (answer) => ('organisation_needed' in answer ? setNeeded(answer.organisation_needed) : enter(answer)),
       (error) => setFailure({ error }),
     );
@@ -80,7 +80,10 @@ export function GitHubPage({ product, onDone }: DoorProps) {
         <ErrorState error={failure.error} />
       ) : (
         <Banner tone="warning">
-          {failure.denied ? 'You did not allow access at GitHub.' : 'GitHub did not sign you in.'} Nothing was made.
+          {failure.denied
+            ? `You did not allow access at ${provider?.name ?? 'the sign-in provider'}.`
+            : `${provider?.name ?? 'The sign-in provider'} did not sign you in.`}{' '}
+          Nothing was made.
         </Banner>
       )}
       {retry.error !== undefined && <ErrorState error={retry.error} />}
@@ -88,8 +91,8 @@ export function GitHubPage({ product, onDone }: DoorProps) {
       {!refused && was.from === 'invitation' && <p>Open your invitation link again to try once more.</p>}
       {!refused && was.from === 'page' && (
         <>
-          <GitHubButton busy={retry.busy} onClick={() => void retry.start()} />
-          <GoogleButton />
+          <ProviderButton provider={provider} busy={retry.busy} onClick={() => void retry.start()} />
+          <OtherProviders provider={provider} />
         </>
       )}
       <LinkButton variant="secondary" href="/">

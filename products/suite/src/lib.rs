@@ -25,7 +25,7 @@ use axum::{
 };
 use polder_core::{
     auth,
-    config::{Config, ConfigError, GitHubApp, SuiteSecret, origin},
+    config::{Config, ConfigError, Provider, SuiteSecret, origin},
     database,
     server::{self, Product},
     sign_in::SignIn,
@@ -66,7 +66,7 @@ pub struct Settings {
     pub listen_addr: SocketAddr,
     /// In the order of [`PRODUCTS`].
     pub databases: [PgConnectOptions; 5],
-    pub github: GitHubApp,
+    pub provider: Provider,
     pub open_sign_up: bool,
 }
 
@@ -80,14 +80,14 @@ impl Settings {
             _ => lookup(name),
         })?;
         let (public_url, databases) = places(lookup)?;
-        let Some(github) = config.github else {
-            bail!("{}", server::github_missing(&public_url));
+        let Some(provider) = config.provider else {
+            bail!("{}", server::provider_missing(&public_url));
         };
         Ok(Self {
             public_url,
             listen_addr: config.listen_addr,
             databases,
-            github,
+            provider,
             open_sign_up: config.open_sign_up,
         })
     }
@@ -209,7 +209,7 @@ impl Suite {
             if let Some(hub) = &hub {
                 sign_in.use_local_hub(Router::clone(hub));
             } else {
-                sign_in.use_github(settings.github.clone());
+                sign_in.use_provider(settings.provider.clone());
                 if settings.open_sign_up {
                     sign_in.allow_sign_up();
                 }

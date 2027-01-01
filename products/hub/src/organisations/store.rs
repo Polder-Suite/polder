@@ -1,4 +1,4 @@
-//! The queries on who a GitHub account is in which organisation.
+//! The queries on who an account at the sign-in provider is in which organisation.
 
 use polder_core::{
     accounts::{self, Permissions},
@@ -20,26 +20,28 @@ fn no_access() -> ApiError {
 /// Take this before the lock on an organisation, so that sign-ins do not wait for each other
 /// in a circle.
 pub(crate) async fn lock_accounts(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("LOCK TABLE github_accounts IN SHARE ROW EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE linked_accounts IN SHARE ROW EXCLUSIVE MODE")
         .execute(connection)
         .await?;
     Ok(())
 }
 
-/// The person of this GitHub account who signed in last and still may, or nothing when the
+/// The person of this account who signed in last and still may, or nothing when the
 /// account is new here. An account that may not sign in anywhere is refused.
 pub(crate) async fn last_used(
     connection: &mut PgConnection,
-    github_id: i64,
+    provider: &str,
+    subject: &str,
 ) -> Result<Option<String>, ApiError> {
     let found: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT a.person_id FROM github_accounts g
+        "SELECT a.person_id FROM linked_accounts g
          LEFT JOIN local_accounts a ON a.person_id = g.person_id
            AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = a.person_id)
-         WHERE g.github_id = $1
+         WHERE g.provider = $1 AND g.subject = $2
          ORDER BY a.person_id IS NULL, g.used_at DESC LIMIT 1",
     )
-    .bind(github_id)
+    .bind(provider)
+    .bind(subject)
     .fetch_optional(connection)
     .await?;
     match found {
@@ -48,23 +50,25 @@ pub(crate) async fn last_used(
     }
 }
 
-/// The person of this GitHub account in this organisation, also when they are blocked.
+/// The person of this account in this organisation, also when they are blocked.
 pub(crate) async fn person_in(
     connection: &mut PgConnection,
-    github_id: i64,
+    provider: &str,
+    subject: &str,
     organisation_id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT p.id FROM github_accounts g JOIN people p ON p.id = g.person_id
-         WHERE g.github_id = $1 AND p.organisation_id = $2",
+        "SELECT p.id FROM linked_accounts g JOIN people p ON p.id = g.person_id
+         WHERE g.provider = $1 AND g.subject = $2 AND p.organisation_id = $3",
     )
-    .bind(github_id)
+    .bind(provider)
+    .bind(subject)
     .bind(organisation_id)
     .fetch_optional(connection)
     .await
 }
 
-/// A new session for this person, who has a GitHub account. The caller holds
+/// A new session for this person, who has a linked account. The caller holds
 /// [`lock_accounts`].
 pub(crate) async fn enter(
     connection: &mut PgConnection,
@@ -90,7 +94,7 @@ pub(crate) async fn enter(
         organisation_id,
         permissions: permissions.ok_or_else(no_access)?,
     };
-    sqlx::query("UPDATE github_accounts SET used_at = now() WHERE person_id = $1")
+    sqlx::query("UPDATE linked_accounts SET used_at = now() WHERE person_id = $1")
         .bind(person_id)
         .execute(&mut *connection)
         .await?;
@@ -106,7 +110,7 @@ pub(super) struct Organisation {
     pub person_id: String,
 }
 
-/// Where the person of this session can sign in with the same GitHub account.
+/// Where the person of this session can sign in with the same account at the provider.
 pub(super) async fn list(
     connection: &mut PgConnection,
     actor: &Actor,
@@ -114,8 +118,8 @@ pub(super) async fn list(
     Ok(sqlx::query_as(
         "SELECT o.name, o.id = me.organisation_id AS current, p.id AS person_id
          FROM people me
-         JOIN github_accounts mine ON mine.person_id = me.id
-         JOIN github_accounts g ON g.github_id = mine.github_id
+         JOIN linked_accounts mine ON mine.person_id = me.id
+         JOIN linked_accounts g ON g.provider = mine.provider AND g.subject = mine.subject
          JOIN people p ON p.id = g.person_id
          JOIN local_accounts a ON a.person_id = p.id
          JOIN organisations o ON o.id = p.organisation_id

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, Button, ErrorState, Gate, TextField, useSubmit, type DoorProps, type Session } from '@polder/ui';
 import { AcceptTerms, type Terms } from './AcceptTerms';
 
-/** What `POST /v1/github/finish` answers for someone without an account. */
+/** What `POST /v1/login/finish` answers for someone without an account. */
 export interface Needed {
   state: string;
   suggested_name: string;
@@ -26,7 +26,7 @@ export function NameOrganisation({
   const [accepted, setAccepted] = useState(false);
   const { busy, error, onSubmit } = useSubmit(async () => {
     const body = { state: needed.state, organisation: name.trim(), accept_terms: needed.terms ? accepted : undefined };
-    onMade(await api.post<Finished>('/v1/github/organisation', body));
+    onMade(await api.post<Finished>('/v1/login/organisation', body));
   });
 
   return (

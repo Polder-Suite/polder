@@ -12,14 +12,14 @@ import {
   useSearch,
   type DoorProps,
 } from '@polder/ui';
-import { GitHubButton, useGitHub } from '../github';
-import { GoogleButton } from '../google';
+import { OtherProviders, ProviderButton, useProviderSignIn, type Provider } from '../provider';
 import { SIGN_IN_PATH, SIGN_UP_PATH } from '../paths';
 
 /** The body of `GET /v1/setup`. */
 interface Setup {
   needed: boolean;
   sign_up: boolean;
+  provider: Provider;
 }
 
 export function HubDoor({ product, name, notice }: DoorProps) {
@@ -51,15 +51,18 @@ export function HubDoor({ product, name, notice }: DoorProps) {
       <SetupScreen
         product={product}
         name={name}
+        provider={setup.provider}
         onAlreadyDone={() => {
           setSetUpByOther(true);
-          setSetup({ needed: false, sign_up: false });
+          setSetup({ needed: false, sign_up: false, provider: setup.provider });
         }}
       />
     );
   }
   const shown = isSetUpByOther ? 'This server is already set up. Log in.' : notice;
-  return <LogInScreen product={product} name={name} notice={shown} canSignUp={setup.sign_up} />;
+  return (
+    <LogInScreen product={product} name={name} provider={setup.provider} notice={shown} canSignUp={setup.sign_up} />
+  );
 }
 
 function Wait({ error }: { error: unknown }) {
@@ -67,34 +70,45 @@ function Wait({ error }: { error: unknown }) {
   return wait === undefined ? null : <p>You can try again in {wait} seconds.</p>;
 }
 
-/** One button. Making an organisation and coming back to one are the same step at GitHub. */
-function LogInScreen(props: { product: DoorProps['product']; name: string; notice?: string; canSignUp: boolean }) {
+/** One button. Making an organisation and coming back to one are the same step at the provider. */
+function LogInScreen(props: {
+  product: DoorProps['product'];
+  name: string;
+  provider: Provider;
+  notice?: string;
+  canSignUp: boolean;
+}) {
   const path = usePath();
   const search = useSearch();
   const isOwnPage = path === SIGN_IN_PATH || path === SIGN_UP_PATH;
   // Elsewhere the person wanted a page, such as the one a product sent them to.
   const returnTo = isOwnPage ? '/' : `${path}${search.size ? `?${search}` : ''}`;
-  const github = useGitHub({ returnTo });
+  const signIn = useProviderSignIn({ returnTo });
   const isSignUp = path === SIGN_UP_PATH;
 
   return (
     <Gate product={props.product} title={isSignUp && props.canSignUp ? 'Create an organisation' : `Sign in to ${props.name}`}>
-      {props.notice && github.error === undefined && <Banner>{props.notice}</Banner>}
+      {props.notice && signIn.error === undefined && <Banner>{props.notice}</Banner>}
       {isSignUp && !props.canSignUp && (
         <p>This server does not take new organisations. Ask a colleague to invite you to theirs.</p>
       )}
-      {github.error !== undefined && <ErrorState error={github.error} />}
-      <Wait error={github.error} />
-      <GitHubButton busy={github.busy} onClick={() => void github.start()} />
-      <GoogleButton />
+      {signIn.error !== undefined && <ErrorState error={signIn.error} />}
+      <Wait error={signIn.error} />
+      <ProviderButton provider={props.provider} busy={signIn.busy} onClick={() => void signIn.start()} />
+      <OtherProviders provider={props.provider} />
     </Gate>
   );
 }
 
-function SetupScreen(props: { product: DoorProps['product']; name: string; onAlreadyDone: () => void }) {
+function SetupScreen(props: {
+  product: DoorProps['product'];
+  name: string;
+  provider: Provider;
+  onAlreadyDone: () => void;
+}) {
   const [code, setCode] = useState('');
   const [organisation, setOrganisation] = useState('');
-  const github = useGitHub({
+  const signIn = useProviderSignIn({
     returnTo: '/',
     setup: { code: code.trim(), organisation: organisation.trim() },
     onAlreadySetUp: props.onAlreadyDone,
@@ -103,12 +117,12 @@ function SetupScreen(props: { product: DoorProps['product']; name: string; onAlr
   return (
     <Gate product={props.product} title={`Set up ${props.name}`}>
       <p>Make the first account. You need the setup code from the server log.</p>
-      {github.error !== undefined && <ErrorState error={github.error} />}
-      <Wait error={github.error} />
+      {signIn.error !== undefined && <ErrorState error={signIn.error} />}
+      <Wait error={signIn.error} />
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void github.start();
+          void signIn.start();
         }}
       >
         <TextField
@@ -127,8 +141,8 @@ function SetupScreen(props: { product: DoorProps['product']; name: string; onAlr
           autoComplete="organization"
           required
         />
-        <GitHubButton type="submit" busy={github.busy} />
-        <GoogleButton />
+        <ProviderButton provider={props.provider} type="submit" busy={signIn.busy} />
+        <OtherProviders provider={props.provider} />
       </form>
     </Gate>
   );

@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use super::{domain::not_valid, store};
-use crate::{Terms, blocking, roles::Role};
+use crate::{Terms, blocking, provider, roles::Role};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +44,9 @@ pub(super) async fn make_link(
     Body(new): Body<NewLink>,
 ) -> Result<Json<Value>, ApiError> {
     let (mut transaction, manager) = begin_managing(&pool, &actor, sign_in.product).await?;
-    let target = store::find_target(&mut transaction, &actor, &manager, &key).await?;
+    let provider = provider::current(&sign_in)?;
+    let target =
+        store::find_target(&mut transaction, &actor, &manager, &key, provider.id()).await?;
     if blocking::is_blocked(&mut transaction, &target.person_id).await? {
         return Err(ApiError::conflict(
             "person_blocked",
@@ -52,10 +54,10 @@ pub(super) async fn make_link(
             "Unblock them first before making a link",
         ));
     }
-    if target.has_github {
+    if target.is_linked {
         return Err(ApiError::conflict(
             "has_account",
-            "This person logs in with GitHub already",
+            format!("This person logs in with {} already", provider.name()),
             "An invitation is only for someone who does not. Add a new person to invite.",
         ));
     }
@@ -112,12 +114,14 @@ async fn find_workspaces(
 }
 
 /// Who has an account but cannot sign in until they accept an invitation.
-pub(super) async fn without_github(
+pub(super) async fn unlinked(
     State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
     actor: Actor,
 ) -> Result<Json<Value>, ApiError> {
     actor.require("people:read")?;
-    let items = store::without_github(&pool, &actor.organisation_id).await?;
+    let provider = provider::current(&sign_in)?.id();
+    let items = store::unlinked(&pool, &actor.organisation_id, provider).await?;
     Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
@@ -128,7 +132,9 @@ pub(super) async fn withdraw_link(
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let (mut transaction, manager) = begin_managing(&pool, &actor, sign_in.product).await?;
-    let target = store::find_target(&mut transaction, &actor, &manager, &key).await?;
+    let provider = provider::current(&sign_in)?;
+    let target =
+        store::find_target(&mut transaction, &actor, &manager, &key, provider.id()).await?;
     if !target.has_link {
         return Err(ApiError::not_found(
             "This person has no open link",

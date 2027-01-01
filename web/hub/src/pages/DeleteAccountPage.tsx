@@ -13,6 +13,7 @@ import {
   useSubmit,
 } from '@polder/ui';
 import { SIGN_IN_PATH } from '../paths';
+import { useProvider } from '../provider';
 
 export const DELETE_ACCOUNT_PATH = '/delete-account';
 
@@ -26,13 +27,14 @@ interface Outcome {
 }
 
 export function DeleteAccountPage() {
+  const provider = useProvider();
   const preview = useData('/v1/account/deletion', (signal) =>
     api.get<{ organisations: Outcome[] }>('/v1/account/deletion', { signal }),
   );
   return (
     <>
       <PageHeader title="Delete account">
-        Deletes your account and the link with your GitHub account, signs you out everywhere and revokes your tokens.
+        Deletes your account and the link with your {provider?.name ?? 'sign-in'} account, signs you out everywhere and revokes your tokens.
         This cannot be undone.
       </PageHeader>
       <Loaded data={preview}>
