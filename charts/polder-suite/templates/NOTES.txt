@@ -1,0 +1,15 @@
+Polder Suite starts at {{ .Values.publicUrl }}
+{{- if not .Values.ingress.enabled }}
+
+There is no ingress. Send {{ .Values.publicUrl }} to the service {{ include "polder.name" . }}, port {{ .Values.service.port }}.
+{{- end }}
+{{- if and (not .Values.existingSecret) (not .Values.github.clientId) (not .Values.oidc.issuer) }}
+
+Nobody can log in yet. Open the address: the page shows what to set.
+{{- end }}
+{{- if not .Values.openSignUp }}
+
+The first account needs the setup code, which is in the log once people can log in:
+
+  kubectl logs --namespace {{ .Release.Namespace }} deployment/{{ include "polder.name" . }} | grep "setup code"
+{{- end }}

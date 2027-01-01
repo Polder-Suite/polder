@@ -18,6 +18,7 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `xtask`: the logic behind the `just` commands.
 - `docs/api-design.md`: the API design for all products.
 - `Dockerfile` and `docker-bake.hcl`: the image of every product. `.github/workflows/images.yml` builds, checks and publishes them. Add a new product to all three and to `.github/check-images.sh`.
+- `charts/polder-suite`: the Helm chart for the image of the suite. `.github/check-chart.sh` installs it in a cluster, and `.github/workflows/chart.yml` runs that and publishes the chart. Raise `version` in `Chart.yaml` with every change.
 - `compose.yaml`: Postgres for development, shared by all worktrees.
 
 ## Commands
