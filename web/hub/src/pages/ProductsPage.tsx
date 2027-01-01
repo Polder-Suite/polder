@@ -1,4 +1,15 @@
-import { api, EmptyState, LinkButton, Loaded, PageHeader, useData, useSession, useWorkspaces } from '@polder/ui';
+import {
+  api,
+  EmptyState,
+  LinkButton,
+  Loaded,
+  PageHeader,
+  ProductIcon,
+  productIcon,
+  useData,
+  useSession,
+  useWorkspaces,
+} from '@polder/ui';
 
 /** One item of `GET /v1/products`. */
 interface Product {
@@ -30,32 +41,28 @@ export function ProductsPage() {
               The addresses of the products are not set on the server. Ask whoever runs it.
             </EmptyState>
           ) : (
-            <div className="pl-scroll">
-              <table className="pl-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">What it is for</th>
-                    <th scope="col">
-                      <span className="pl-hidden">Open</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((product) => (
-                    <tr key={product.id}>
-                      <th scope="row">{product.name}</th>
-                      <td>{installed.find(({ key }) => key === product.id)?.description}</td>
-                      <td>
-                        <LinkButton href={carry(`${product.address}/#sign-in`)}>
-                          Open<span className="pl-hidden"> {product.name}</span>
-                        </LinkButton>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="pl-tiles">
+              {items.map((product) => {
+                const about = installed.find(({ key }) => key === product.id)?.description;
+                const icon = productIcon(product.id);
+                return (
+                  <li key={product.id}>
+                    <a
+                      className={`pl-tile pl-product--${icon}`}
+                      href={carry(`${product.address}/#sign-in`)}
+                      aria-label={`Open ${product.name}`}
+                      aria-describedby={about ? `about-${product.id}` : undefined}
+                    >
+                      <span aria-hidden="true">
+                        <ProductIcon product={icon} size={56} />
+                      </span>
+                      <strong>{product.name}</strong>
+                      {about && <small id={`about-${product.id}`}>{about}</small>}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
           )
         }
       </Loaded>

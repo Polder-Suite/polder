@@ -1,7 +1,7 @@
 /** The name of the product in the top bar, and the way to the other products. */
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../components/Icon';
-import { ProductIcon, type Product } from '../components/ProductIcon';
+import { ProductIcon, productIcon, type Product } from '../components/ProductIcon';
 import type { InstalledProduct } from '../products';
 import { Link } from '../router';
 import { useSession } from '../session';
@@ -13,7 +13,6 @@ const UPCOMING: { key: string; icon: Product; name: string; description: string 
   { key: 'docs', icon: 'docs', name: 'Docs', description: 'Pages and runbooks' },
   { key: 'chat', icon: 'chat', name: 'Chat', description: 'Team rooms, and a room for every incident' },
 ];
-const ICONS: Record<string, Product> = { 'on-call': 'oncall', catalog: 'catalog', work: 'work', docs: 'docs', chat: 'chat', hub: 'hub' };
 
 export function ProductMenu({ product, productName }: { product: Product; productName: string }) {
   const { products } = useSession();
@@ -60,7 +59,7 @@ export function ProductMenu({ product, productName }: { product: Product; produc
     }}
   >
     <span aria-hidden="true">
-      <ProductIcon product={ICONS[key]} size={28} />
+      <ProductIcon product={productIcon(key)} size={28} />
     </span>
     <div>
       <strong id={`${id}-${key}`}>{name}</strong>

@@ -27,7 +27,7 @@ export type { AccountPage, NavItem } from './shell/Layout';
 export { useTheme, type Theme } from './theme';
 
 export { Icon, type IconName, type IconProps } from './components/Icon';
-export { ProductIcon, type Product, type ProductIconProps } from './components/ProductIcon';
+export { ProductIcon, productIcon, type Product, type ProductIconProps } from './components/ProductIcon';
 export { Button, LinkButton, type ButtonProps, type ButtonVariant, type ButtonSize } from './components/Button';
 export {
   TextField,

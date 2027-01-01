@@ -2,6 +2,13 @@ import { useId } from 'react';
 
 export type Product = 'polder' | 'hub' | 'catalog' | 'oncall' | 'work' | 'docs' | 'chat';
 
+const BY_KEY: Record<string, Product> = { 'on-call': 'oncall', catalog: 'catalog', work: 'work', docs: 'docs', chat: 'chat', hub: 'hub' };
+
+/** The icon of a product by its key, such as `on-call`. The Polder mark for one that has none. */
+export function productIcon(key: string): Product {
+  return BY_KEY[key] ?? 'polder';
+}
+
 export interface ProductIconProps {
   product?: Product;
   size?: number;
