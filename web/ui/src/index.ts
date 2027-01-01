@@ -24,7 +24,7 @@ export { Gate, useSubmit, type DoorProps } from './shell/Gate';
 export { startApp } from './startApp';
 export { PolderApp, type AppProps } from './shell/PolderApp';
 export type { AccountPage, NavItem } from './shell/Layout';
-export { useTheme, type Theme } from './theme';
+export { pickTheme, useTheme, type Theme } from './theme';
 
 export { Icon, type IconName, type IconProps } from './components/Icon';
 export { ProductIcon, productIcon, type Product, type ProductIconProps } from './components/ProductIcon';

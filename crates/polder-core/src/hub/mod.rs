@@ -29,6 +29,7 @@ use crate::{
     error::ApiError,
     server::Product,
     sign_in::SignIn,
+    theme::{self, Theme},
     workspaces::{self, Answer},
 };
 
@@ -321,15 +322,40 @@ async fn refresh(pool: PgPool, sign_in: Arc<SignIn>) -> bool {
         .unwrap_or(false)
 }
 
-/// For the screens when they open, so that a new workspace shows up straight away.
+/// Passes a choice of theme on to Hub, where it is part of the profile. Does nothing in
+/// Hub itself.
+pub(crate) async fn save_theme(
+    sign_in: &SignIn,
+    subject: &str,
+    theme: Theme,
+) -> Result<(), ApiError> {
+    if sign_in.product.is_hub() {
+        return Ok(());
+    }
+    let hub = Hub::of(sign_in)?;
+    let path = format!("/v1/suite/people/{subject}/theme");
+    let choice = theme::Choice { theme };
+    let sent = match hub.caller() {
+        Ok(caller) => caller.put(&path, hub.secret.reveal(), &choice).await,
+        Err(failure) => Err(failure),
+    };
+    sent.map_err(Failure::into_error)
+}
+
+/// For the screens when they open, so that a new workspace shows up straight away, and a
+/// theme that was chosen in another product.
 async fn post_refresh(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
     actor: Actor,
 ) -> Result<Json<Value>, ApiError> {
     actor.require_session("Only a person who is signed in can ask Hub for news")?;
-    let refreshed = refresh(pool, sign_in).await;
-    Ok(Json(json!({ "refreshed": refreshed })))
+    let refreshed = refresh(pool.clone(), sign_in).await;
+    let mut answer = json!({ "refreshed": refreshed });
+    if let Some(theme) = theme::find(&pool, &actor).await? {
+        answer["theme"] = json!(theme);
+    }
+    Ok(Json(answer))
 }
 
 /// Polls Hub in the background, so that blocked people lose access here and workspaces

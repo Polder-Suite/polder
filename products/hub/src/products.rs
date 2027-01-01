@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::{
     Extension, Json,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -13,8 +13,10 @@ use openidconnect::{PkceCodeChallenge, PkceCodeVerifier, url::form_urlencoded};
 use polder_core::{
     auth::{self, Actor},
     error::ApiError,
+    http::Body,
     sign_in::SignIn,
     suite::InstalledProduct,
+    theme,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -156,6 +158,32 @@ pub(crate) async fn workspaces(
     }
     let workspaces = polder_core::workspaces::all_for_products(&pool).await?;
     Ok(Json(workspaces).into_response())
+}
+
+/// For the server of a product, when someone chooses a theme there.
+pub(crate) async fn set_theme(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    headers: HeaderMap,
+    Path(subject): Path<String>,
+    Body(choice): Body<theme::Choice>,
+) -> Result<Response, ApiError> {
+    if let Some(answer) = refused(&sign_in, &headers)? {
+        return Ok(answer);
+    }
+    let mut connection = pool.acquire().await?;
+    let is_known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people WHERE id = $1)")
+        .bind(&subject)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !is_known {
+        return Err(ApiError::not_found(
+            "There is no such person",
+            "Sign in to the product again",
+        ));
+    }
+    theme::save(&mut connection, &subject, choice.theme).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[cfg(test)]

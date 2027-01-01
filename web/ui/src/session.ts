@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { InstalledProduct } from './products';
+import type { Theme } from './theme';
 
 /** The body of `GET /v1/session`. */
 export interface Session {
@@ -9,6 +10,8 @@ export interface Session {
   permissions: string[];
   /** The role in the organisation. Null for a service, and before a product heard of roles. */
   role?: 'admin' | 'member' | null;
+  /** What the profile in Polder Hub says. Null when never chosen there. */
+  theme?: Theme | null;
   /** The products of this installation, with this one. */
   products: InstalledProduct[];
 }

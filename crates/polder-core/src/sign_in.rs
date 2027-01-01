@@ -29,6 +29,7 @@ use crate::{
     limiter::Limiter,
     server::Product,
     suite::{self, InstalledProduct},
+    theme,
 };
 
 /// The page of a product that Polder Hub sends people back to.
@@ -360,6 +361,7 @@ pub async fn session_body(
     .bind(&actor.person_key)
     .fetch_one(pool)
     .await?;
+    let theme = theme::find(pool, actor).await?;
     // The token of a service has no person.
     let person = name.map(|name| json!({ "key": actor.person_key, "name": name }));
     Ok(json!({
@@ -368,6 +370,7 @@ pub async fn session_body(
         "person": person,
         "permissions": actor.permissions,
         "role": actor.role,
+        "theme": theme,
         "products": sign_in.products,
     }))
 }

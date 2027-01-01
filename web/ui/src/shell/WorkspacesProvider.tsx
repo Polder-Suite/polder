@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { useSession } from '../session';
 import { useSharedData } from '../shared';
+import { expectTheme, type Theme } from '../theme';
 import {
   addChoice,
   forwarded,
@@ -16,12 +17,19 @@ import {
 
 const PATH = '/v1/workspaces';
 
-/** Asks the product to copy the workspaces from Hub now. Failing is harmless. */
+/**
+ * Asks the product to copy the workspaces from Hub now, and takes the theme, which can be
+ * newer than the session said. Failing is harmless.
+ */
 function useHubRefresh(reload: () => Promise<void>) {
   useEffect(() => {
+    const takeTheme = expectTheme();
     api
-      .post<{ refreshed: boolean }>('/v1/hub/refresh')
-      .then((answer) => (answer.refreshed ? reload() : undefined))
+      .post<{ refreshed: boolean; theme?: Theme }>('/v1/hub/refresh')
+      .then((answer) => {
+        takeTheme(answer.theme);
+        return answer.refreshed ? reload() : undefined;
+      })
       .catch(() => {});
   }, []);
 }

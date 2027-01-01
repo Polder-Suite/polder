@@ -9,6 +9,7 @@ import { Gate, type DoorProps } from './Gate';
 import { Layout, type LayoutProps } from './Layout';
 import { ProductDoor } from './ProductDoor';
 import { SignedInScreen } from './SignedInScreen';
+import { adoptTheme } from '../theme';
 import { takeCarried } from '../workspaces';
 import { SignInLinkScreen } from './SignInLinkScreen';
 import { WorkspacesProvider } from './WorkspacesProvider';
@@ -61,6 +62,12 @@ export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRAN
     setStatus((old) => (old.at === 'in' ? old : found));
   }, []);
   useEffect(() => void load(), [load]);
+
+  // The profile decides, also over what this browser had.
+  const theme = status.at === 'in' ? status.session.theme : undefined;
+  useEffect(() => {
+    if (theme) adoptTheme(theme);
+  }, [theme]);
 
   // Signed in already, so there is nothing to start.
   useEffect(() => {

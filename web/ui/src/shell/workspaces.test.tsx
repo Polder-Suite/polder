@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
+import { choose, mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
 import { useWorkspaces } from '../workspaces';
 import { PolderApp } from './PolderApp';
 
@@ -166,6 +166,26 @@ describe('Workspaces', () => {
       },
     });
     await waitFor(() => expect(switcher()).not.toBeNull());
+  });
+
+  it('takes the theme of the profile, also a newer one from the copy', async () => {
+    const calls = show({
+      'GET /v1/session': { body: { ...SESSION, theme: 'light' } },
+      'POST /v1/hub/refresh': { body: { refreshed: false, theme: 'dark' } },
+    });
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
+    expect(localStorage.getItem('polder-theme')).toBe('dark');
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+  });
+
+  it('keeps a chosen theme in the profile', async () => {
+    const user = userEvent.setup();
+    const calls = show({ 'PUT /v1/session/theme': { status: 204 } });
+    await page('general');
+    await user.click(screen.getByRole('button', { name: /Your account/ }));
+    await choose(user, screen.getByRole('combobox', { name: 'Theme' }), 'dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ theme: 'dark' });
   });
 
   it('works on when copying from Hub fails', async () => {

@@ -24,7 +24,7 @@ use crate::{
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
-    suite, tokens, web, workspaces,
+    suite, theme, tokens, web, workspaces,
 };
 
 pub struct Product {
@@ -81,6 +81,7 @@ pub fn base(
     let api = api
         .merge(people::routes())
         .merge(sign_in::routes())
+        .merge(theme::routes())
         .merge(tokens::routes())
         .merge(workspaces::routes())
         .route_layer(from_fn_with_state(pool.clone(), idempotency::replay))

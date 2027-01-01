@@ -78,8 +78,9 @@ Calls on every product:
 | `GET /v1/hub/people` | For `accounts:write`: the people of your organisation in Hub, with `subject`, `key`, `name`, `blocked`, `person_key` (who they are here, or null) and `same_key` |
 | `PUT /v1/hub/people/{subject}` | Says with `same_as` which person here someone from Hub is, before they first sign in. A browser session with `accounts:write`. `already_linked` when one of them is someone already |
 | `POST /v1/sign-in-links/use` | Uses a single-use emergency link printed on the server when Hub is lost |
-| `GET /v1/session` | Shows who is signed in, in which organisation, with which `role` and permissions, and the products of this installation. `role` is null for a service, and before a product heard roles from Hub |
+| `GET /v1/session` | Shows who is signed in, in which organisation, with which `role` and permissions, the `theme` of the profile (null when never chosen), and the products of this installation. `role` is null for a service, and before a product heard roles from Hub |
 | `DELETE /v1/session` | Signs out |
+| `PUT /v1/session/theme` | Takes `theme`: `system`, `light` or `dark`. It is part of the profile in Hub, so a product passes it on to Hub and answers `hub_unavailable` when that fails. Needs a browser session. |
 | `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets |
 | `PUT /v1/tokens` | Makes a token and returns its secret once. Works only in a browser session. |
 | `DELETE /v1/tokens/{id}` | Revokes a token at once, also for MCP |
@@ -104,7 +105,8 @@ Calls on Polder Hub:
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
 | `GET /v1/products` | Lists the products of this installation (`id`, `name`, `address`) |
 | `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `organisation_id`, `blocked`) |
-| `GET /v1/suite/workspaces` | For products, with `SUITE_SECRET`: the workspaces with `private` and members, the admins of every organisation, and the `revision` of the answer |
+| `PUT /v1/suite/people/{subject}/theme` | For products, with `SUITE_SECRET`: keeps the `theme` that someone chose there |
+| `GET /v1/suite/workspaces` | For products, with `SUITE_SECRET`: the workspaces with `private` and members, the admins of every organisation, the chosen themes, and the `revision` of the answer |
 | `GET /.well-known/openid-configuration` | OpenID Connect discovery document |
 | `PUT /v1/oauth/authorize` | Issues an authorization code for a product |
 | `POST /v1/oauth/token` | Exchanges an authorization code (with PKCE) for an ID token |
@@ -215,7 +217,7 @@ GET /v1/workspaces
 
 - **A workspace has a `key`** like that of a service, which is unique in the organisation and never changes, and a `name`. The list is in order of name, with the archived ones in it.
 - **Organisation admins make, archive and restore workspaces,** and whoever makes one is its admin. They and the admins of a workspace rename it, manage its members and make it private or open; a workspace admin only in a browser session. Agents and services can do none of this. The last one that is not archived cannot be archived: `last_workspace`.
-- **A product keeps a copy** and never waits for Hub. It copies when someone signs in through Hub, every two minutes, and on `POST /v1/hub/refresh`, which only works with the session of a person (`session_required` otherwise). The answer is `{ "refreshed": true }`, or `false` when Hub did not answer within 3 seconds. A copy that is still running goes on. A failed or empty answer changes nothing.
+- **A product keeps a copy** and never waits for Hub. It copies when someone signs in through Hub, every two minutes, and on `POST /v1/hub/refresh`, which only works with the session of a person (`session_required` otherwise). The answer is `{ "refreshed": true }`, or `false` when Hub did not answer within 3 seconds, with the `theme` of the person when they chose one. A copy that is still running goes on. A failed or empty answer changes nothing.
 - **Workspaces are matched by their id in Hub,** never by key or name. Before a product heard from Hub, an organisation has a local `general`, which becomes the oldest workspace of Hub with all that is in it. A local workspace that is in the way of a key of Hub gets `-2` behind its key.
 
 ### Roles and private workspaces

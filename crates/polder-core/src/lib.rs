@@ -18,6 +18,7 @@ pub mod people;
 pub mod server;
 pub mod sign_in;
 pub mod suite;
+pub mod theme;
 mod tokens;
 pub mod web;
 pub mod workspaces;

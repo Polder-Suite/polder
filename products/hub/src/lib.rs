@@ -57,6 +57,7 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     // The servers of the products call these. Each checks the secret itself.
     let public = Router::new()
         .route("/suite/people", get(products::people))
+        .route("/suite/people/{subject}/theme", put(products::set_theme))
         .route("/suite/workspaces", get(products::workspaces))
         .route("/oauth/token", post(oauth::token))
         .route("/oauth/keys", get(oauth::keys))

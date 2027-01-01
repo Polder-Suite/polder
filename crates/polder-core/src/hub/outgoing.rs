@@ -12,7 +12,7 @@ use axum::{
     http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header},
 };
 use openidconnect::{AsyncHttpClient, url::Url};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use tower::ServiceExt;
 
 use super::NAME;
@@ -147,23 +147,46 @@ impl Caller {
         path: &str,
         secret: &str,
     ) -> Result<T, Failure> {
+        let answer = self.ask(Method::GET, path, secret, Vec::new()).await?;
+        // The error of the parser can repeat what it read.
+        serde_json::from_slice(answer.body())
+            .map_err(|_| Failure::unexpected("the answer cannot be read"))
+    }
+
+    /// Like `get`, but sends `body` and expects no answer.
+    pub(super) async fn put(
+        &self,
+        path: &str,
+        secret: &str,
+        body: &impl Serialize,
+    ) -> Result<(), Failure> {
+        let body = serde_json::to_vec(body).map_err(Failure::unexpected)?;
+        self.ask(Method::PUT, path, secret, body).await?;
+        Ok(())
+    }
+
+    /// The answer, when it is a success.
+    async fn ask(
+        &self,
+        method: Method,
+        path: &str,
+        secret: &str,
+        body: Vec<u8>,
+    ) -> Result<Response<Vec<u8>>, Failure> {
         let url = self.address.join(path).map_err(Failure::unexpected)?;
         let mut value = HeaderValue::try_from(format!("Bearer {secret}"))
             .map_err(|_| Failure::unexpected("SUITE_SECRET cannot be sent"))?;
         value.set_sensitive(true);
         let request = Request::builder()
-            .method(Method::GET)
+            .method(method)
             .uri(url.as_str())
             .header(header::AUTHORIZATION, value)
-            .body(Vec::new())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
             .map_err(Failure::unexpected)?;
         let answer = self.send(request).await?;
         match answer.status() {
-            status if status.is_success() => {
-                // The error of the parser can repeat what it read.
-                serde_json::from_slice(answer.body())
-                    .map_err(|_| Failure::unexpected("the answer cannot be read"))
-            }
+            status if status.is_success() => Ok(answer),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Failure::Refused),
             status => Err(Failure::unexpected(status)),
         }

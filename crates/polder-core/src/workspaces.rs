@@ -17,6 +17,7 @@ use crate::{
     error::ApiError,
     id,
     mcp::Tool,
+    theme::{self, Theme},
 };
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -269,6 +270,15 @@ pub struct Answer {
     /// Higher for a newer answer. A Hub without roles leaves it out.
     #[serde(default)]
     pub revision: Option<i64>,
+    /// The themes that people chose. A Hub without them leaves it out.
+    #[serde(default)]
+    pub themes: Vec<ThemeOf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThemeOf {
+    pub subject: String,
+    pub theme: Theme,
 }
 
 /// Every workspace of every organisation with its members, the oldest first, and the
@@ -283,6 +293,9 @@ pub async fn all_for_products(pool: &PgPool) -> Result<Answer, sqlx::Error> {
     let answer: sqlx::types::Json<Answer> = sqlx::query_scalar(
         "SELECT json_build_object(
             'revision', nextval('roles_revisions'),
+            'themes', (SELECT coalesce(json_agg(json_build_object(
+                    'subject', t.subject, 'theme', t.theme)), '[]')
+                FROM themes t),
             'workspaces', (SELECT coalesce(json_agg(json_build_object(
                     'id', w.id, 'organisation_id', w.organisation_id, 'key', w.key,
                     'name', w.name, 'archived_at', w.archived_at, 'version', w.version,
@@ -340,6 +353,9 @@ pub(crate) async fn copy(
         .rows_affected();
         if newer == 1 {
             copy_roles(&mut transaction, permissions, answer).await?;
+            for chosen in &answer.themes {
+                theme::save(&mut transaction, &chosen.subject, chosen.theme).await?;
+            }
         }
     }
     transaction.commit().await?;
@@ -715,6 +731,7 @@ mod tests {
                 admins: vec![admin.to_owned()],
             }],
             revision: Some(revision),
+            themes: Vec::new(),
         }
     }
 
