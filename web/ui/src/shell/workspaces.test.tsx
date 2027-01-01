@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { choose, mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
+import { mockApi, TEST_SESSION, type Call, type Reply } from '../testing';
 import { useWorkspaces } from '../workspaces';
 import { PolderApp } from './PolderApp';
 
@@ -183,7 +183,9 @@ describe('Workspaces', () => {
     const calls = show({ 'PUT /v1/session/theme': { status: 204 } });
     await page('general');
     await user.click(screen.getByRole('button', { name: /Your account/ }));
-    await choose(user, screen.getByRole('combobox', { name: 'Theme' }), 'dark');
+    const theme = within(screen.getByRole('group', { name: 'Theme' }));
+    await user.click(theme.getByRole('button', { name: 'Dark' }));
+    expect(theme.getByRole('button', { name: 'Dark' }).getAttribute('aria-pressed')).toBe('true');
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(calls.find((call) => call.method === 'PUT')?.body).toEqual({ theme: 'dark' });
   });

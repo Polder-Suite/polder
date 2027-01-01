@@ -256,6 +256,10 @@ a.pl-key { color: var(--action-ink); }
 .pl-menu__later > small { padding: 0 var(--space-2); font-weight: 600; }
 .pl-menu__panel--products .pl-menu__later [role="menuitem"] { color: var(--ink-muted); cursor: default; }
 .pl-menu__later .pl-icon { opacity: 0.5; filter: grayscale(1); }
+.pl-theme { display: flex; align-self: flex-start; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-control); }
+.pl-theme button { display: flex; align-items: center; justify-content: center; width: 36px; height: 32px; padding: 0; border: 0; border-radius: calc(var(--radius-control) - 2px); background: none; color: var(--ink-muted); cursor: pointer; }
+.pl-theme button:hover { background: var(--neutral-subtle); color: var(--ink); }
+.pl-theme button[aria-pressed="true"] { background: var(--action-subtle); color: var(--action-ink); }
 .pl-gate { min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: var(--space-8) var(--space-4); background: var(--surface); }
 .pl-gate main { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-raised); }
 .pl-gate form { display: flex; flex-direction: column; gap: var(--space-4); }
