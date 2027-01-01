@@ -3,14 +3,14 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use polder_core::id;
 use serde_json::json;
-use sqlx::{PgPool, types::Json as Jsonb};
+use sqlx::{PgConnection, PgPool};
 
 use crate::{
-    api::{alerts::add_entry, on_call::schedule_ids, schedules},
-    escalation::{Outcome, Position, Step, Target, advance},
-    rotation::on_call,
+    alerts::{self, Due, EntryKind},
+    people,
+    policies::{Outcome, Target, advance, schedules_in},
+    schedules::{self, on_call},
 };
 
 /// Never returns. Keeps trying when Postgres is away for a while.
@@ -29,16 +29,7 @@ pub async fn tick(pool: &PgPool, now: DateTime<Utc>) -> Result<(), sqlx::Error> 
     let mut failed: Vec<String> = Vec::new();
     loop {
         let mut transaction = pool.begin().await?;
-        let due: Option<Due> = sqlx::query_as(
-            "SELECT id, organisation_id, steps, steps_start_at, next_step FROM alerts
-             WHERE next_step_at <= $1 AND id <> ALL($2)
-             ORDER BY next_step_at LIMIT 1 FOR UPDATE SKIP LOCKED",
-        )
-        .bind(now)
-        .bind(&failed)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let Some(due) = due else {
+        let Some(due) = alerts::next_due(&mut transaction, now, &failed).await? else {
             return Ok(());
         };
         let result = match handle(&mut transaction, &due, now).await {
@@ -46,36 +37,23 @@ pub async fn tick(pool: &PgPool, now: DateTime<Utc>) -> Result<(), sqlx::Error> 
             Err(error) => Err(error),
         };
         if let Err(error) = result {
-            tracing::error!(%error, alert = due.id, "Could not escalate an alert");
-            failed.push(due.id);
+            tracing::error!(%error, alert = due.alert.id(), "Could not escalate an alert");
+            failed.push(due.alert.id().to_owned());
         }
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct Due {
-    id: String,
-    organisation_id: String,
-    steps: Jsonb<Vec<Step>>,
-    steps_start_at: DateTime<Utc>,
-    next_step: i32,
-}
-
 async fn handle(
-    connection: &mut sqlx::PgConnection,
+    connection: &mut PgConnection,
     due: &Due,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    let ids = schedule_ids(&due.steps);
+    let alert = &due.alert;
+    let ids = schedules_in(&due.steps);
     let mut schedules = schedules::load(connection, &due.organisation_id, &ids, now).await?;
     // Nobody can be reached for someone who deleted their account. Their override does
     // not count, and their turn or step passes on right away.
-    let deleted: Vec<String> = sqlx::query_scalar(
-        "SELECT key FROM people WHERE organisation_id = $1 AND deleted_at IS NOT NULL",
-    )
-    .bind(&due.organisation_id)
-    .fetch_all(&mut *connection)
-    .await?;
+    let deleted = people::deleted(connection, &due.organisation_id).await?;
     for (_, overrides) in schedules.values_mut() {
         overrides.retain(|taken| !deleted.contains(&taken.person));
     }
@@ -89,11 +67,7 @@ async fn handle(
         };
         person.filter(|person| !deleted.contains(person))
     };
-    let position = Position {
-        started_at: due.steps_start_at,
-        next_step: usize::try_from(due.next_step).unwrap_or_default(),
-    };
-    let (outcomes, position, next_at) = advance(&due.steps, position, now, who);
+    let (outcomes, position, next_at) = advance(&due.steps, due.position, now, who);
     for outcome in outcomes {
         match outcome {
             Outcome::Page {
@@ -101,47 +75,18 @@ async fn handle(
                 person,
                 notify,
             } => {
-                let page_id = id::new("pag");
-                sqlx::query(
-                    "INSERT INTO pages
-                        (id, organisation_id, alert_id, step, person_key, notify, created_at)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
-                )
-                .bind(&page_id)
-                .bind(&due.organisation_id)
-                .bind(&due.id)
-                .bind(step as i32)
-                .bind(&person)
-                .bind(Jsonb(&notify))
-                .bind(now)
-                .execute(&mut *connection)
-                .await?;
-                let details = json!({ "step": step + 1, "notify": notify, "page": page_id });
-                add_entry(
-                    connection,
-                    &due.id,
-                    now,
-                    "page_queued",
-                    Some(&person),
-                    details,
-                )
-                .await?;
+                let page = alerts::add_page(connection, due, step, &person, &notify, now).await?;
+                let details = json!({ "step": step + 1, "notify": notify, "page": page });
+                let kind = EntryKind::PageQueued;
+                alerts::add_entry(connection, alert, now, kind, Some(&person), details).await?;
             }
             Outcome::NobodyOnCall { step } => {
-                tracing::warn!(alert = due.id, step = step + 1, "Nobody is on call");
+                tracing::warn!(alert = alert.id(), step = step + 1, "Nobody is on call");
                 let details = json!({ "step": step + 1 });
-                add_entry(connection, &due.id, now, "nobody_on_call", None, details).await?;
+                let kind = EntryKind::NobodyOnCall;
+                alerts::add_entry(connection, alert, now, kind, None, details).await?;
             }
         }
     }
-    sqlx::query(
-        "UPDATE alerts SET steps_start_at = $2, next_step = $3, next_step_at = $4 WHERE id = $1",
-    )
-    .bind(&due.id)
-    .bind(position.started_at)
-    .bind(position.next_step as i32)
-    .bind(next_at)
-    .execute(connection)
-    .await?;
-    Ok(())
+    alerts::move_on(connection, alert, position, next_at).await
 }

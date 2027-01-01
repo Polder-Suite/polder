@@ -1,30 +1,38 @@
-use axum::{Json, extract::State};
+//! Who would be paged for a service at a moment. It joins policies with schedules, and
+//! has no tables of its own.
+
+use axum::{Json, Router, extract::State, routing};
 use chrono::{DateTime, Datelike, Utc};
 use polder_core::{
     auth::{Actor, ActorKind},
     error::ApiError,
     http::Query,
+    mcp::{Tool, parse},
     workspaces,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::{policies, schedules};
 use crate::{
-    escalation::{Step, Target},
-    rotation::on_call,
+    policies::{self, Target},
+    schedules::{self, on_call},
 };
 
+pub(crate) fn routes() -> Router<PgPool> {
+    Router::new().route("/on-call", routing::get(get))
+}
+
 #[derive(Deserialize)]
-pub struct Question {
-    pub service: String,
-    pub at: Option<DateTime<Utc>>,
+struct Question {
+    service: String,
+    at: Option<DateTime<Utc>>,
     /// The key of a workspace. Left out is where an alert for the service would go.
-    pub workspace: Option<String>,
+    workspace: Option<String>,
 }
 
 #[derive(Serialize)]
-pub struct Answer {
+struct Answer {
     service: String,
     at: DateTime<Utc>,
     policy: String,
@@ -41,7 +49,7 @@ struct AnswerStep {
     until: Option<DateTime<Utc>>,
 }
 
-pub async fn get(
+async fn get(
     State(pool): State<PgPool>,
     actor: Actor,
     Query(question): Query<Question>,
@@ -49,7 +57,7 @@ pub async fn get(
     answer(&pool, &actor, question).await.map(Json)
 }
 
-pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<Answer, ApiError> {
+async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<Answer, ApiError> {
     actor.require("schedules:read")?;
     let at = question.at.unwrap_or_else(Utc::now);
     schedules::check_year(at.year())?;
@@ -78,7 +86,7 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
         )
     })?;
     let steps = handling.steps.0;
-    let ids = schedule_ids(&steps);
+    let ids = policies::schedules_in(&steps);
     let schedules = schedules::load(&mut connection, &actor.organisation_id, &ids, at).await?;
     let steps = steps
         .into_iter()
@@ -106,12 +114,38 @@ pub async fn answer(pool: &PgPool, actor: &Actor, question: Question) -> Result<
     })
 }
 
-pub fn schedule_ids(steps: &[Step]) -> Vec<String> {
-    steps
-        .iter()
-        .filter_map(|step| match &step.target {
-            Target::Schedule(id) => Some(id.clone()),
-            Target::Person(_) => None,
-        })
-        .collect()
+/// The MCP tool.
+pub(crate) fn tool() -> Tool {
+    Tool {
+        name: "who_is_on_call",
+        description: "Who is on duty for a service, now or at another moment? \
+                      Shows every escalation step.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "service": { "type": "string", "description": "For example checkout-api" },
+                "workspace": {
+                    "type": "string",
+                    "description": "The key of a workspace. Left out is the only one you can change.",
+                },
+                "at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "RFC 3339. Leave it out for now.",
+                },
+            },
+            "required": ["service"],
+        }),
+        read_only: true,
+    }
+}
+
+/// The answer of [`tool`].
+pub(crate) async fn tool_answer(
+    pool: &PgPool,
+    actor: &Actor,
+    arguments: Value,
+) -> Result<Value, ApiError> {
+    let question: Question = parse(arguments)?;
+    Ok(json!(answer(pool, actor, question).await?))
 }

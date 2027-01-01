@@ -1,50 +1,11 @@
-//! Status moves and the postmortem draft. Pure: no database and no real clock.
+//! The draft of a postmortem, made from the timeline. Pure: no database and no real clock.
 
 use chrono::{DateTime, Utc};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    Investigating,
-    Fixing,
-    Monitoring,
-    Resolved,
-}
-
-impl Status {
-    pub const ALL: [Self; 4] = [
-        Self::Investigating,
-        Self::Fixing,
-        Self::Monitoring,
-        Self::Resolved,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Investigating => "investigating",
-            Self::Fixing => "fixing",
-            Self::Monitoring => "monitoring",
-            Self::Resolved => "resolved",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|status| status.as_str() == text)
-    }
-}
-
-/// A resolved incident takes no more status changes.
-#[derive(Debug, PartialEq, Eq)]
-pub struct AlreadyResolved;
-
-/// What an update does to the status: the new one, or nothing when it stays.
-/// Open incidents move freely, also back, because a fix can fail.
-pub fn change(current: Status, asked: Option<Status>) -> Result<Option<Status>, AlreadyResolved> {
-    match asked {
-        None => Ok(None),
-        Some(_) if current == Status::Resolved => Err(AlreadyResolved),
-        Some(status) => Ok((status != current).then_some(status)),
-    }
-}
+use super::{
+    domain::{Role, Status},
+    store::Entry,
+};
 
 pub struct Postmortem {
     pub key: String,
@@ -80,6 +41,119 @@ pub enum Part {
 pub struct FollowUp {
     pub text: String,
     pub done: bool,
+}
+
+/// One entry as a sentence of the postmortem.
+pub fn line(entry: &Entry, all: &[Entry], name: &impl Fn(&str) -> String) -> Line {
+    use Part::{Number, Ours, Theirs, Time};
+
+    let detail = |field: &str| entry.details[field].as_str().unwrap_or_default().to_owned();
+    let number = |field: &str| Number(entry.details[field].as_i64().unwrap_or_default());
+    let who = || {
+        let mut parts = Vec::new();
+        match &entry.person {
+            Some(person) if entry.actor.as_deref() == Some("agent") => {
+                parts.extend([Ours("An agent for "), Theirs(name(person))]);
+            }
+            Some(person) => parts.push(Theirs(name(person))),
+            None => parts.push(Ours("Someone")),
+        }
+        parts
+    };
+    let mut text = None;
+    let what = match (entry.source.as_str(), entry.kind.as_str()) {
+        ("alert", "triggered") => vec![Ours("The alert came in.")],
+        ("alert", "page_queued") => {
+            let mut what = vec![Ours("A page for ")];
+            what.extend(who());
+            what.extend([
+                Ours(" was queued (step "),
+                number("step"),
+                Ours("). Nothing was sent."),
+            ]);
+            what
+        }
+        ("alert", "nobody_on_call") => vec![
+            Ours("Step "),
+            number("step"),
+            Ours(" reached nobody, because nobody was on call."),
+        ],
+        ("alert", "acknowledged") => {
+            let mut what = who();
+            what.push(Ours(" acknowledged the alert."));
+            what
+        }
+        ("alert", "escalated") => {
+            let mut what = who();
+            what.push(Ours(" asked to page the next person."));
+            what
+        }
+        ("alert", "resolved") if entry.person.is_none() => {
+            vec![Ours("The monitoring tool reported that the alert is over.")]
+        }
+        ("alert", "resolved") => {
+            let mut what = who();
+            what.push(Ours(" resolved the alert."));
+            what
+        }
+        (_, "declared") => {
+            let mut what = who();
+            what.extend([
+                Ours(" declared the incident as SEV "),
+                number("severity"),
+                Ours("."),
+            ]);
+            what
+        }
+        (_, "update") => {
+            text = Some(detail("text"));
+            let mut what = who();
+            what.push(match detail("audience").as_str() {
+                "public" => Ours(" wrote a public update (sent nowhere)"),
+                _ => Ours(" wrote an update"),
+            });
+            if let Some(status) = Status::parse(&detail("status")) {
+                what.extend([Ours(" and set the status to "), Ours(status.as_str())]);
+            }
+            let corrected = entry
+                .corrects
+                .as_ref()
+                .and_then(|id| all.iter().find(|other| other.id.as_ref() == Some(id)));
+            if let Some(corrected) = corrected {
+                what.extend([Ours(", correcting the entry of "), Time(corrected.at)]);
+            }
+            what.push(Ours(":"));
+            what
+        }
+        (_, "role") => {
+            let mut what = who();
+            let role = Role::parse(&detail("role")).map_or("a role", Role::as_str);
+            match entry.details["person"].as_str() {
+                Some(person) => {
+                    what.extend([Ours(" made "), Theirs(name(person)), Ours(" "), Ours(role)]);
+                }
+                None => what.extend([Ours(" left the role of "), Ours(role), Ours(" empty")]),
+            }
+            what.push(Ours("."));
+            what
+        }
+        (_, kind) => {
+            text = Some(detail("text"));
+            let mut what = who();
+            what.push(match kind {
+                "follow_up" => Ours(" added a follow-up:"),
+                "follow_up_done" => Ours(" ticked off a follow-up:"),
+                "follow_up_reopened" => Ours(" opened a follow-up again:"),
+                _ => Ours(" changed something."),
+            });
+            what
+        }
+    };
+    Line {
+        at: entry.at,
+        what,
+        text,
+    }
 }
 
 /// Markdown. Text from people and other systems cannot add headings, links or
@@ -237,27 +311,6 @@ mod tests {
         }
         assert_eq!(fence, None, "a code block is left open");
         found
-    }
-
-    #[test]
-    fn an_open_incident_moves_both_ways() {
-        use Status::{Fixing, Investigating, Monitoring, Resolved};
-        assert_eq!(change(Investigating, Some(Fixing)), Ok(Some(Fixing)));
-        assert_eq!(
-            change(Monitoring, Some(Investigating)),
-            Ok(Some(Investigating))
-        );
-        assert_eq!(change(Monitoring, Some(Resolved)), Ok(Some(Resolved)));
-        assert_eq!(change(Fixing, Some(Fixing)), Ok(None));
-        assert_eq!(change(Fixing, None), Ok(None));
-    }
-
-    #[test]
-    fn a_resolved_incident_takes_no_status() {
-        for status in Status::ALL {
-            assert_eq!(change(Status::Resolved, Some(status)), Err(AlreadyResolved));
-        }
-        assert_eq!(change(Status::Resolved, None), Ok(None));
     }
 
     #[test]
