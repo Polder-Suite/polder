@@ -167,7 +167,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
   const pages = tree.filter((node) => node.collection === page.collection);
   const [note, setNote] = useState(start?.note ?? '');
   const [aside, setAside] = useState(start?.aside);
-  const [busy, setBusy] = useState<'save' | 'suggest'>();
+  const [busy, setBusy] = useState<'save' | 'suggest' | 'overwrite'>();
   const [error, setError] = useState<unknown>();
   const attempt = useAttempt();
   const sent = useRef(false);
@@ -196,11 +196,46 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
     if (draft.changed.length === 0 && aside === undefined) return leave(href);
     setBusy('save');
     setError(undefined);
+    try {
+      await api.patch(pagePath(page.id), changesTo(page, new Set(draft.changed)), { ifMatch: etag ?? undefined });
+      return leave(href);
+    } catch (caught) {
+      if (isConflict(caught)) await reload();
+      setError(caught);
+    }
+    setBusy(undefined);
+  }
+
+  /** What was typed, on top of the page as it is now. What others changed in the same places is replaced. */
+  async function overwrite() {
+    setBusy('overwrite');
+    setError(undefined);
+    try {
+      const latest = await api.getWithETag<FullPage>(pagePath(page.id));
+      const saved = valuesOf(latest.data);
+      const changed = new Set(
+        (Object.keys(saved) as Field[]).filter((field) => {
+          const mine = draft.typed[field];
+          return mine !== undefined && mine.value !== saved[field];
+        }),
+      );
+      if (changed.size > 0) {
+        await api.patch(pagePath(page.id), changesTo(latest.data, changed), { ifMatch: latest.etag ?? undefined });
+      }
+      return leave(href);
+    } catch (caught) {
+      if (isConflict(caught)) await reload();
+      setError(caught);
+    }
+    setBusy(undefined);
+  }
+
+  /** The request that changes these fields of `base` to what was typed. */
+  function changesTo(base: FullPage, changed: Set<string>) {
     const changes: Record<string, unknown> = {};
-    const changed = new Set(draft.changed);
     if (changed.has('title')) changes.title = draft.value('title').trim();
     if (changed.has('emoji')) changes.emoji = draft.value('emoji') || null;
-    if (changed.has('body')) changes.edits = smallEdits(page.body, draft.value('body'));
+    if (changed.has('body')) changes.edits = smallEdits(base.body, draft.value('body'));
     if (changed.has('kind')) changes.kind = draft.value('kind');
     if (changed.has('services')) changes.services = serviceList(draft.value('services'));
     if (changed.has('parent')) changes.parent = draft.value('parent') || null;
@@ -209,14 +244,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
       changes.position = Math.min(Number(draft.value('position')), end);
     }
     if (note.trim()) changes.note = note.trim();
-    try {
-      await api.patch(pagePath(page.id), changes, { ifMatch: etag ?? undefined });
-      return leave(href);
-    } catch (caught) {
-      if (isConflict(caught)) await reload();
-      setError(caught);
-    }
-    setBusy(undefined);
+    return changes;
   }
 
   async function suggest() {
@@ -256,13 +284,23 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
                 Bring it back before you save. Your text is kept.
               </Banner>
             )}
-            {isConflict(error) ? (
+            {error !== undefined && !isConflict(error) && <ErrorState error={error} />}
+            {(isConflict(error) || conflicted) && (
               <Banner tone="warning" title="Someone else changed this page while you were editing.">
-                Nothing was saved. Your text is still here.{' '}
-                {conflicted ? 'Choose below what to keep.' : 'Check it and save again.'}
+                <p>
+                  Nothing was saved. Your text is still here.{' '}
+                  {conflicted ? 'Choose below what to keep, or' : 'Save again, or'} overwrite theirs with yours. Their version
+                  stays in the history.
+                </p>
+                <Button
+                  variant="secondary"
+                  busy={busy === 'overwrite'}
+                  disabled={archived || busy !== undefined}
+                  onClick={() => void overwrite()}
+                >
+                  Overwrite with mine
+                </Button>
               </Banner>
-            ) : (
-              error !== undefined && <ErrorState error={error} />
             )}
             {draft.conflicts.map((field) =>
               field === 'body' ? (

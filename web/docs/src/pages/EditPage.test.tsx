@@ -85,6 +85,47 @@ describe('Editing a page', () => {
     expect(field().value).toContain('MINE');
   });
 
+  it('overwrites what someone else saved, on top of the newest revision', async () => {
+    const user = userEvent.setup();
+    let theirs = page({ body: BASE, sections: [] });
+    const calls = mockDocs({
+      'GET /v1/pages/pag_1': () => ({ ...found(theirs), headers: { ETag: `"rev-${theirs.revision}"` } }),
+      'PATCH /v1/pages/pag_1': (call) => {
+        if (call.headers['If-Match'] === '"rev-2"') return found({ ...theirs, revision: 3 });
+        theirs = page({ body: BASE.replace('one', 'THEIRS'), sections: [], revision: 2 });
+        return conflict;
+      },
+    });
+    show();
+    await markdown(user);
+    await replace(user, 'one', 'MINE');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(await screen.findByRole('button', { name: 'Overwrite with mine' }));
+
+    await waitFor(() => expect(writes(calls)).toHaveLength(2));
+    const sent = writes(calls)[1]!;
+    expect(sent.headers['If-Match']).toBe('"rev-2"');
+    // From their text to mine.
+    expect(sent.body).toEqual({ edits: [{ find: 'THEIRS\n', replace: 'MINE\n' }] });
+    await waitFor(() => expect(localStorage.getItem(KEY)).toBeNull());
+  });
+
+  it('keeps the text when overwriting fails', async () => {
+    const user = userEvent.setup();
+    mockDocs({
+      'GET /v1/pages/pag_1': found(page({ body: BASE, sections: [] })),
+      'PATCH /v1/pages/pag_1': conflict,
+    });
+    show();
+    await markdown(user);
+    await replace(user, 'one', 'MINE');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(await screen.findByRole('button', { name: 'Overwrite with mine' }));
+    await screen.findByText('Someone else changed this page while you were editing.');
+    expect(field().value).toContain('MINE');
+    expect(localStorage.getItem(KEY)).toContain('MINE');
+  });
+
   it('offers the draft again, and removes it after saving', async () => {
     const user = userEvent.setup();
     const calls = mockDocs({

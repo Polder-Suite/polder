@@ -232,6 +232,9 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
           <span>
             Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
           </span>
+          <Link href={`${pageHref(page.id)}/history`}>
+            {page.revision === 1 ? '1 revision' : `${page.revision} revisions`}
+          </Link>
           {page.services.length > 0 && (
             <span>
               Services: <Services keys={page.services} />

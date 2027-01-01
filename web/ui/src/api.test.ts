@@ -48,6 +48,11 @@ describe('api', () => {
     expect(calls[1]!.headers['If-Match']).toBe('"3"');
   });
 
+  it('sends back a strong ETag when a proxy marked it as weak', async () => {
+    mockApi({ 'GET /v1/pages/a': { body: {}, headers: { ETag: 'W/"rev-2"' } } });
+    expect((await api.getWithETag('/v1/pages/a')).etag).toBe('"rev-2"');
+  });
+
   it('accepts an empty answer', async () => {
     mockApi({ 'DELETE /v1/session': { status: 204 } });
     await expect(api.delete('/v1/session')).resolves.toBeUndefined();

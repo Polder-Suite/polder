@@ -108,7 +108,10 @@ async function send<T>(
   if (data === null) {
     throw new ApiError(response.status, 'unexpected_response', 'The server sent an answer that cannot be read', 'Reload the page');
   }
-  return { data: data as T, etag: response.headers.get('ETag') };
+  // A proxy that compresses the answer marks the ETag as weak (`W/`). The server
+  // compares If-Match exactly, so the mark has to come off.
+  const etag = response.headers.get('ETag')?.replace(/^W\//, '') ?? null;
+  return { data: data as T, etag };
 }
 
 async function data<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}) {
