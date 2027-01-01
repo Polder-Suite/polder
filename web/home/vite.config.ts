@@ -4,6 +4,10 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   // GitHub Pages serves it below the name of the repository.
   base: './',
-  build: { assetsInlineLimit: 0, modulePreload: { polyfill: false } },
+  build: {
+    assetsInlineLimit: 0,
+    modulePreload: { polyfill: false },
+    rollupOptions: { input: ['index.html', 'privacy.html'] },
+  },
   server: { port: 5180 },
 });
