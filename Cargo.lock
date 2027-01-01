@@ -1706,7 +1706,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "polder-catalog"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1722,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "polder-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "polder-docs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1763,7 +1763,7 @@ dependencies = [
 
 [[package]]
 name = "polder-hub"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "polder-on-call"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "polder-suite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "polder-testing"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "polder-core",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "polder-work"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -3625,7 +3625,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "yoke"
