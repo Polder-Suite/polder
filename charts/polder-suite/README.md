@@ -34,7 +34,7 @@ ingress:
 helm install polder oci://ghcr.io/polder-suite/charts/polder-suite --namespace polder --values values.yaml
 ```
 
-Open the address. The page shows how to make a GitHub OAuth app or a client at your own login provider. Add the values to the secret and start Polder again:
+Open the address. It asks how people log in: with GitHub, Google, Microsoft, GitLab or your own provider. Follow the steps, add the values that it shows to the secret and start Polder again. For GitHub that is:
 
 ```
 kubectl patch secret polder --namespace polder --type merge \
@@ -62,7 +62,7 @@ helm install polder oci://ghcr.io/polder-suite/charts/polder-suite --namespace p
 kubectl port-forward service/polder-polder-suite 4100:80 --namespace polder
 ```
 
-Then open http://localhost:4100. Once you have the two values from GitHub, add them. Then start the `port-forward` again, because Polder restarts:
+Then open http://localhost:4100. Follow the steps there. For GitHub, add the two values like this. For another provider, use `oidc.issuer`, `oidc.clientId` and `oidc.clientSecret`. Then start the `port-forward` again, because Polder restarts:
 
 ```
 helm upgrade polder oci://ghcr.io/polder-suite/charts/polder-suite --namespace polder \
