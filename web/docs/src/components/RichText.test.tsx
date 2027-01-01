@@ -54,9 +54,38 @@ describe('RichText', () => {
   it('formats from the buttons', async () => {
     const user = userEvent.setup();
     const changed = show('Steps\n');
-    await user.click(press('Heading 2'));
+    await user.click(press('Bullet list'));
+    expect(changed).toHaveBeenLastCalledWith('- Steps\n');
+    expect(press('Bullet list').getAttribute('aria-pressed')).toBe('true');
+    await user.click(press('Bullet list'));
+    const style = screen.getByRole('combobox', { name: 'Text style' });
+    await user.click(style);
+    await user.click(screen.getByRole('option', { name: 'Heading 2' }));
     expect(changed).toHaveBeenLastCalledWith('## Steps\n');
-    expect(press('Heading 2').getAttribute('aria-pressed')).toBe('true');
+    expect(style.textContent).toBe('Heading 2');
+  });
+
+  it('puts a block on a line from the menu that / opens', async () => {
+    const user = userEvent.setup();
+    const changed = show('');
+    await user.click(text());
+    // Pasted, because jsdom does not move the cursor along with typing.
+    await user.paste('/head');
+    expect(screen.getByRole('listbox', { name: 'Insert' })).toBeTruthy();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(screen.queryByRole('listbox', { name: 'Insert' })).toBeNull();
+    await user.paste('Steps');
+    expect(changed).toHaveBeenLastCalledWith('## Steps');
+  });
+
+  it('keeps the / when the menu is closed', async () => {
+    const user = userEvent.setup();
+    const changed = show('');
+    await user.click(text());
+    await user.paste('/quo');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox', { name: 'Insert' })).toBeNull();
+    expect(changed).toHaveBeenLastCalledWith('/quo');
   });
 
   it('takes a text from outside', async () => {

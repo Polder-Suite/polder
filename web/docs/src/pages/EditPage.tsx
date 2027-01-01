@@ -40,6 +40,7 @@ import {
 import { combine, diffLines, smallEdits } from '../diff';
 import { draftKey, readDraft, useDraft, writeDraft, type Stored } from '../draft';
 import { useLeaveGuard } from '../guard';
+import { saveKey } from '../keys';
 import { DiffView } from '../parts';
 import { Breadcrumb, NotFound } from './PageView';
 
@@ -116,7 +117,6 @@ export function EditPage({ id }: { id: string }) {
   }
   return (
     <>
-      {header}
       {page.error !== undefined && <ErrorState error={page.error} onRetry={() => void page.refetch()} />}
       <Loaded data={tree}>
         {({ items }) => (
@@ -236,99 +236,111 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
   }
 
   return (
-    <form className="pl-stack dc-form" onSubmit={save}>
-      {archived && (
-        <Banner tone="warning" title="This page is archived.">
-          Bring it back before you save. Your text is kept.
-        </Banner>
-      )}
-      {isConflict(error) ? (
-        <Banner tone="warning" title="Someone else changed this page while you were editing.">
-          Nothing was saved. Your text is still here.{' '}
-          {conflicted ? 'Choose below what to keep.' : 'Check it and save again.'}
-        </Banner>
-      ) : (
-        error !== undefined && <ErrorState error={error} />
-      )}
-      {draft.conflicts.map((field) =>
-        field === 'body' ? (
-          <TextConflict
-            key={field}
-            base={draft.base('body')}
-            mine={draft.value('body')}
-            theirs={current.body}
-            onCombine={(text) => draft.rebase('body', text)}
-            onMine={() => draft.rebase('body', draft.value('body'))}
-            onTheirs={() => {
-              setAside(draft.value('body'));
-              draft.useTheirs('body');
-            }}
-          />
-        ) : (
-          <Banner key={field} tone="warning" title={`Someone else changed the ${WORDS[field]}.`}>
-            {(field === 'title' || field === 'services' || field === 'kind') && (
-              <p className="dc-wrap">It is now saved as: {current[field] || 'nothing'}</p>
-            )}
-            <div className="pl-row">
-              <Button variant="secondary" onClick={() => draft.useTheirs(field)}>
-                Use theirs<span className="pl-hidden"> for the {WORDS[field]}</span>
-              </Button>
-              <Button variant="secondary" onClick={() => draft.rebase(field, draft.value(field))}>
-                Keep mine<span className="pl-hidden"> for the {WORDS[field]}</span>
-              </Button>
-            </div>
-          </Banner>
-        ),
-      )}
-      {aside !== undefined && (
-        <Banner tone="progress" title="Your text was set aside.">
-          <TextArea label="Your text" readOnly rows={8} value={aside} />
-          <div className="pl-row dc-gap">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                draft.rebase('body', aside);
-                setAside(undefined);
-              }}
-            >
-              Bring my text back
-            </Button>
-            <Button variant="quiet" onClick={() => setAside(undefined)}>
-              Throw it away
-            </Button>
-          </div>
-        </Banner>
-      )}
+    <form className="dc-writing pl-stack" onSubmit={save} onKeyDown={saveKey}>
+      <h1 className="pl-hidden">Edit {page.title}</h1>
       <PageFields
         draft={draft}
         tree={pages}
         page={page.id}
         note={note}
         onNote={setNote}
+        focus="text"
+        above={
+          <>
+            <Breadcrumb page={page} current="Edit" />
+            {archived && (
+              <Banner tone="warning" title="This page is archived.">
+                Bring it back before you save. Your text is kept.
+              </Banner>
+            )}
+            {isConflict(error) ? (
+              <Banner tone="warning" title="Someone else changed this page while you were editing.">
+                Nothing was saved. Your text is still here.{' '}
+                {conflicted ? 'Choose below what to keep.' : 'Check it and save again.'}
+              </Banner>
+            ) : (
+              error !== undefined && <ErrorState error={error} />
+            )}
+            {draft.conflicts.map((field) =>
+              field === 'body' ? (
+                <TextConflict
+                  key={field}
+                  base={draft.base('body')}
+                  mine={draft.value('body')}
+                  theirs={current.body}
+                  onCombine={(text) => draft.rebase('body', text)}
+                  onMine={() => draft.rebase('body', draft.value('body'))}
+                  onTheirs={() => {
+                    setAside(draft.value('body'));
+                    draft.useTheirs('body');
+                  }}
+                />
+              ) : (
+                <Banner key={field} tone="warning" title={`Someone else changed the ${WORDS[field]}.`}>
+                  {(field === 'title' || field === 'services' || field === 'kind') && (
+                    <p className="dc-wrap">It is now saved as: {current[field] || 'nothing'}</p>
+                  )}
+                  <div className="pl-row">
+                    <Button variant="secondary" onClick={() => draft.useTheirs(field)}>
+                      Use theirs<span className="pl-hidden"> for the {WORDS[field]}</span>
+                    </Button>
+                    <Button variant="secondary" onClick={() => draft.rebase(field, draft.value(field))}>
+                      Keep mine<span className="pl-hidden"> for the {WORDS[field]}</span>
+                    </Button>
+                  </div>
+                </Banner>
+              ),
+            )}
+            {aside !== undefined && (
+              <Banner tone="progress" title="Your text was set aside.">
+                <TextArea label="Your text" readOnly rows={8} value={aside} />
+                <div className="pl-row dc-gap">
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      draft.rebase('body', aside);
+                      setAside(undefined);
+                    }}
+                  >
+                    Bring my text back
+                  </Button>
+                  <Button variant="quiet" onClick={() => setAside(undefined)}>
+                    Throw it away
+                  </Button>
+                </div>
+              </Banner>
+            )}
+          </>
+        }
+        actions={
+          <>
+            <Button type="submit" busy={busy === 'save'} disabled={conflicted || archived || busy !== undefined}>
+              Save
+            </Button>
+            <Button
+              variant="secondary"
+              busy={busy === 'suggest'}
+              disabled={!onlyText || conflicted || archived || busy !== undefined}
+              onClick={() => void suggest()}
+              aria-describedby="suggest-help"
+              title="Leaves the change for someone to accept. Works when you changed only the text."
+            >
+              Suggest changes
+            </Button>
+            <LinkButton variant="quiet" href={href}>
+              Close
+            </LinkButton>
+          </>
+        }
+        menu={
+          dirty && (
+            <Button variant="quiet" onClick={() => leave(href)}>
+              Discard changes
+            </Button>
+          )
+        }
       />
-      <div className="pl-row">
-        <Button type="submit" busy={busy === 'save'} disabled={conflicted || archived || busy !== undefined}>
-          Save
-        </Button>
-        <Button
-          variant="secondary"
-          busy={busy === 'suggest'}
-          disabled={!onlyText || conflicted || archived || busy !== undefined}
-          onClick={() => void suggest()}
-          aria-describedby="suggest-help"
-        >
-          Suggest changes
-        </Button>
-        <LinkButton variant="quiet" href={href}>
-          Close
-        </LinkButton>
-        {dirty && (
-          <Button variant="quiet" onClick={() => leave(href)}>
-            Discard changes
-          </Button>
-        )}
-      </div>
-      <p id="suggest-help" className="pl-muted">
+      <p id="suggest-help" className="pl-hidden">
         Save changes the page now. Suggest changes leaves it for someone to accept, and works when you changed only the text.
       </p>
     </form>

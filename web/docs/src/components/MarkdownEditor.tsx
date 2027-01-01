@@ -1,29 +1,29 @@
 /** The text of a page: written as it is shown, or as the Markdown that is stored. */
-import { useState } from 'react';
-import { Tabs, TextArea } from '@polder/ui';
+import type { ReactNode } from 'react';
+import { TextArea } from '@polder/ui';
 import { MAX_BODY } from '../data';
 import { RichText } from './RichText';
 
-export function MarkdownEditor({ value, onChange }: {
+export function MarkdownEditor({ value, onChange, source, actions, children, autoFocus }: {
   value: string;
   onChange: (value: string) => void;
+  /** Shows the Markdown. */
+  source: boolean;
+  actions?: ReactNode;
+  /** Above the text, such as the title. */
+  children?: ReactNode;
+  autoFocus?: boolean;
 }) {
-  const [tab, setTab] = useState('Write');
   const tooLong = value.length > MAX_BODY ? 'This text is too long to save.' : undefined;
 
-  return (
-    <Tabs label="Text" items={['Write', 'Markdown']} value={tab} onChange={setTab}>
-      {tab === 'Write' ? (
-        <div className="pl-stack">
-          <RichText label="Text" value={value} onChange={onChange} />
-          {tooLong && (
-            <p className="dc-too-long" role="alert">
-              {tooLong}
-            </p>
-          )}
+  if (source) {
+    return (
+      <>
+        <div className="dc-bar">
+          <div className="dc-bar__actions">{actions}</div>
         </div>
-      ) : (
-        <div className="dc-editor">
+        {children}
+        <div className="dc-source">
           <TextArea
             label="Text"
             hint="Markdown."
@@ -34,7 +34,19 @@ export function MarkdownEditor({ value, onChange }: {
             maxLength={MAX_BODY}
           />
         </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <RichText label="Text" value={value} onChange={onChange} actions={actions} autoFocus={autoFocus}>
+        {children}
+      </RichText>
+      {tooLong && (
+        <p className="dc-too-long" role="alert">
+          {tooLong}
+        </p>
       )}
-    </Tabs>
+    </>
   );
 }

@@ -13,3 +13,14 @@ afterEach(() => {
   document.querySelector('meta[name="polder-base"]')?.remove();
   window.history.replaceState(null, '', '/');
 });
+
+// jsdom has no layout, and the editor measures where the cursor is.
+if (typeof Range !== 'undefined') {
+  const none = () => [] as unknown as DOMRectList;
+  const zero = () => ({ top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
+  Range.prototype.getClientRects ??= none;
+  Range.prototype.getBoundingClientRect ??= zero;
+  (Text.prototype as unknown as Range).getClientRects ??= none;
+  (Text.prototype as unknown as Range).getBoundingClientRect ??= zero;
+  document.elementFromPoint ??= () => null;
+}

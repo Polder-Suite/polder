@@ -15,7 +15,10 @@ const show = () =>
   );
 const field = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Text' });
 /** The tests type in the Markdown. The editor that shows the text has its own tests. */
-const markdown = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole('tab', { name: 'Markdown' }));
+const markdown = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: 'More' }));
+  await user.click(screen.getByRole('button', { name: 'Edit as Markdown' }));
+};
 const BASE = 'one\n\ntwo\n\nthree\n';
 const KEY = 'polder-docs.draft.noor.pag_1';
 
@@ -91,7 +94,9 @@ describe('Editing a page', () => {
     const first = show();
     await markdown(user);
     await replace(user, 'two', 'kept');
+    await user.click(screen.getByRole('button', { name: 'Page settings' }));
     await user.type(screen.getByLabelText('Note about this change'), 'Why');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
     first.unmount();
 
     show();
@@ -137,5 +142,30 @@ describe('Editing a page', () => {
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
     expect(writes(calls)[0]!.body).toEqual({ edits: [{ find: 'two\n', replace: 'better\n' }], revision: 1 });
     expect(writes(calls)[0]!.headers['Idempotency-Key']).toBeTruthy();
+  });
+
+  it('keeps the title and the settings with the page', async () => {
+    const user = userEvent.setup();
+    const calls = mockDocs({
+      'GET /v1/pages/pag_1': found(page({ title: 'Old', body: BASE, sections: [] })),
+      'PATCH /v1/pages/pag_1': found(page({ revision: 2 })),
+    });
+    show();
+    const title = await screen.findByRole('textbox', { name: 'Title' });
+    await user.clear(title);
+    // Enter goes on to the text and does not save.
+    await user.type(title, 'New{Enter}');
+    expect(writes(calls)).toHaveLength(0);
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Text' }));
+    await user.click(screen.getByRole('button', { name: 'Page settings' }));
+    await user.type(screen.getByLabelText('Services'), 'checkout');
+    // Enter closes the settings and does not save either.
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(writes(calls)).toHaveLength(0);
+    await user.click(title);
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() => expect(writes(calls).length).toBeGreaterThan(0));
+    expect(writes(calls)[0]!.body).toMatchObject({ title: 'New', services: ['checkout'] });
   });
 });
