@@ -26,6 +26,7 @@ Someone who has learned one Polder API can guess the others.
 | Actions | A change with consequences gets its own call, such as `POST /alerts/{id}/acknowledge`, instead of a changed status field. |
 | Retries | Every `POST` accepts an `Idempotency-Key`. The same key within 24 hours returns the first answer again. |
 | Time | RFC 3339 in UTC. Schedules also store a time zone such as `Europe/Amsterdam`, so shifts survive the clock change. |
+| Text | A name has 1 to 100 characters, an email at most 254. Longer text that someone sends is refused with a 400. An incoming alert or the import of a source is never refused for that: what is too long is cut. |
 | Limits | A 429 answer includes `Retry-After`. Incoming alerts have their own limit, so a busy script cannot block them. |
 | Versions | New fields can appear in `v1` at any time. Anything that breaks existing clients goes into `v2`. |
 | Organisation | The token decides which organisation you are in. It never appears in the URL. |

@@ -60,6 +60,13 @@ macro_rules! text_value {
             }
         }
 
+        /// Like the text itself, because error messages quote with it.
+        impl $(<const $max: usize>)? fmt::Debug for $name $(<$max>)? {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Debug::fmt(&self.0, f)
+            }
+        }
+
         impl $(<const $max: usize>)? AsRef<str> for $name $(<$max>)? {
             fn as_ref(&self) -> &str {
                 &self.0
@@ -70,7 +77,7 @@ macro_rules! text_value {
 
 /// What people and links call something. Keys become part of paths and commands, so
 /// their form is strict.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, sqlx::Type)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct Key(String);
@@ -96,7 +103,7 @@ impl Key {
 
 /// The name of a person, team, schedule and so on: 1 to 100 characters, without spaces
 /// around it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, sqlx::Type)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct Name(String);
@@ -131,7 +138,7 @@ impl Name {
 
 /// An email address. Only a message that arrives proves that one works, so this refuses
 /// no more than what can never be one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, sqlx::Type)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct Email(String);
@@ -171,7 +178,7 @@ impl Email {
 
 /// Text with something in it, of at most `MAX` characters and without spaces around it.
 /// Give each use its own name, such as `type Title = Text<200>`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, sqlx::Type)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct Text<const MAX: usize>(String);
@@ -200,7 +207,7 @@ impl<const MAX: usize> Text<MAX> {
 
 /// Text that may be empty and is kept exactly as it was sent, such as a description in
 /// Markdown, of at most `MAX` characters.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, sqlx::Type)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, Serialize, sqlx::Type)]
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct FreeText<const MAX: usize>(String);
@@ -245,6 +252,8 @@ mod tests {
         assert!(Name::parse("name", &"é".repeat(100)).is_ok());
         assert!(Name::parse("name", &"é".repeat(101)).is_err());
         assert!(Name::parse("name", " \n").is_err());
+        let name = Name::parse("name", "Noor").unwrap();
+        assert_eq!(format!("{name} {name:?}"), "Noor \"Noor\"");
     }
 
     #[test]

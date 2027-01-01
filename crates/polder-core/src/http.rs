@@ -6,10 +6,7 @@ use axum::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::{
-    domain::{Key, Name},
-    error::ApiError,
-};
+use crate::error::ApiError;
 
 pub struct Body<T>(pub T);
 
@@ -43,17 +40,6 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for Query<T> {
             )),
         }
     }
-}
-
-/// [`Key::parse`] for code that still works with text.
-pub fn check_key(what: &str, key: &str) -> Result<(), ApiError> {
-    Key::parse(what, key)?;
-    Ok(())
-}
-
-/// [`Name::parse`] for code that still works with text.
-pub fn check_name(what: &str, name: &str) -> Result<String, ApiError> {
-    Ok(Name::parse(what, name)?.into_string())
 }
 
 pub fn etag(version: i32) -> [(header::HeaderName, String); 1] {

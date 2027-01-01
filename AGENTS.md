@@ -8,10 +8,10 @@ Polder Suite is a free, open source, self-hostable suite for teams that build an
 - `crates/polder-testing`: helpers for the integration tests of the products.
 - `products/<name>`: one binary and one database per product.
 - `products/suite`: `polder-suite`, one binary that runs every product under one address, Hub at the root and the others under `/on-call`, `/catalog`, `/work` and `/docs`. Each keeps its own database.
-- `products/on-call/src/rotation.rs` and `escalation.rs`: the pure logic. `worker.rs` runs it, `api/` and `tools.rs` expose it.
-- `products/catalog/src/impact.rs`: the pure logic for what breaks if an item breaks. `items.rs` holds the items, and `services.rs` is the view of the services among them.
-- `products/work/src/rank.rs`, `status.rs` and `next.rs`: the pure logic for the order on a board, the status rules and what to pick up next. `api/` and `tools.rs` expose it.
-- `products/docs/src/edits.rs`, `passages.rs` and `tree.rs`: the pure logic for changing part of a text, splitting a page for search and the order of pages. `api/` and `tools.rs` expose it.
+- `products/on-call/src/schedules/rotation.rs` and `policies/escalation.rs`: the pure logic for whose turn it is and who is paged next. `worker.rs` runs it. An event is repaired in `events/domain.rs` instead of refused.
+- `products/catalog/src/relations/domain.rs`: the pure logic for what breaks if an item breaks. `items` holds the items, `services` is the view of the services among them, and `sources` is the import.
+- `products/work/src/items/rank.rs`, `items/next.rs` and `projects/domain.rs`: the pure logic for the order on a board, what to pick up next and the status rules. Every write starts with `begin_change` in `shared.rs`, which takes the lock of the organisation.
+- `products/docs/src/pages/edits.rs`, `pages/tree.rs` and `search/passages.rs`: the pure logic for changing part of a text, the order of pages and splitting a page for search. `pages/actions.rs` is what the API, the tools, revisions and suggestions share.
 - `web/<name>`: the screens of a product. What is built in `web/<name>/dist` is read from disk in a debug build and is part of the binary in a release build.
 - `web/home`: the public homepage, a static page that no product serves. `bun run --filter @polder/home dev` in `web` shows it on port 5180. `.github/workflows/homepage.yml` publishes it to GitHub Pages.
 - `web` uses Bun for packages, scripts and builds. Do not use Node or npm. Run the tests with `bun run test`, not `bun test`.

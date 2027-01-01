@@ -24,8 +24,9 @@ use crate::{
     accounts::{self, MANAGE, Manager},
     audit,
     auth::{self, Actor, ActorKind, NewToken},
+    domain::Name,
     error::ApiError,
-    http::{Body, check_name},
+    http::Body,
     sign_in::SignIn,
     workspaces,
 };
@@ -196,7 +197,8 @@ async fn make(
     // Otherwise a stolen token could make one that lives on after it is revoked.
     actor.require_session("Only a person who is signed in can make a token")?;
     let person = actor.person()?;
-    let name = &check_name("name", &new.name)?;
+    let name = Name::parse("name", &new.name)?;
+    let name = name.as_str();
     let days = days(new.expires_in_days)?;
     let mut names = new.permissions;
     names.sort();
