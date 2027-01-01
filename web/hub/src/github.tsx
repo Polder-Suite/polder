@@ -27,6 +27,8 @@ export function started(): Started {
 export function useGitHub(options: {
   returnTo: string;
   invitation?: string;
+  /** With an invitation, on an installation that has terms. */
+  acceptTerms?: boolean;
   /** For the first account on the server. */
   setup?: { code: string; organisation: string };
   /** When the server turns out to have an account already. */
@@ -45,7 +47,7 @@ export function useGitHub(options: {
   async function start() {
     setBusy(true);
     setError(undefined);
-    const { returnTo: return_to, invitation, setup } = options;
+    const { returnTo: return_to, invitation, setup, acceptTerms: accept_terms } = options;
     const from: Started['from'] = invitation !== undefined ? 'invitation' : setup ? 'setup' : 'page';
     try {
       window.sessionStorage.setItem(STORED, JSON.stringify({ return_to, from }));
@@ -53,7 +55,7 @@ export function useGitHub(options: {
       // Trying again then starts at the products.
     }
     try {
-      browser.go((await api.post<Redirect>('/v1/github/start', { return_to, invitation, setup })).redirect);
+      browser.go((await api.post<Redirect>('/v1/github/start', { return_to, invitation, setup, accept_terms })).redirect);
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'already_set_up' && options.onAlreadySetUp) {
         setBusy(false);

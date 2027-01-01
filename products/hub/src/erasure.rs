@@ -17,6 +17,8 @@ fn organisation<'a>(connection: &'a mut PgConnection, id: &'a str) -> Erasing<'a
                 (SELECT id FROM people WHERE organisation_id = $1)",
             "DELETE FROM blocked_people WHERE person_id IN
                 (SELECT id FROM people WHERE organisation_id = $1)",
+            "DELETE FROM terms_acceptances WHERE person_id IN
+                (SELECT id FROM people WHERE organisation_id = $1)",
         ] {
             sqlx::query(statement)
                 .bind(id)
@@ -33,6 +35,7 @@ fn person<'a>(connection: &'a mut PgConnection, renamed: &'a Renamed) -> Erasing
             "DELETE FROM github_accounts WHERE person_id = $1",
             "DELETE FROM sign_in_codes WHERE person_id = $1",
             "DELETE FROM blocked_people WHERE person_id = $1",
+            "DELETE FROM terms_acceptances WHERE person_id = $1",
         ] {
             sqlx::query(statement)
                 .bind(&renamed.person_id)

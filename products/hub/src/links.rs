@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::Terms;
 use axum::{
     Extension, Json, Router,
     extract::{Path, State},
@@ -303,6 +304,7 @@ fn not_valid(sign_in: &SignIn) -> Result<Response, ApiError> {
 async fn look_up(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
+    Extension(terms): Extension<Arc<Option<Terms>>>,
     headers: HeaderMap,
     Body(Secret { secret }): Body<Secret>,
 ) -> Result<Response, ApiError> {
@@ -314,6 +316,8 @@ async fn look_up(
         "organisation": { "name": link.organisation },
         "person": { "key": link.key, "name": link.name },
         "expires_at": link.expires_at,
+        // To accept before the account is made, or null.
+        "terms": *terms,
     }))
     .into_response())
 }

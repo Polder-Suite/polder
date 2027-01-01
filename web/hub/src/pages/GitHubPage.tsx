@@ -9,14 +9,11 @@ import {
   LoadingState,
   navigate,
   type DoorProps,
-  type Session,
   withBase,
 } from '@polder/ui';
 import { GITHUB_PATH, GitHubButton, started, useGitHub } from '../github';
 import { GoogleButton } from '../google';
-
-/** The body of `POST /v1/github/finish`. */
-type Finished = Session & { return_to: string; is_new: boolean };
+import { NameOrganisation, type Finished, type Needed } from './NameOrganisation';
 
 /** Refusals that trying again does not change. */
 const REFUSED: Record<string, { title: string; text: string }> = {
@@ -38,6 +35,7 @@ const REFUSED: Record<string, { title: string; text: string }> = {
 export function GitHubPage({ product, onDone }: DoorProps) {
   const [was] = useState(started);
   const [failure, setFailure] = useState<{ error?: unknown; denied?: boolean }>();
+  const [needed, setNeeded] = useState<Needed>();
   const retry = useGitHub({ returnTo: was.return_to });
   const once = useRef(false);
 
@@ -53,14 +51,18 @@ export function GitHubPage({ product, onDone }: DoorProps) {
       setFailure({ denied: asked.get('error') === 'access_denied' });
       return;
     }
-    api.post<Finished>('/v1/github/finish', { state, code }).then(
-      ({ return_to: page, is_new: _, ...session }) => {
-        onDone(session);
-        navigate(page, { replace: true });
-      },
+    api.post<Finished | { organisation_needed: Needed }>('/v1/github/finish', { state, code }).then(
+      (answer) => ('organisation_needed' in answer ? setNeeded(answer.organisation_needed) : enter(answer)),
       (error) => setFailure({ error }),
     );
   }, []);
+
+  function enter({ return_to: page, is_new: _, ...session }: Finished) {
+    onDone(session);
+    navigate(page, { replace: true });
+  }
+
+  if (needed) return <NameOrganisation product={product} needed={needed} onMade={enter} />;
 
   if (!failure) {
     return (

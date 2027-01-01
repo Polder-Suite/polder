@@ -24,14 +24,19 @@ use polder_core::{
     people,
     sign_in::{self, Account, SignIn},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use crate::{blocking, organisations};
+use crate::{
+    blocking, organisations,
+    terms::{self, Terms},
+};
 
 /// Keeps these flows apart from signing in to a product.
 const PURPOSE: &str = "github";
+/// Someone new who came back from GitHub and has not named their organisation yet.
+const NAMING: &str = "organisation";
 /// The page of Hub that GitHub sends people back to.
 const RETURN_PATH: &str = "/github";
 const USER_AGENT: &str = "polder-hub";
@@ -42,6 +47,7 @@ pub(crate) fn public_routes() -> Router<PgPool> {
         .route("/setup", get(get_setup))
         .route("/github/start", post(start))
         .route("/github/finish", post(finish))
+        .route("/github/organisation", post(make_organisation))
 }
 
 async fn get_setup(
@@ -72,6 +78,9 @@ struct Start {
     invitation: Option<String>,
     /// For the first account on this server.
     setup: Option<Setup>,
+    /// With an invitation, on an installation that has terms.
+    #[serde(default)]
+    accept_terms: bool,
 }
 
 #[derive(Deserialize)]
@@ -86,8 +95,9 @@ struct Setup {
 /// What a flow is for, kept with it on the server while the browser is at GitHub.
 enum Wanted<'a> {
     SignIn,
-    /// The hash of the secret, because the secret is not kept, like with the link itself.
-    Invitation(&'a str),
+    /// The hash of the secret, because the secret is not kept, like with the link itself,
+    /// and whether the terms were accepted.
+    Invitation(&'a str, bool),
     /// The first account, with the name of its organisation. The setup code was right.
     Setup(&'a str),
 }
@@ -95,7 +105,8 @@ enum Wanted<'a> {
 impl<'a> Wanted<'a> {
     fn read(stored: &'a str) -> Self {
         match stored.split_once(':') {
-            Some(("invitation", hash)) => Self::Invitation(hash),
+            Some(("invitation", hash)) => Self::Invitation(hash, false),
+            Some(("accepted", hash)) => Self::Invitation(hash, true),
             Some(("setup", organisation)) => Self::Setup(organisation),
             _ => Self::SignIn,
         }
@@ -105,6 +116,7 @@ impl<'a> Wanted<'a> {
 async fn start(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
+    Extension(terms): Extension<Arc<Option<Terms>>>,
     headers: HeaderMap,
     Body(asked): Body<Start>,
 ) -> Result<Response, ApiError> {
@@ -112,7 +124,14 @@ async fn start(
     let app = app(&sign_in)?;
     let wanted = match (asked.setup, asked.invitation) {
         (None, None) => String::new(),
-        (None, Some(secret)) => format!("invitation:{}", hex(&auth::hash(&secret))),
+        (None, Some(secret)) => {
+            let what = match (terms.is_some(), asked.accept_terms) {
+                (false, _) => "invitation",
+                (true, true) => "accepted",
+                (true, false) => return Err(terms::not_accepted()),
+            };
+            format!("{what}:{}", hex(&auth::hash(&secret)))
+        }
         (Some(setup), None) => {
             if !sign_in.setup_needed(&pool).await? {
                 return Err(already_set_up());
@@ -179,6 +198,7 @@ struct Finish {
 async fn finish(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
+    Extension(terms): Extension<Arc<Option<Terms>>>,
     headers: HeaderMap,
     Body(asked): Body<Finish>,
 ) -> Result<Response, ApiError> {
@@ -192,21 +212,129 @@ async fn finish(
     // Before the database is locked, because GitHub can be slow.
     let who = who_is(app, &redirect_uri, &flow.verifier, &asked.code).await?;
     let wanted = Wanted::read(&flow.nonce);
-    let (actor, secret, is_new) = sign_in_as(&pool, &sign_in, &who, wanted).await?;
+    match sign_in_as(&pool, &sign_in, terms.as_ref().as_ref(), &who, wanted).await? {
+        SignedIn::As {
+            actor,
+            secret,
+            is_new,
+        } => {
+            let page = flow.return_to;
+            signed_in(&pool, &sign_in, &headers, page, actor, &secret, is_new).await
+        }
+        SignedIn::Nobody { suggested_name } => {
+            let body = json!({ "suggested_name": suggested_name, "terms": *terms });
+            ask_for_organisation(&pool, &sign_in, &headers, who, flow.return_to, body).await
+        }
+    }
+}
+
+/// The answer with a new session.
+async fn signed_in(
+    pool: &PgPool,
+    sign_in: &SignIn,
+    headers: &HeaderMap,
+    return_to: String,
+    actor: Actor,
+    secret: &str,
+    is_new: bool,
+) -> Result<Response, ApiError> {
     // Only now, so that a sign-in that is refused leaves the session alone.
     sign_in
-        .end_session(&mut *pool.acquire().await?, &headers)
+        .end_session(&mut *pool.acquire().await?, headers)
         .await?;
-    let mut body = sign_in::session_body(&pool, &sign_in, &actor).await?;
-    body["return_to"] = json!(flow.return_to);
+    let mut body = sign_in::session_body(pool, sign_in, &actor).await?;
+    body["return_to"] = json!(return_to);
     body["is_new"] = json!(is_new);
     let mut response = Json(body).into_response();
-    sign_in.add_session_cookie(&mut response, &secret)?;
+    sign_in.add_session_cookie(&mut response, secret)?;
     Ok(response)
 }
 
-/// Someone at GitHub. Only the id says who.
+/// Keeps who GitHub said this is, for this browser and for a short while, until the
+/// organisation has a name. Nothing else is made before that.
+async fn ask_for_organisation(
+    pool: &PgPool,
+    sign_in: &SignIn,
+    headers: &HeaderMap,
+    who: Who,
+    return_to: String,
+    mut needed: Value,
+) -> Result<Response, ApiError> {
+    let flow = Flow {
+        return_to,
+        verifier: String::new(),
+        nonce: serde_json::to_string(&who).map_err(|_| unavailable("the answer cannot be kept"))?,
+    };
+    let state = auth::new_secret()?;
+    let cookie = flow.save(pool, sign_in, headers, NAMING, &state).await?;
+    needed["state"] = json!(state);
+    let body = Json(json!({ "organisation_needed": needed }));
+    Ok(([(header::SET_COOKIE, cookie)], body).into_response())
+}
+
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MakeOrganisation {
+    /// From the answer of `finish`.
+    state: String,
+    organisation: String,
+    /// On an installation that has terms.
+    #[serde(default)]
+    accept_terms: bool,
+}
+
+/// Makes the organisation of someone new, with the name they chose, and signs them in.
+async fn make_organisation(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    Extension(terms): Extension<Arc<Option<Terms>>>,
+    headers: HeaderMap,
+    Body(asked): Body<MakeOrganisation>,
+) -> Result<Response, ApiError> {
+    sign_in.check_same_origin(&headers)?;
+    if terms.is_some() && !asked.accept_terms {
+        return Err(terms::not_accepted());
+    }
+    // Before the flow is used up, so that a wrong name can be corrected.
+    let name = check_name("organisation", &asked.organisation)?;
+    let flow = match Flow::take(&pool, &sign_in, &headers, NAMING, &asked.state).await? {
+        Ok(flow) => flow,
+        Err(refusal) => return Ok(refusal),
+    };
+    let who: Who =
+        serde_json::from_str(&flow.nonce).map_err(|_| ApiError::internal("cannot read a flow"))?;
+    let mut transaction = pool.begin().await?;
+    organisations::lock_accounts(&mut transaction).await?;
+    // They can have got an account in the meantime, such as in another tab.
+    let (actor, secret, is_new) = match organisations::last_used(&mut transaction, who.id).await? {
+        Some(person_id) => {
+            let (actor, secret) =
+                organisations::enter(&mut transaction, &sign_in, &person_id).await?;
+            (actor, secret, false)
+        }
+        None => match new_organisation(&mut transaction, &sign_in, &who, name).await {
+            Ok((actor, secret)) => {
+                if let (Some(terms), Some(key)) = (terms.as_ref(), &actor.person_key) {
+                    terms::record(&mut transaction, terms, &actor.organisation_id, key).await?;
+                }
+                (actor, secret, true)
+            }
+            Err(error) if error.code == "name_taken" => {
+                // Kept again, to try another name.
+                flow.save(&pool, &sign_in, &headers, NAMING, &asked.state)
+                    .await?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        },
+    };
+    transaction.commit().await?;
+    let page = flow.return_to;
+    signed_in(&pool, &sign_in, &headers, page, actor, &secret, is_new).await
+}
+
+/// Someone at GitHub. Only the id says who.
+#[derive(Deserialize, Serialize)]
 struct Who {
     id: i64,
     login: String,
@@ -326,13 +454,24 @@ fn already_set_up() -> ApiError {
     )
 }
 
-/// A new session, and whether the account is new.
+enum SignedIn {
+    /// A new session, and whether the account is new.
+    As {
+        actor: Actor,
+        secret: String,
+        is_new: bool,
+    },
+    /// Someone without an account, who may make an organisation.
+    Nobody { suggested_name: String },
+}
+
 async fn sign_in_as(
     pool: &PgPool,
     sign_in: &SignIn,
+    terms: Option<&Terms>,
     who: &Who,
     wanted: Wanted<'_>,
-) -> Result<(Actor, String, bool), ApiError> {
+) -> Result<SignedIn, ApiError> {
     let mut transaction = pool.begin().await?;
     // Of two sign-ins of one new person, the second waits here and finds them.
     organisations::lock_accounts(&mut transaction).await?;
@@ -346,7 +485,7 @@ async fn sign_in_as(
             let (actor, secret) = set_up(&mut transaction, sign_in, who, organisation).await?;
             (actor, secret, true)
         }
-        Wanted::Invitation(hash) => {
+        Wanted::Invitation(hash, accepted) => {
             let invited = find_invitation(&mut transaction, hash)
                 .await?
                 .ok_or_else(not_valid)?;
@@ -367,8 +506,16 @@ async fn sign_in_as(
                     (actor, secret, false)
                 }
                 None => {
+                    if terms.is_some() && !accepted {
+                        return Err(terms::not_accepted());
+                    }
+                    let (organisation_id, key) =
+                        (invited.organisation_id.clone(), invited.key.clone());
                     let (actor, secret) =
                         join(&mut transaction, sign_in, who, invited, hash).await?;
+                    if let Some(terms) = terms {
+                        terms::record(&mut transaction, terms, &organisation_id, &key).await?;
+                    }
                     (actor, secret, true)
                 }
             }
@@ -380,13 +527,19 @@ async fn sign_in_as(
                 (actor, secret, false)
             }
             None => {
-                let (actor, secret) = new_organisation(&mut transaction, sign_in, who).await?;
-                (actor, secret, true)
+                check_sign_up(sign_in)?;
+                let suggested_name = free_name(&mut transaction, &short_login(who)).await?;
+                transaction.commit().await?;
+                return Ok(SignedIn::Nobody { suggested_name });
             }
         },
     };
     transaction.commit().await?;
-    Ok((actor, secret, is_new))
+    Ok(SignedIn::As {
+        actor,
+        secret,
+        is_new,
+    })
 }
 
 async fn link(connection: &mut PgConnection, who: &Who, actor: &Actor) -> Result<(), ApiError> {
@@ -490,33 +643,49 @@ async fn join(
     Ok((actor, secret))
 }
 
-/// A new person with an organisation of their own, named after their login.
+// Not limited here: GitHub already limits who gets this far.
+fn check_sign_up(sign_in: &SignIn) -> Result<(), ApiError> {
+    if sign_in.is_sign_up_allowed() {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(
+        "sign_up_closed",
+        "Making a new organisation is not possible on this Hub",
+        "Ask someone who has an account to invite you",
+    ))
+}
+
+/// The login, short enough to be the name of a person or organisation.
+fn short_login(who: &Who) -> String {
+    who.login.trim().chars().take(90).collect()
+}
+
+/// A new person with an organisation of their own.
 async fn new_organisation(
     connection: &mut PgConnection,
     sign_in: &SignIn,
     who: &Who,
+    organisation: &str,
 ) -> Result<(Actor, String), ApiError> {
-    // Not limited here: GitHub already limits who gets this far.
-    if !sign_in.is_sign_up_allowed() {
-        return Err(ApiError::forbidden(
-            "sign_up_closed",
-            "Making a new organisation is not possible on this Hub",
-            "Ask someone who has an account to invite you",
-        ));
-    }
-    // Of two with one name, the second waits here and gets a number.
+    check_sign_up(sign_in)?;
+    // Of two with one name, the second waits here and is refused.
     sqlx::query("LOCK TABLE organisations IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *connection)
         .await?;
-    let login: String = who.login.trim().chars().take(90).collect();
-    let organisation = free_name(connection, &login).await?;
-    let organisation_id = people::ensure_organisation(connection, &organisation).await?;
+    if is_name_taken(connection, organisation).await? {
+        return Err(ApiError::conflict(
+            "name_taken",
+            "There is an organisation with this name already",
+            "Choose another name, or ask someone there to invite you",
+        ));
+    }
+    let organisation_id = people::ensure_organisation(connection, organisation).await?;
     add_administrator(
         connection,
         sign_in,
         who,
         &organisation_id,
-        &organisation,
+        organisation,
         "signup.done",
     )
     .await
@@ -561,7 +730,7 @@ async fn add_administrator(
     organisation: &str,
     action: &str,
 ) -> Result<(Actor, String), ApiError> {
-    let login: String = who.login.trim().chars().take(90).collect();
+    let login = short_login(who);
     let name = who.name.as_deref().map(str::trim).unwrap_or_default();
     let name: String = if name.is_empty() { &login } else { name }
         .chars()
@@ -603,19 +772,23 @@ async fn add_administrator(
     Ok((actor, secret))
 }
 
+async fn is_name_taken(connection: &mut PgConnection, name: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM organisations WHERE lower(btrim(name)) = lower($1))",
+    )
+    .bind(name)
+    .fetch_one(connection)
+    .await
+}
+
+/// A name that is not taken, to suggest.
 async fn free_name(connection: &mut PgConnection, wanted: &str) -> Result<String, ApiError> {
     for number in 1..10_000 {
         let name = match number {
             1 => wanted.to_owned(),
             _ => format!("{wanted} {number}"),
         };
-        let is_taken: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM organisations WHERE lower(btrim(name)) = lower($1))",
-        )
-        .bind(&name)
-        .fetch_one(&mut *connection)
-        .await?;
-        if !is_taken {
+        if !is_name_taken(connection, &name).await? {
             return Ok(name);
         }
     }

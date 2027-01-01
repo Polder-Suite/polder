@@ -347,10 +347,28 @@ impl Browser {
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     }
 
-    /// Continues with GitHub. Someone new gets an organisation with their login as its name,
+    /// Continues with GitHub. Someone new keeps the suggested name for their organisation,
     /// where Hub allows that.
     pub async fn sign_up(&self, hub: &Server, login: &str) -> Answer {
-        self.github(hub, id_of(login), login, json!({})).await
+        self.sign_up_as(hub, id_of(login), login, json!({})).await
+    }
+
+    /// As [`Browser::github`], and then as [`Browser::sign_up`] when the form comes.
+    pub async fn sign_up_as(&self, hub: &Server, id: i64, login: &str, start: Value) -> Answer {
+        let answer = self.github(hub, id, login, start).await;
+        let needed = &answer.body["organisation_needed"];
+        if needed.is_null() {
+            return answer;
+        }
+        let name = needed["suggested_name"].as_str().unwrap();
+        self.name_organisation(hub, needed, name).await
+    }
+
+    /// Sends the form that someone new gets.
+    pub async fn name_organisation(&self, hub: &Server, needed: &Value, name: &str) -> Answer {
+        let body = json!({ "state": needed["state"], "organisation": name });
+        self.send(hub, "POST", "/v1/github/organisation", body)
+            .await
     }
 
     /// Accepts an invitation.

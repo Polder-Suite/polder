@@ -13,12 +13,13 @@ mod oauth;
 mod organisations;
 mod products;
 mod roles;
+mod terms;
 mod workspaces;
 
 use std::sync::Arc;
 
 use axum::{
-    Router,
+    Extension, Router,
     routing::{get, post, put},
 };
 use polder_core::{
@@ -27,6 +28,8 @@ use polder_core::{
 };
 use rust_embed::RustEmbed;
 use sqlx::PgPool;
+
+pub use terms::Terms;
 
 /// Read from disk in a debug build, and part of the program in a release build.
 #[derive(RustEmbed)]
@@ -49,6 +52,12 @@ pub const PRODUCT: Product = Product {
 };
 
 pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
+    let terms = Terms::from_lookup(|name| std::env::var(name).ok());
+    router_with(pool, sign_in, terms)
+}
+
+/// [`router`], with these terms to accept instead of those of the environment.
+pub fn router_with(pool: PgPool, sign_in: Arc<SignIn>, terms: Option<Terms>) -> Router {
     let api = Router::new()
         .route("/products", get(products::list))
         .route("/oauth/authorize", put(oauth::authorize))
@@ -66,7 +75,8 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
         .route("/oauth/token", post(oauth::token))
         .route("/oauth/keys", get(oauth::keys))
         .merge(links::public_routes())
-        .merge(github::public_routes());
+        .merge(github::public_routes())
+        .layer(Extension(Arc::new(terms)));
     let outside = Router::new().route("/.well-known/openid-configuration", get(oauth::discover));
     server::base(pool, sign_in, api, public, outside)
 }

@@ -36,6 +36,7 @@ async fn an_invitation_makes_an_account_once(pool: PgPool) {
         "organisation": { "name": "acme" },
         "person": { "key": "eva", "name": "eva" },
         "expires_at": made.body["expires_at"],
+        "terms": null,
     });
     assert_eq!(shown.body, expected);
 

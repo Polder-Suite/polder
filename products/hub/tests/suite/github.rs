@@ -40,7 +40,7 @@ async fn someone_new_gets_a_organisation_and_opens_a_product(pool: PgPool) {
         json!({ "needed": false, "sign_up": true, "github": true })
     );
     let start = json!({ "return_to": "/authorize?client_id=work" });
-    let answer = noor.github(&hub, 1, "Noor-Dev", start).await;
+    let answer = noor.sign_up_as(&hub, 1, "Noor-Dev", start).await;
     let body = assert_ok(&answer);
     assert_eq!(body["is_new"], true);
     assert_eq!(body["return_to"], "/authorize?client_id=work");
@@ -59,9 +59,13 @@ async fn someone_new_gets_a_organisation_and_opens_a_product(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn only_the_id_says_who_someone_is(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
-    Browser::default().github(&hub, 1, "noor", json!({})).await;
+    Browser::default()
+        .sign_up_as(&hub, 1, "noor", json!({}))
+        .await;
     for login in ["noor", "renamed"] {
-        let answer = Browser::default().github(&hub, 1, login, json!({})).await;
+        let answer = Browser::default()
+            .sign_up_as(&hub, 1, login, json!({}))
+            .await;
         let body = assert_ok(&answer);
         assert_eq!(body["is_new"], false);
         assert_eq!(body["person"]["key"], "noor");
@@ -69,7 +73,9 @@ async fn only_the_id_says_who_someone_is(pool: PgPool) {
     }
     assert_eq!(count(&hub).await, "1 1 1 1");
     // Somebody else took the old login.
-    let answer = Browser::default().github(&hub, 2, "Noor", json!({})).await;
+    let answer = Browser::default()
+        .sign_up_as(&hub, 2, "Noor", json!({}))
+        .await;
     let body = assert_ok(&answer);
     assert_eq!(body["is_new"], true);
     assert_eq!(body["organisation"]["name"], "Noor 2");
@@ -77,37 +83,58 @@ async fn only_the_id_says_who_someone_is(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn finishes_at_the_same_time_make_no_duplicates(pool: PgPool) {
+async fn forms_sent_at_the_same_time_make_no_duplicates(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
-    // One new person twice, then two people with one login.
-    for ids in [[1, 1], [2, 3]] {
+    // One new person twice, then two people with one name.
+    for (ids, both_in) in [([1, 1], true), ([2, 3], false)] {
         let login = format!("noor{}", ids[0]);
         let (first, second) = (Browser::default(), Browser::default());
         let (a, b) = tokio::join!(
             first.github(&hub, ids[0], &login, json!({})),
             second.github(&hub, ids[1], &login, json!({})),
         );
-        assert_ok(&a);
-        assert_ok(&b);
+        let (a, b) = tokio::join!(
+            first.name_organisation(&hub, &assert_ok(&a)["organisation_needed"], &login),
+            second.name_organisation(&hub, &assert_ok(&b)["organisation_needed"], &login),
+        );
+        match both_in {
+            true => {
+                assert_ok(&a);
+                assert_ok(&b);
+            }
+            false => {
+                let (made, refused) = if a.status == StatusCode::OK {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                assert_ok(&made);
+                assert_code(&refused, "name_taken");
+            }
+        }
     }
-    assert_eq!(count(&hub).await, "3 3 3 3");
+    assert_eq!(count(&hub).await, "2 2 2 2");
 }
 
 #[sqlx::test(migrations = false)]
 async fn blocked_and_closed_get_nothing(pool: PgPool) {
     let mut hub = Server::open_hub(&pool).await;
-    Browser::default().github(&hub, 1, "noor", json!({})).await;
+    Browser::default()
+        .sign_up_as(&hub, 1, "noor", json!({}))
+        .await;
     hub.sql("INSERT INTO blocked_people (person_id) SELECT id FROM people")
         .await;
     let theirs = Browser::default();
-    let answer = theirs.github(&hub, 1, "noor", json!({})).await;
+    let answer = theirs.sign_up_as(&hub, 1, "noor", json!({})).await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
     assert_code(&answer, "no_access");
     assert!(!theirs.is_in(&hub).await);
 
     // The same settings, with sign-up closed.
     hub.close_sign_up().await;
-    let answer = Browser::default().github(&hub, 2, "eva", json!({})).await;
+    let answer = Browser::default()
+        .sign_up_as(&hub, 2, "eva", json!({}))
+        .await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
     assert_code(&answer, "sign_up_closed");
     assert_eq!(count(&hub).await, "1 1 1 1");
@@ -117,7 +144,7 @@ async fn blocked_and_closed_get_nothing(pool: PgPool) {
 async fn an_invitation_joins_once_with_its_permissions(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
-    noor.github(&hub, 1, "noor", json!({})).await;
+    noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     let secret = noor.invitation(&hub, "eva", "member").await;
 
     let eva = Browser::default();
@@ -140,20 +167,22 @@ async fn an_invitation_joins_once_with_its_permissions(pool: PgPool) {
 async fn signing_in_again_replaces_the_session_of_this_browser(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
-    noor.github(&hub, 1, "noor", json!({})).await;
+    noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     let open = "SELECT count(*)::text FROM tokens WHERE is_session AND revoked_at IS NULL";
     assert_eq!(hub.text(open).await, "1");
     // Another browser keeps its own.
-    Browser::default().github(&hub, 1, "noor", json!({})).await;
+    Browser::default()
+        .sign_up_as(&hub, 1, "noor", json!({}))
+        .await;
     assert_eq!(hub.text(open).await, "2");
 
-    assert_ok(&noor.github(&hub, 1, "noor", json!({})).await);
+    assert_ok(&noor.sign_up_as(&hub, 1, "noor", json!({})).await);
     assert_eq!(hub.text(open).await, "2");
     assert!(noor.is_in(&hub).await);
 
     // A sign-in that is refused leaves it.
     hub.github.set_down(true);
-    let answer = noor.github(&hub, 1, "noor", json!({})).await;
+    let answer = noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     assert_code(&answer, "github_unavailable");
     assert!(noor.is_in(&hub).await);
 }
@@ -162,7 +191,7 @@ async fn signing_in_again_replaces_the_session_of_this_browser(pool: PgPool) {
 async fn an_expired_invitation_makes_nothing(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
-    noor.github(&hub, 1, "noor", json!({})).await;
+    noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     let secret = noor.invitation(&hub, "eva", "member").await;
     hub.sql("UPDATE sign_in_links SET expires_at = now() - interval '1 second'")
         .await;
@@ -176,14 +205,14 @@ async fn someone_with_an_account_accepts_and_switches_between_organisations(pool
     let hub = Server::open_hub(&pool).await;
     let work = Server::product(&pool, &WORK, 4001, &hub).await;
     let noor = Browser::default();
-    noor.github(&hub, 1, "noor", json!({})).await;
+    noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     let sam = Browser::default();
-    sam.github(&hub, 3, "sam", json!({})).await;
+    sam.sign_up_as(&hub, 3, "sam", json!({})).await;
     let secret = noor.invitation(&hub, "sam-too", "member").await;
 
     // Signed in already, in an organisation of their own.
     let start = json!({ "invitation": secret });
-    let answer = sam.github(&hub, 3, "sam", start).await;
+    let answer = sam.sign_up_as(&hub, 3, "sam", start).await;
     let body = assert_ok(&answer);
     assert_eq!(body["organisation"]["name"], "noor");
     assert_eq!(body["person"]["key"], "sam-too");
@@ -196,7 +225,7 @@ async fn someone_with_an_account_accepts_and_switches_between_organisations(pool
     assert_eq!(organisations, names("noor"));
     // Signing in goes to the organisation that was used last.
     let again = Browser::default();
-    let answer = again.github(&hub, 3, "sam", json!({})).await;
+    let answer = again.sign_up_as(&hub, 3, "sam", json!({})).await;
     assert_eq!(assert_ok(&answer)["organisation"]["name"], "noor");
 
     let body = json!({ "organisation": "sam" });
@@ -215,7 +244,9 @@ async fn someone_with_an_account_accepts_and_switches_between_organisations(pool
     assert_eq!(after, before, "the old session ends");
     let answer = sam.sign_in(&work, &hub).await;
     assert_eq!(answer.body["session"]["organisation"]["name"], "sam");
-    let answer = Browser::default().github(&hub, 3, "sam", json!({})).await;
+    let answer = Browser::default()
+        .sign_up_as(&hub, 3, "sam", json!({}))
+        .await;
     assert_eq!(assert_ok(&answer)["organisation"]["name"], "sam");
 
     // Only to your own, and not to one that blocked you.
@@ -237,7 +268,7 @@ async fn someone_with_an_account_accepts_and_switches_between_organisations(pool
 async fn nobody_gets_a_second_account_in_a_organisation(pool: PgPool) {
     let hub = Server::open_hub(&pool).await;
     let noor = Browser::default();
-    noor.github(&hub, 1, "noor", json!({})).await;
+    noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     let eva = noor.invite(&hub, "eva", "member").await;
     let secret = noor.invitation(&hub, "other", "admin").await;
 
@@ -294,7 +325,7 @@ async fn github_that_refuses_or_is_down_makes_nothing(pool: PgPool) {
     assert_code(&refused, "github_refused");
 
     hub.github.set_down(true);
-    let down = noor.github(&hub, 1, "noor", json!({})).await;
+    let down = noor.sign_up_as(&hub, 1, "noor", json!({})).await;
     assert_eq!(down.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_code(&down, "github_unavailable");
     for answer in [refused, down] {

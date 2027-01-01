@@ -200,7 +200,13 @@ fn run_product(name: &str, arguments: &[String]) -> Result<()> {
         command.env(variable, value);
     }
     if name == "hub" {
-        for variable in ["OPEN_SIGN_UP", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] {
+        for variable in [
+            "OPEN_SIGN_UP",
+            "GITHUB_CLIENT_ID",
+            "GITHUB_CLIENT_SECRET",
+            "TERMS_URL",
+            "PRIVACY_URL",
+        ] {
             if let Ok(value) = std::env::var(format!("HUB_{variable}")) {
                 command.env(variable, value);
             }
@@ -246,7 +252,13 @@ fn suite_variables(lookup: impl Fn(&str) -> Option<String>) -> Result<Vec<(Strin
         let name = product.name.to_uppercase().replace('-', "_");
         variables.push((format!("{name}_DATABASE_URL"), database));
     }
-    for name in ["OPEN_SIGN_UP", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] {
+    for name in [
+        "OPEN_SIGN_UP",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "TERMS_URL",
+        "PRIVACY_URL",
+    ] {
         if let Some(value) = lookup(&format!("HUB_{name}")) {
             variables.push((name.to_owned(), value));
         }

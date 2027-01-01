@@ -66,6 +66,7 @@ The log shows the setup code for the first account. For others than yourself, pu
 | `PUBLIC_URL` | Required. The address in the browser: a scheme and a host, without a path. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Required. |
 | `OPEN_SIGN_UP` | `true` lets anybody make an organisation. |
+| `TERMS_URL`, `PRIVACY_URL` | Your terms of service and privacy statement, if you run this for others. With both set, a new account needs them accepted. |
 | `LISTEN_ADDR` | The image uses `0.0.0.0:4100`. |
 | `HUB_DATABASE_URL`, `ON_CALL_DATABASE_URL`, `CATALOG_DATABASE_URL`, `WORK_DATABASE_URL`, `DOCS_DATABASE_URL` | Use this database for that product instead. |
 

@@ -18,6 +18,7 @@ mod secret;
 mod setup;
 mod sign_in;
 mod site;
+mod terms;
 mod theme;
 mod upgrade;
 mod workspaces;

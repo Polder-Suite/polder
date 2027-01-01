@@ -152,3 +152,14 @@ async fn deleting_an_account_reaches_only_the_one_who_asks(pool: PgPool) {
     let people = noor.get(&hub, "/v1/people").await;
     assert_eq!(people["items"][1]["key"], "noor", "{people}");
 }
+
+#[sqlx::test(migrations = false)]
+async fn naming_an_organisation_needs_to_have_come_back_from_github(pool: PgPool) {
+    let (hub, _work, _noor, eva) = world(&pool).await;
+    // Being signed in is not enough.
+    let body = json!({ "state": "made-up", "organisation": "Globex" });
+    let answer = eva
+        .send(&hub, "POST", "/v1/github/organisation", body)
+        .await;
+    assert_code(&answer, "invalid_request");
+}

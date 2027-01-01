@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
+    fake_github::id_of,
     product::{CATALOG, DOCS, ON_CALL, WORK},
     world::{Browser, Server, assert_code},
 };
@@ -136,7 +137,7 @@ async fn the_same_key_in_two_organisations_is_two_people(pool: PgPool) {
     let (hub, work, noor) = world(&pool).await;
     // Another account at GitHub, with the login that "noor" had before.
     let other = Browser::default();
-    let answer = other.github(&hub, 2, "noor", json!({})).await;
+    let answer = other.sign_up_as(&hub, 2, "noor", json!({})).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     let answer = other.sign_in(&work, &hub).await;
     assert_eq!(answer.body["session"]["person"]["key"], "noor");
@@ -184,4 +185,85 @@ async fn another_organisation_cannot_decide_about_this_one(pool: PgPool) {
     let answer = eva.send(&work, "PUT", &path, body).await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
     assert_eq!(keys(&eva.get(&work, "/v1/people").await), ["eva"]);
+}
+
+/// Comes back from GitHub as someone new, and gets what the form needs.
+async fn without_account(hub: &Server, browser: &Browser, login: &str) -> Value {
+    let answer = browser.github(hub, id_of(login), login, json!({})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    answer.body["organisation_needed"].clone()
+}
+
+async fn count(hub: &Server) -> String {
+    let sql = "SELECT (SELECT count(*) FROM organisations) || ' ' ||
+        (SELECT count(*) FROM people) || ' ' || (SELECT count(*) FROM github_accounts)";
+    hub.text(sql).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn someone_new_names_their_organisation_before_anything_is_made(pool: PgPool) {
+    let (hub, _work, _noor) = world(&pool).await;
+    let eva = Browser::default();
+    let needed = without_account(&hub, &eva, "Eva").await;
+    assert_eq!(needed["suggested_name"], "Eva");
+    assert!(!eva.is_in(&hub).await);
+    assert_eq!(count(&hub).await, "1 1 1");
+
+    // A name that cannot be used can be corrected.
+    for (name, code) in [("  ", "invalid_request"), (" ACME ", "name_taken")] {
+        let answer = eva.name_organisation(&hub, &needed, name).await;
+        assert_code(&answer, code);
+        assert_eq!(count(&hub).await, "1 1 1");
+    }
+
+    let answer = eva.name_organisation(&hub, &needed, " Globex ").await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["organisation"]["name"], "Globex");
+    assert_eq!(answer.body["is_new"], true);
+    assert_eq!(answer.body["return_to"], "/");
+    assert!(eva.is_in(&hub).await);
+    assert_eq!(count(&hub).await, "2 2 2");
+
+    // It works once.
+    let again = eva.name_organisation(&hub, &needed, "Initech").await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{}", again.body);
+    assert_eq!(count(&hub).await, "2 2 2");
+    // And the next time there is no form.
+    let answer = eva.github(&hub, id_of("Eva"), "Eva", json!({})).await;
+    assert_eq!(
+        answer.body["organisation"]["name"], "Globex",
+        "{}",
+        answer.body
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_form_works_only_in_the_browser_that_came_back_and_while_sign_up_is_open(pool: PgPool) {
+    let (mut hub, _work, _noor) = world(&pool).await;
+    let eva = Browser::default();
+    let needed = without_account(&hub, &eva, "eva").await;
+
+    let other = Browser::default();
+    let answer = other.name_organisation(&hub, &needed, "Globex").await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert!(!other.is_in(&hub).await);
+
+    hub.close_sign_up().await;
+    let answer = eva.name_organisation(&hub, &needed, "Globex").await;
+    assert_code(&answer, "sign_up_closed");
+    assert_eq!(count(&hub).await, "1 1 1");
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_forms_of_one_person_make_one_organisation(pool: PgPool) {
+    let (hub, _work, _noor) = world(&pool).await;
+    let eva = Browser::default();
+    let first = without_account(&hub, &eva, "eva").await;
+    let second = without_account(&hub, &eva, "eva").await;
+    let answer = eva.name_organisation(&hub, &first, "Globex").await;
+    assert_eq!(answer.body["is_new"], true, "{}", answer.body);
+    let answer = eva.name_organisation(&hub, &second, "Initech").await;
+    assert_eq!(answer.body["is_new"], false, "{}", answer.body);
+    assert_eq!(answer.body["organisation"]["name"], "Globex");
+    assert_eq!(count(&hub).await, "2 2 2");
 }

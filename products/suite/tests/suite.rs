@@ -103,13 +103,22 @@ impl Browser {
         answer.body
     }
 
-    /// Signs up in Hub with GitHub, which makes an organisation with the login as its name.
+    /// Signs up in Hub with GitHub, and keeps the suggested name for the organisation.
     async fn sign_up(&mut self, router: &Router, github: &GitHub, login: &str) {
         let start = self.ok(router, "POST", "/v1/github/start", json!({})).await;
         let callback = "redirect_uri=https%3A%2F%2Fapp.invalid%2Fgithub&";
         assert!(redirect(&start).contains(callback), "{start}");
         let back = github.approve(&start, id_of(login), login);
-        self.ok(router, "POST", "/v1/github/finish", back).await;
+        let answer = self.ok(router, "POST", "/v1/github/finish", back).await;
+        let needed = &answer["organisation_needed"];
+        if !needed.is_null() {
+            let body = json!({
+                "state": needed["state"],
+                "organisation": needed["suggested_name"],
+            });
+            self.ok(router, "POST", "/v1/github/organisation", body)
+                .await;
+        }
     }
 
     /// From a product to Hub and back, as the screens do it.

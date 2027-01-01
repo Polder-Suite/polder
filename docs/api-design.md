@@ -90,14 +90,15 @@ Calls on Polder Hub:
 | Call | What it does |
 | --- | --- |
 | `GET /v1/setup` | Says whether the setup code is needed (`needed`: sign-up is off and there is no account), whether anybody can sign up (`sign_up`), and that Hub signs in with GitHub (`github`) |
-| `POST /v1/github/start` | Starts logging in with GitHub. All fields are optional: `return_to`, a path in Hub; `invitation`, the secret of an invitation; or `setup` with `code` (from the server log) and `organisation`, for the first account. Returns `redirect` and sets a cookie for this browser. `wrong_code` and `already_set_up` for setup. |
-| `POST /v1/github/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. |
+| `POST /v1/github/start` | Starts logging in with GitHub. All fields are optional: `return_to`, a path in Hub; `invitation`, the secret of an invitation, with `accept_terms` when there are terms; or `setup` with `code` (from the server log) and `organisation`, for the first account. Returns `redirect` and sets a cookie for this browser. `wrong_code` and `already_set_up` for setup. |
+| `POST /v1/github/finish` | Takes `state` and `code` and signs in, ending the session the browser had. Works once, in the same browser, within 15 minutes. Answers like `GET /v1/session`, with `return_to` and `is_new`. Someone without an account gets `{ "organisation_needed": { "state", "suggested_name" } }` instead, and nothing is made yet. |
+| `POST /v1/github/organisation` | Takes that `state`, the `organisation` name and `accept_terms`, makes the organisation and signs in, answering like the call above. Only in the same browser, within 15 minutes. `name_taken` keeps the `state` for another name. |
 | `GET /v1/session/organisations` | The organisations of your GitHub account, with `name` and `current`. Needs a browser session. |
 | `PUT /v1/session/organisation` | Ends this session and starts one in the organisation with the name in `organisation`. Needs a browser session. |
 | `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked GitHub account, and returns the secret of the link once. `role` is `member` (when left out) or `admin`. `workspaces` are the keys of those they become a member of; left out with one workspace that is not archived, it is that one. `has_account` for someone who has GitHub. An account that exists keeps its role and workspaces, and both fields are ignored. |
 | `GET /v1/people/without-github` | Lists who has an account and no linked GitHub account, and so cannot log in |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open invitation |
-| `POST /v1/sign-in-links/look-up` | Shows which person and organisation an invitation is for. Needs no token. |
+| `POST /v1/sign-in-links/look-up` | Shows which person and organisation an invitation is for, and the `terms` to accept. Needs no token. |
 | `GET /v1/people/blocked` | Lists blocked people in Hub |
 | `PUT /v1/people/{key}/block` | Blocks someone in Hub, ending their sessions and personal/agent tokens. The last admin cannot be blocked: `last_account` |
 | `GET /v1/people/roles` | The role of everybody with an account: `{ "items": [{ "key", "role" }] }`. Needs `people:read` |
@@ -115,7 +116,8 @@ Calls on Polder Hub:
 | `GET /v1/oauth/keys` | Returns Hub's public signing keys (JWKS) |
 
 - **GitHub says who someone is by its numeric id only,** never by login, name or email. Hub asks for no scopes and does not keep the token.
-- **One GitHub account can be a person in several organisations,** one in each. Logging in goes to the one used last. A new id gets a new organisation named after the login when sign-up is open (`sign_up_closed` otherwise). With an invitation it joins that organisation, also when it has an account elsewhere; someone who is in that organisation already keeps the account they have. `no_access` when blocked.
+- **One GitHub account can be a person in several organisations,** one in each. Logging in goes to the one used last. Someone with a new id names a new organisation when sign-up is open (`sign_up_closed` otherwise). The login is suggested, with a number when that name is taken. With an invitation it joins that organisation, also when it has an account elsewhere; someone who is in that organisation already keeps the account they have. `no_access` when blocked.
+- **An installation can have terms,** with `TERMS_URL` and `PRIVACY_URL` on Hub. Without both there are none, and `terms` is null. With them, `organisation_needed` and the look-up of an invitation have `terms` with `terms_url` and `privacy_url`, and a new account needs `accept_terms: true`, or the answer is `terms_not_accepted`. Hub keeps who accepted which addresses, and when; deleting the account removes that. The first account, made with the setup code, is whoever runs Hub and is not asked.
 - **The screens of Hub never go to GitHub by themselves.** `/sign-in` and `/sign-up` show the button to everybody, also with a live session, so link to those from outside. A product that sends a signed-in person to Hub gets them straight back. The screens of a product go to Hub by themselves, at most once in 30 seconds. Signing out of a product also ends the session at Hub when both are at the same address, and ends on `/sign-in`; otherwise only the product's session ends.
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.

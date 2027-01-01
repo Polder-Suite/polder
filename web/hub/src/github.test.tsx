@@ -255,3 +255,33 @@ describe('your organisations', () => {
     expect(calls.at(-1)!.body).toEqual({ organisation: 'Globex' });
   });
 });
+
+describe('someone new who comes back from GitHub', () => {
+  const NEEDED_NAME = { body: { organisation_needed: { state: 'n', suggested_name: 'eva' } } };
+
+  it('names their organisation, and can try another name', async () => {
+    const user = userEvent.setup();
+    let taken = true;
+    const { calls } = show(BACK, {
+      'POST /v1/github/finish': NEEDED_NAME,
+      'POST /v1/github/organisation': () => (taken ? refusal(409, 'name_taken') : finished()),
+    });
+    const field = await screen.findByLabelText<HTMLInputElement>('Organisation name');
+    expect(field.value).toBe('eva');
+    await user.clear(field);
+    await user.type(field, ' Acme ');
+    await user.click(screen.getByRole('button', { name: 'Create organisation' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Refused');
+
+    taken = false;
+    await user.clear(field);
+    await user.type(field, 'Globex');
+    await user.click(screen.getByRole('button', { name: 'Create organisation' }));
+    await screen.findByRole('heading', { name: 'Products' });
+    const sent = calls.filter((call) => call.path === '/v1/github/organisation').map((call) => call.body);
+    expect(sent).toEqual([
+      { state: 'n', organisation: 'Acme' },
+      { state: 'n', organisation: 'Globex' },
+    ]);
+  });
+});
