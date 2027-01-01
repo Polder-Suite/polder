@@ -12,6 +12,7 @@ export function Gate({ product, title, children }: { product: Product; title: st
     <div className="pl-gate">
       <main>
         <ProductIcon product={product} size={40} />
+        <span className="pl-beta">Free beta</span>
         <h1 className="pl-title">{title}</h1>
         {children}
         <ThemeSelect />

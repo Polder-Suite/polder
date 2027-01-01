@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import page from '../index.html?raw';
 import { isNewPush, nextStop } from './glide';
 import { startBar, startLinks } from './navigation';
-import { monthlyPrice, showGitHubLinks, showHubLinks, startPrice } from './page';
+import { showGitHubLinks, showHubLinks } from './page';
 
 beforeEach(() => {
   document.body.innerHTML = new DOMParser().parseFromString(page, 'text/html').body.innerHTML;
@@ -53,18 +53,9 @@ test('the products at the top are links to their own part of the page', () => {
   }
 });
 
-test('hosting has a minimum price', () => {
-  expect(monthlyPrice(1)).toBe(10);
-  expect(monthlyPrice(5)).toBe(10);
-  expect(monthlyPrice(40)).toBe(80);
-});
-
-test('the slider shows the price', () => {
-  startPrice();
-  const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'How many people?' });
-  slider.value = '100';
-  slider.dispatchEvent(new Event('input'));
-  expect(screen.getByText('100 people: €200 a month')).toBeTruthy();
+test('the page says it is a free beta, without a price', () => {
+  expect(screen.getByRole('link', { name: 'Polder Suite, free beta' })).toBeTruthy();
+  expect(document.body.textContent).not.toContain('€');
 });
 
 test('one scroll goes to the next or the previous stop', () => {

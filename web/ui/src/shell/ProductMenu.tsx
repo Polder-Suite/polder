@@ -140,6 +140,7 @@ export function ProductMenu({ product, productName }: { product: Product; produc
           </div>
         )}
       </div>
+      <span className="pl-beta">Beta</span>
     </div>
   );
 }

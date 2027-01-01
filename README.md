@@ -8,7 +8,7 @@
 Polder Suite is a set of tools for teams that build and run software. You host it yourself. Polder Hub holds the logins for your installation, and every product works without the other products.
 
 > [!WARNING]
-> This is an early version. On-call decides who must be paged and shows it on screen, but it does not send messages or make calls yet. Do not rely on it for real alerts.
+> This is a free beta, an early version. On-call decides who must be paged and shows it on screen, but it does not send messages or make calls yet. Do not rely on it for real alerts.
 
 ## Products
 

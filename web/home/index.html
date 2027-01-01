@@ -9,7 +9,7 @@
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101022" />
     <meta
       name="description"
-      content="Open source tools for software teams: on-call, service catalog, incidents, chat, work and docs. One login, one low price, and your data stays yours. Free on your own servers, or hosted in Europe."
+      content="Open source tools for software teams: on-call, service catalog, incidents, work and docs. One login, and your data stays yours. Now a free beta, on your own servers or hosted in Europe."
     />
     <link rel="icon" type="image/svg+xml" href="../../assets/icon.svg" />
   </head>
@@ -89,7 +89,7 @@
       </symbol>
     </svg>
     <header class="band nav" style="padding-block: 18px">
-      <a class="logo" href="#top" aria-label="Polder Suite">
+      <a class="logo" href="#top" aria-label="Polder Suite, free beta">
         <svg width="38" height="32" viewBox="0 0 264 224" aria-hidden="true">
           <path fill="var(--blue)" d="M88 0H176A88 88 0 0 1 176 176H88Z" />
           <path fill="var(--violet)" d="M0 224V176A88 88 0 0 1 88 88H176V176H88A104.7 104.7 0 0 1 0 224Z" />
@@ -99,6 +99,7 @@
           Polder
           <i>Suite</i>
         </span>
+        <span class="beta">Free beta</span>
       </a>
       <a href="#products">Products</a>
       <a href="#hosting">Pricing</a>
@@ -143,8 +144,8 @@
         <div class="say">
           <h1>Everything your software team needs, in one suite you own</h1>
           <p>
-            Planning, docs, chat, on-call, incidents and a map of your services. Open source, and free on your own servers. Or let us host
-            it for €2 per person a month.
+            Planning, docs, on-call, incidents and a map of your services. Open source, and now a free beta: run it on your own servers,
+            or let us host it for you.
           </p>
           <div class="go">
             <a class="btn main" data-hub="/sign-up" hidden>Sign up</a>
@@ -223,10 +224,10 @@
                 On-call
               </p>
               <h2>Duty schedules, alerts and incidents</h2>
-              <p>When something breaks, it calls the person who’s on duty. If they don’t answer, it calls the next one. And when it’s big, you solve it together.</p>
+              <p>When something breaks, it shows who’s on duty and escalates to the next person if nobody answers. And when it’s big, you solve it together.</p>
               <ul class="ft">
                 <li>Weekly schedules and easy swaps</li>
-                <li>Push, text message and phone call</li>
+                <li>Push, text message and phone call (planned)</li>
                 <li>Automatic escalation to a backup</li>
                 <li>Incidents with clear roles and one live timeline</li>
               </ul>
@@ -303,7 +304,7 @@
             <div class="tx">
               <p class="nm">
                 <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-chat" /></svg>
-                Chat
+                Chat (planned)
               </p>
               <h2>Team chat that finds the right person</h2>
               <p>Every team and every outage gets a room. Mention a service, and whoever is on duty for it gets your message.</p>
@@ -425,7 +426,7 @@
 
       <section class="band con" id="connect">
         <h2>What they do for each other</h2>
-        <p class="lead">Every product works on its own. Use two or more and they connect.</p>
+        <p class="lead">Every product works on its own. Use two or more and they connect. Chat is planned and not built yet.</p>
         <dl>
           <div>
             <dt>On-call + Catalog</dt>
@@ -489,7 +490,7 @@
             <tr>
               <th scope="row">Your bill</th>
               <td>A price per person, for every tool</td>
-              <td>Free, or €2 per person for everything</td>
+              <td>Free during the beta, for everything</td>
             </tr>
             <tr>
               <th scope="row">Your people</th>
@@ -515,7 +516,7 @@
           <h2>Included with every product</h2>
           <dl>
             <div>
-              <dt>Mobile app</dt>
+              <dt>Mobile app (planned)</dt>
               <dd>For iPhone and Android. It connects straight to your own server.</dd>
             </div>
             <div>
@@ -554,7 +555,7 @@
           <h2>Run it yourself</h2>
           <strong class="p">Free</strong>
           <ul>
-            <li>All five products, with every feature</li>
+            <li>On-call, Catalog, Work and Docs, with every feature</li>
             <li>As many people as you like</li>
             <li>Your servers and your data</li>
             <li>Open source, so you can read and change everything</li>
@@ -563,21 +564,19 @@
         <div class="r">
           <h2>We host it for you</h2>
           <strong class="p">
-            €2
-            <small>per person a month</small>
+            Free
+            <small>during the beta</small>
           </strong>
           <ul>
-            <li>All five products included</li>
-            <li>We handle updates, backups and security</li>
+            <li>On-call, Catalog, Work and Docs included</li>
+            <li>We handle updates</li>
             <li>Hosted in Europe</li>
             <li>Move to your own servers whenever you like</li>
           </ul>
-          <div class="calc">
-            <label for="n">How many people?</label>
-            <input type="range" id="n" min="5" max="300" step="5" value="40" />
-            <output for="n" id="sum">40 people: €80 a month</output>
-          </div>
-          <p class="fine">From €10 a month, excluding VAT. Phone calls and text messages are charged at cost.</p>
+          <p class="fine">
+            An early version: things can change or break, and we do not make backups yet. If we start charging, we tell you at least 30 days
+            before.
+          </p>
         </div>
       </section>
       <section class="big band">
@@ -591,18 +590,25 @@
         <h2>Common questions</h2>
         <div>
           <details open>
-            <summary>Is the free version really complete?</summary>
-            <p>Yes. It’s the same software we host. You pay us for running it, not for features.</p>
+            <summary>What does free beta mean?</summary>
+            <p>
+              Polder is still being built. Our hosted version costs nothing for now. Things can change or break, and On-call does not send
+              messages or make calls yet, so do not rely on it for alerts.
+            </p>
           </details>
           <details>
-            <summary>Do we have to use all five products?</summary>
+            <summary>Is the free version really complete?</summary>
+            <p>Yes. It’s the same software we host, with every feature.</p>
+          </details>
+          <details>
+            <summary>Do we have to use all the products?</summary>
             <p>No. Use one, or any combination. A product you add later finds the others by itself.</p>
           </details>
           <details>
             <summary>What if Polder itself goes down?</summary>
             <p>
-              On-call has to work when everything else doesn’t. Our hosted version runs at two separate companies, and a watchdog checks it
-              all the time.
+              This is a beta and we do not promise that our hosted version is always up. On-call does not send messages or make calls yet,
+              so keep what you use now for alerts.
             </p>
           </details>
           <details>
@@ -616,8 +622,7 @@
           <details>
             <summary>What do we need to run it ourselves?</summary>
             <p>
-              One small Linux server and a PostgreSQL database. For phone calls and texts you connect your own account with a phone
-              provider.
+              One small Linux server and a PostgreSQL database. Phone calls and text messages are planned.
             </p>
           </details>
         </div>

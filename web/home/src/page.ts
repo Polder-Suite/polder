@@ -26,21 +26,3 @@ export function showHubLinks(address: string) {
   // Creating an organisation takes over as the first button.
   for (const button of document.querySelectorAll('[data-second]')) button.classList.remove('main');
 }
-
-const EUROS_PER_PERSON = 2;
-const MINIMUM_EUROS = 10;
-
-/** What hosting costs a month, in euros. */
-export function monthlyPrice(people: number): number {
-  return Math.max(MINIMUM_EUROS, people * EUROS_PER_PERSON);
-}
-
-/** The price slider. */
-export function startPrice() {
-  const people = element<HTMLInputElement>('n');
-  const show = () => {
-    element('sum').textContent = `${people.value} people: €${monthlyPrice(Number(people.value))} a month`;
-  };
-  people.addEventListener('input', show);
-  show();
-}
