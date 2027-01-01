@@ -5,10 +5,8 @@
 
 mod blocking;
 mod deletion;
-mod erasure;
 mod github;
-mod keys;
-mod links;
+mod invitations;
 mod oauth;
 mod organisations;
 mod products;
@@ -18,10 +16,7 @@ mod workspaces;
 
 use std::sync::Arc;
 
-use axum::{
-    Extension, Router,
-    routing::{get, post, put},
-};
+use axum::{Extension, Router};
 use polder_core::{
     server::{self, Product},
     sign_in::SignIn,
@@ -46,7 +41,7 @@ pub const PRODUCT: Product = Product {
     command: "polder-hub",
     permissions: &[USE, "people:read", "people:write", "accounts:write"],
     migrations: || sqlx::migrate!(),
-    erasure: erasure::ERASURE,
+    erasure: deletion::ERASURE,
     router,
     web: Web::get,
 };
@@ -59,24 +54,19 @@ pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
 /// [`router`], with these terms to accept instead of those of the environment.
 pub fn router_with(pool: PgPool, sign_in: Arc<SignIn>, terms: Option<Terms>) -> Router {
     let api = Router::new()
-        .route("/products", get(products::list))
-        .route("/oauth/authorize", put(oauth::authorize))
+        .merge(products::routes())
+        .merge(oauth::routes())
         .merge(blocking::routes())
         .merge(deletion::routes())
         .merge(organisations::routes())
         .merge(workspaces::routes())
         .merge(roles::routes())
-        .merge(links::routes());
-    // The servers of the products call these. Each checks the secret itself.
+        .merge(invitations::routes());
     let public = Router::new()
-        .route("/suite/people", get(products::people))
-        .route("/suite/people/{subject}/theme", put(products::set_theme))
-        .route("/suite/workspaces", get(products::workspaces))
-        .route("/oauth/token", post(oauth::token))
-        .route("/oauth/keys", get(oauth::keys))
-        .merge(links::public_routes())
+        .merge(products::public_routes())
+        .merge(oauth::public_routes())
+        .merge(invitations::public_routes())
         .merge(github::public_routes())
         .layer(Extension(Arc::new(terms)));
-    let outside = Router::new().route("/.well-known/openid-configuration", get(oauth::discover));
-    server::base(pool, sign_in, api, public, outside)
+    server::base(pool, sign_in, api, public, oauth::outside_routes())
 }

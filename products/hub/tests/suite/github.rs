@@ -117,6 +117,33 @@ async fn forms_sent_at_the_same_time_make_no_duplicates(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_name_that_does_not_fit_can_be_corrected(pool: PgPool) {
+    let hub = Server::open_hub(&pool).await;
+    let noor = Browser::default();
+    let answer = noor.github(&hub, 1, "noor", json!({})).await;
+    let needed = &assert_ok(&answer)["organisation_needed"];
+    for name in ["", "  ", &"x".repeat(101)] {
+        let answer = noor.name_organisation(&hub, needed, name).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+        assert_code(&answer, "invalid_request");
+    }
+    assert_eq!(count(&hub).await, "0 0 0 0");
+    let name = "é".repeat(100);
+    let answer = noor
+        .name_organisation(&hub, needed, &format!(" {name} "))
+        .await;
+    assert_eq!(assert_ok(&answer)["organisation"]["name"], name);
+
+    for name in ["  ", &"x".repeat(101)] {
+        let body = json!({ "name": name });
+        let answer = noor.send(&hub, "PUT", "/v1/workspaces/team", body).await;
+        assert_code(&answer, "invalid_request");
+    }
+    let workspaces = "SELECT string_agg(key, ',') FROM workspaces";
+    assert_eq!(hub.text(workspaces).await, "general");
+}
+
+#[sqlx::test(migrations = false)]
 async fn blocked_and_closed_get_nothing(pool: PgPool) {
     let mut hub = Server::open_hub(&pool).await;
     Browser::default()

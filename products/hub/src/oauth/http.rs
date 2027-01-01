@@ -1,4 +1,4 @@
-//! Signing in to a product, as an OpenID Connect provider. Only the code flow with PKCE.
+//! The routes of the provider.
 
 use std::sync::Arc;
 
@@ -29,14 +29,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::{
+use super::{
+    domain::{Challenge, Echo, return_url},
     keys,
-    products::{self, CODE_SECONDS, check_challenge, check_echo, proves, return_url},
+    store::{self, NewCode},
 };
+use crate::products;
 
 const TOKEN_MINUTES: i64 = 5;
 
-pub(crate) async fn discover(
+pub(super) async fn discover(
     Extension(sign_in): Extension<Arc<SignIn>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
@@ -60,12 +62,12 @@ pub(crate) async fn discover(
     })))
 }
 
-pub(crate) async fn keys(State(pool): State<PgPool>) -> Result<Json<CoreJsonWebKeySet>, ApiError> {
+pub(super) async fn keys(State(pool): State<PgPool>) -> Result<Json<CoreJsonWebKeySet>, ApiError> {
     Ok(Json(keys::public(&pool).await?))
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Authorize {
+pub(super) struct Authorize {
     client_id: String,
     redirect_uri: String,
     response_type: String,
@@ -82,7 +84,7 @@ pub(crate) struct Authorize {
 /// The page `/authorize` calls this with what was in its address. The session cookie does
 /// not come along when a browser arrives from a product, but it does with a call from our
 /// own page. A mistake is shown there and never sends anybody anywhere.
-pub(crate) async fn authorize(
+pub(super) async fn authorize(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
     actor: Actor,
@@ -109,35 +111,20 @@ pub(crate) async fn authorize(
             "Use response_type=code and code_challenge_method=S256",
         ));
     }
-    check_challenge(&asked.code_challenge)?;
-    check_echo(&asked.state)?;
-    check_echo(&asked.nonce)?;
+    let challenge = Challenge::parse(asked.code_challenge)?;
+    let state = Echo::parse(asked.state)?;
+    let nonce = Echo::parse(asked.nonce)?;
     let code = auth::new_secret()?;
     let person = actor.person()?;
     let mut transaction = pool.begin().await?;
-    sqlx::query("DELETE FROM sign_in_codes WHERE expires_at < now()")
-        .execute(&mut *transaction)
-        .await?;
-    let inserted = sqlx::query(
-        "INSERT INTO sign_in_codes
-            (hash, client_id, person_id, redirect_uri, challenge, nonce, expires_at)
-         SELECT $1, $2, p.id, $5, $6, $7, now() + make_interval(secs => $8)
-         FROM people p
-         WHERE p.organisation_id = $3 AND p.key = $4
-           AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)",
-    )
-    .bind(auth::hash(&code))
-    .bind(&asked.client_id)
-    .bind(&actor.organisation_id)
-    .bind(person)
-    .bind(&asked.redirect_uri)
-    .bind(&asked.code_challenge)
-    .bind(&asked.nonce)
-    .bind(CODE_SECONDS)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    if inserted == 0 {
+    store::forget_old(&mut transaction).await?;
+    let new = NewCode {
+        client_id: product.id,
+        redirect_uri: &asked.redirect_uri,
+        challenge: &challenge,
+        nonce: &nonce,
+    };
+    if !store::add(&mut transaction, &actor, person, &code, &new).await? {
         return Err(ApiError::forbidden(
             "person_blocked",
             "This account is blocked",
@@ -147,12 +134,12 @@ pub(crate) async fn authorize(
     let details = json!({ "name": name });
     audit::record(&mut transaction, &actor, "product.opened", address, details).await?;
     transaction.commit().await?;
-    let url = return_url(&asked.redirect_uri, &code, &asked.state);
+    let url = return_url(&asked.redirect_uri, &code, &state);
     Ok(Json(json!({ "redirect": url })))
 }
 
 #[derive(Deserialize)]
-pub(crate) struct TokenRequest {
+pub(super) struct TokenRequest {
     grant_type: String,
     #[serde(default)]
     client_id: String,
@@ -174,29 +161,11 @@ fn refuse(error: &'static str, status: StatusCode, title: &str, fix: &str) -> Re
     (status, Json(body)).into_response()
 }
 
-#[derive(sqlx::FromRow)]
-struct Code {
-    person_id: String,
-    redirect_uri: String,
-    challenge: String,
-    nonce: String,
-    is_fresh: bool,
-}
-
 type HubIdToken =
     IdToken<HubClaims, CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm>;
 
-#[derive(sqlx::FromRow)]
-struct Person {
-    key: String,
-    name: String,
-    organisation_id: String,
-    organisation: String,
-    is_admin: bool,
-}
-
 /// The server of the product exchanges a code for who signed in.
-pub(crate) async fn token(
+pub(super) async fn token(
     State(pool): State<PgPool>,
     Extension(sign_in): Extension<Arc<SignIn>>,
     headers: HeaderMap,
@@ -221,37 +190,15 @@ pub(crate) async fn token(
             refuse("invalid_client", StatusCode::UNAUTHORIZED, title, fix)
         }));
     }
-    // On its own, so that a code works once, also when the rest is wrong. The code of
-    // another product stays, because this one has no say about it.
-    let code: Option<Code> = sqlx::query_as(
-        "DELETE FROM sign_in_codes WHERE hash = $1 AND client_id = $2
-         RETURNING person_id, redirect_uri, challenge, nonce, expires_at > now() AS is_fresh",
-    )
-    .bind(auth::hash(&asked.code))
-    .bind(&asked.client_id)
-    .fetch_optional(&pool)
-    .await?;
+    let code = store::take(&pool, &asked.code, &asked.client_id).await?;
     let code = code.filter(|code| {
         code.is_fresh
             && code.redirect_uri == asked.redirect_uri
-            && proves(asked.code_verifier, &code.challenge)
+            && code.challenge.is_proved_by(asked.code_verifier)
     });
     let person = match &code {
         // They may have lost their account in the meantime.
-        Some(code) => {
-            sqlx::query_as::<_, Person>(
-                "SELECT p.key, p.name, o.id AS organisation_id, o.name AS organisation,
-                    a.permissions IS NULL OR 'accounts:write' = ANY (a.permissions) AS is_admin
-                 FROM people p
-                 JOIN local_accounts a ON a.person_id = p.id
-                 JOIN organisations o ON o.id = p.organisation_id
-                 WHERE p.id = $1
-                   AND NOT EXISTS (SELECT 1 FROM blocked_people b WHERE b.person_id = p.id)",
-            )
-            .bind(&code.person_id)
-            .fetch_optional(&pool)
-            .await?
-        }
+        Some(code) => store::find_person(&pool, &code.person_id).await?,
         None => None,
     };
     let (Some(code), Some(person)) = (code, person) else {
@@ -278,7 +225,7 @@ pub(crate) async fn token(
         who,
         organisation,
     )
-    .set_nonce(Some(Nonce::new(code.nonce)));
+    .set_nonce(Some(Nonce::new(code.nonce.into_string())));
     // The standard asks for one. It opens nothing here, so it is not even stored.
     let access = AccessToken::new(auth::new_secret()?);
     let key = keys::signing(&pool).await?;

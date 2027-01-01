@@ -59,7 +59,7 @@ async fn read(connection: &mut PgConnection) -> Result<Vec<Stored>, sqlx::Error>
         .await
 }
 
-pub(crate) async fn signing(pool: &PgPool) -> Result<CoreEdDsaPrivateSigningKey, ApiError> {
+pub(super) async fn signing(pool: &PgPool) -> Result<CoreEdDsaPrivateSigningKey, ApiError> {
     let keys = all(pool).await?;
     keys.first()
         .ok_or_else(|| ApiError::internal("there is no signing key"))?
@@ -67,7 +67,7 @@ pub(crate) async fn signing(pool: &PgPool) -> Result<CoreEdDsaPrivateSigningKey,
 }
 
 /// Only the public halves.
-pub(crate) async fn public(pool: &PgPool) -> Result<CoreJsonWebKeySet, ApiError> {
+pub(super) async fn public(pool: &PgPool) -> Result<CoreJsonWebKeySet, ApiError> {
     let keys: Result<Vec<_>, ApiError> = all(pool)
         .await?
         .iter()

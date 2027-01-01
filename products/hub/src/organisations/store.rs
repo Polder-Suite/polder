@@ -1,32 +1,13 @@
-//! The organisations of one GitHub account. It is another person in each of them, and a
-//! session is for one of those.
+//! The queries on who a GitHub account is in which organisation.
 
-use std::sync::Arc;
-
-use axum::{
-    Extension, Json, Router,
-    extract::State,
-    http::StatusCode,
-    response::Response,
-    routing::{get, put},
-};
 use polder_core::{
     accounts::{self, Permissions},
-    audit,
     auth::Actor,
     error::ApiError,
-    http::Body,
     sign_in::{self, Account, SignIn},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
-
-pub(crate) fn routes() -> Router<PgPool> {
-    Router::new()
-        .route("/session/organisations", get(list))
-        .route("/session/organisation", put(switch))
-}
+use serde::Serialize;
+use sqlx::PgConnection;
 
 fn no_access() -> ApiError {
     ApiError::forbidden(
@@ -67,6 +48,22 @@ pub(crate) async fn last_used(
     }
 }
 
+/// The person of this GitHub account in this organisation, also when they are blocked.
+pub(crate) async fn person_in(
+    connection: &mut PgConnection,
+    github_id: i64,
+    organisation_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT p.id FROM github_accounts g JOIN people p ON p.id = g.person_id
+         WHERE g.github_id = $1 AND p.organisation_id = $2",
+    )
+    .bind(github_id)
+    .bind(organisation_id)
+    .fetch_optional(connection)
+    .await
+}
+
 /// A new session for this person, who has a GitHub account. The caller holds
 /// [`lock_accounts`].
 pub(crate) async fn enter(
@@ -101,16 +98,16 @@ pub(crate) async fn enter(
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-struct Organisation {
-    name: String,
+pub(super) struct Organisation {
+    pub name: String,
     /// The one of this session.
     current: bool,
     #[serde(skip)]
-    person_id: String,
+    pub person_id: String,
 }
 
 /// Where the person of this session can sign in with the same GitHub account.
-async fn find_organisations(
+pub(super) async fn list(
     connection: &mut PgConnection,
     actor: &Actor,
 ) -> Result<Vec<Organisation>, ApiError> {
@@ -132,46 +129,13 @@ async fn find_organisations(
     .await?)
 }
 
-async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
-    actor.require_session("Only a person who is signed in has organisations to switch between")?;
-    let mut connection = pool.acquire().await?;
-    let items = find_organisations(&mut connection, &actor).await?;
-    Ok(Json(json!({ "items": items, "next_cursor": null })))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Switch {
-    organisation: String,
-}
-
-/// Ends this session and starts one in another organisation.
-async fn switch(
-    State(pool): State<PgPool>,
-    Extension(sign_in): Extension<Arc<SignIn>>,
-    actor: Actor,
-    Body(asked): Body<Switch>,
-) -> Result<Response, ApiError> {
-    actor.require_session("Only a person who is signed in can switch organisations")?;
-    let mut transaction = pool.begin().await?;
-    lock_accounts(&mut transaction).await?;
-    let found = find_organisations(&mut transaction, &actor).await?;
-    let found = found
-        .into_iter()
-        .find(|organisation| organisation.name == asked.organisation)
-        .ok_or_else(|| {
-            ApiError::not_found(
-                "You are not in an organisation with this name",
-                "Look up yours with GET /v1/session/organisations",
-            )
-        })?;
-    let (new_actor, secret) = enter(&mut transaction, &sign_in, &found.person_id).await?;
+pub(super) async fn end_session(
+    connection: &mut PgConnection,
+    actor: &Actor,
+) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE tokens SET revoked_at = now() WHERE id = $1")
         .bind(&actor.token_id)
-        .execute(&mut *transaction)
+        .execute(connection)
         .await?;
-    let key = actor.person()?;
-    audit::record(&mut transaction, &actor, "session.ended", key, json!({})).await?;
-    transaction.commit().await?;
-    sign_in::signed_in(&pool, &sign_in, StatusCode::OK, &new_actor, &secret).await
+    Ok(())
 }
