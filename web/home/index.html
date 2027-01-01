@@ -140,6 +140,15 @@
     </nav>
     <main id="top">
       <section class="band hero">
+        <!-- Separate drawings, so that the browser can move each one without drawing it again. -->
+        <div class="shapes" aria-hidden="true">
+          <svg class="leaf" viewBox="0 0 420 600">
+            <path fill="var(--lap)" d="M0 600V420A420 420 0 0 1 420 0V600Z" />
+          </svg>
+          <svg class="sun" viewBox="0 0 480 540">
+            <path fill="#e8620a" d="M480 0V540H0V480A480 480 0 0 1 480 0Z" />
+          </svg>
+        </div>
         <div class="say">
           <h1>Everything your software team needs, in one suite you own</h1>
           <p>
@@ -153,56 +162,69 @@
             <a class="btn alt" href="#hosting">See the prices</a>
           </div>
         </div>
+        <nav class="ring" aria-label="Products">
+          <a href="#oncall">
+            <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
+            <b>On-call</b>
+            <span>Alerts and incidents</span>
+          </a>
+          <a href="#catalog">
+            <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-catalog" /></svg>
+            <b>Catalog</b>
+            <span>A map of your services</span>
+          </a>
+          <a href="#chat">
+            <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-chat" /></svg>
+            <b>Chat</b>
+            <span>Team and incident chat</span>
+          </a>
+          <a href="#work">
+            <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-work" /></svg>
+            <b>Work</b>
+            <span>Projects and issues</span>
+          </a>
+          <a href="#docs">
+            <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-docs" /></svg>
+            <b>Docs</b>
+            <span>A wiki for your team</span>
+          </a>
+        </nav>
         <div class="art">
-          <!-- Separate drawings, so that the browser can move each one without drawing it again. -->
-          <div class="shapes" aria-hidden="true">
-            <svg class="leaf" viewBox="0 0 640 700" preserveAspectRatio="xMinYMax slice">
-              <path fill="var(--violet)" d="M0 700V500A250 250 0 0 1 250 250H400V500H150A300 300 0 0 1 0 700Z" />
-              <path fill="var(--lap)" d="M150 270A250 250 0 0 1 250 250H400V500H150Z" />
-            </svg>
-            <svg class="sun" viewBox="0 0 640 700" preserveAspectRatio="xMinYMax slice">
-              <path fill="#e8620a" d="M640 500V1100H440V700A200 200 0 0 1 640 500Z" />
-            </svg>
+          <div class="shots">
+            <picture class="left">
+              <source
+                media="(max-width:600px) and (prefers-color-scheme:dark)"
+                srcset="./src/screens/docs-phone-dark.webp"
+                width="400"
+                height="440"
+              />
+              <source media="(max-width:600px)" srcset="./src/screens/docs-phone-light.webp" width="400" height="440" />
+              <source media="(prefers-color-scheme:dark)" srcset="./src/screens/docs-wide-dark.webp" />
+              <img src="./src/screens/docs-wide-light.webp" width="880" height="620" alt="A page in Docs about what to do when card payments fail" />
+            </picture>
+            <picture class="right">
+              <source
+                media="(max-width:600px) and (prefers-color-scheme:dark)"
+                srcset="./src/screens/oncall-phone-dark.webp"
+                width="400"
+                height="440"
+              />
+              <source media="(max-width:600px)" srcset="./src/screens/oncall-phone-light.webp" width="400" height="440" />
+              <source media="(prefers-color-scheme:dark)" srcset="./src/screens/oncall-wide-dark.webp" />
+              <img src="./src/screens/oncall-wide-light.webp" width="880" height="620" alt="The On-call screen with who has the pager and the open alerts" />
+            </picture>
+            <picture class="front">
+              <source
+                media="(max-width:600px) and (prefers-color-scheme:dark)"
+                srcset="./src/screens/work-phone-dark.webp"
+                width="400"
+                height="440"
+              />
+              <source media="(max-width:600px)" srcset="./src/screens/work-phone-light.webp" width="400" height="440" />
+              <source media="(prefers-color-scheme:dark)" srcset="./src/screens/work-wide-dark.webp" />
+              <img src="./src/screens/work-wide-light.webp" width="880" height="620" alt="A sprint board in Work" fetchpriority="high" />
+            </picture>
           </div>
-          <nav class="ring" aria-label="Products">
-            <svg viewBox="0 0 100 100" aria-hidden="true">
-              <line class="oncall catalog" x1="50" y1="14" x2="86" y2="41" />
-              <line class="oncall chat" x1="50" y1="14" x2="72" y2="84" />
-              <line class="oncall work" x1="50" y1="14" x2="28" y2="84" />
-              <line class="oncall docs" x1="50" y1="14" x2="14" y2="41" />
-              <line class="catalog chat" x1="86" y1="41" x2="72" y2="84" />
-              <line class="catalog work" x1="86" y1="41" x2="28" y2="84" />
-              <line class="catalog docs" x1="86" y1="41" x2="14" y2="41" />
-              <line class="chat work" x1="72" y1="84" x2="28" y2="84" />
-              <line class="chat docs" x1="72" y1="84" x2="14" y2="41" />
-              <line class="work docs" x1="28" y1="84" x2="14" y2="41" />
-            </svg>
-            <a href="#oncall" style="left: 50%; top: 14%">
-              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-on-call" /></svg>
-              <b>On-call</b>
-              <span>Alerts and incidents</span>
-            </a>
-            <a href="#catalog" style="left: 86%; top: 41%">
-              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-catalog" /></svg>
-              <b>Catalog</b>
-              <span>A map of your services</span>
-            </a>
-            <a href="#chat" style="left: 72%; top: 84%">
-              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-chat" /></svg>
-              <b>Chat</b>
-              <span>Team and incident chat</span>
-            </a>
-            <a href="#work" style="left: 28%; top: 84%">
-              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-work" /></svg>
-              <b>Work</b>
-              <span>Projects and issues</span>
-            </a>
-            <a href="#docs" style="left: 14%; top: 41%">
-              <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-docs" /></svg>
-              <b>Docs</b>
-              <span>A wiki for your team</span>
-            </a>
-          </nav>
         </div>
       </section>
 

@@ -155,82 +155,244 @@ a {
 .nav a.btn.main {
   color: var(--onact);
 }
+/* The headline, the products around it and their screens coming up from below. It fills the screen. */
 .hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
-  gap: 32px;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   padding-block: 0;
-  min-height: min(680px, 86vh);
+  /* The screen without the header. */
+  min-height: calc(100vh - 84px);
+  min-height: calc(100svh - 84px);
 }
 .hero .say {
-  align-self: center;
-  padding-block: 40px 72px;
   display: grid;
-  gap: 24px;
-  justify-items: start;
+  gap: clamp(18px, 2.6vh, 28px);
+  margin-bottom: clamp(28px, 4vh, 56px);
+  justify-items: center;
+  text-align: center;
+  padding-top: clamp(24px, 5vh, 72px);
+}
+.hero h1 {
+  font-size: clamp(36px, min(4.4vw, 9vh), 88px);
+  max-width: 16em;
 }
 .hero .say p {
-  font-size: clamp(18px, 1.6vw, 21px);
-  max-width: 33em;
+  font-size: clamp(18px, 1.25vw, 23px);
+  max-width: 36em;
   color: var(--mute);
 }
 .go {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 12px;
 }
 .art {
+  /* The width of the screenshot in front. The others and the height follow from it. */
+  --front: clamp(min(600px, 78vw), 52vw, 1100px);
   position: relative;
-  display: grid;
-  place-items: center;
-  margin-right: calc(-1 * max(5vw, 16px, calc((100vw - 1240px) / 2)));
-  padding-block: 24px 40px;
-  min-height: 600px;
+  flex: 1;
+  align-self: stretch;
+  margin-inline: calc(-1 * max(5vw, 16px, calc((100vw - 1240px) / 2)));
+  /* At the bottom of the screen, and never taller than the screenshot, so nothing is left empty below it. */
+  margin-top: auto;
+  min-height: calc(var(--front) * 0.55);
+  max-height: calc(var(--front) * 0.7);
+}
+/* The blue ground the screens stand on. */
+.art::before {
+  content: "";
+  position: absolute;
+  inset: 22% 12% 0;
+  border-radius: 200px 0 0 0;
+  background: #0863eb;
+}
+.shots {
+  position: absolute;
+  inset: 0;
+  /* Cut off at the sides and the bottom. The shadows go on above. */
+  clip-path: inset(-80px 0 0);
+}
+.shots picture {
+  position: absolute;
+}
+.shots img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px 12px 12px 0;
+  box-shadow: 0 18px 50px rgba(11, 11, 69, 0.38);
+}
+.shots .front {
+  width: var(--front);
+  left: calc(50% - var(--front) / 2);
+  top: 0;
+}
+.shots .left,
+.shots .right {
+  width: calc(var(--front) * 0.7);
+  top: 18%;
+}
+.shots .left {
+  left: calc(50% - var(--front) * 0.934);
+  rotate: -5deg;
+}
+.shots .right {
+  right: calc(50% - var(--front) * 0.934);
+  rotate: 5deg;
 }
 .shapes {
   position: absolute;
-  inset: -110px 0 0;
-  overflow: clip;
-  background: #0863eb;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
 }
 .shapes svg {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
+  bottom: 0;
+  height: auto;
 }
-@media (min-width: 1001px) {
-  .nav a:not(.logo) {
-    color: #fff;
+.leaf {
+  left: 0;
+  width: 22vw;
+  opacity: 0.55;
+}
+.sun {
+  right: 0;
+  width: 25vw;
+}
+
+/* The products: a row below the buttons, and around the headline where there is room beside it. */
+.ring {
+  display: flex;
+  justify-content: center;
+  gap: clamp(8px, 1.4vw, 16px);
+  margin-top: 28px;
+}
+.ring a {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  width: 92px;
+  padding: 12px 4px 10px;
+  border-radius: 18px 18px 18px 0;
+  background: #fff;
+  color: #0b0b45;
+  text-align: center;
+  text-decoration: none;
+  box-shadow: 0 14px 32px rgba(11, 11, 69, 0.28);
+}
+.ring a:focus-visible {
+  outline-color: var(--act);
+}
+.ring a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.ring a svg {
+  width: 36px;
+  margin-bottom: 6px;
+}
+.ring b {
+  font-size: 15px;
+  line-height: 1.2;
+}
+.ring span {
+  display: none;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.25;
+  color: #555879;
+}
+@media (min-width: 1280px) and (min-height: 640px) {
+  .ring {
+    display: contents;
   }
-  .nav a:not(.logo):focus-visible {
-    outline-color: #fff;
+  .ring a {
+    position: absolute;
+    z-index: 1;
+    width: clamp(112px, 8vw, 156px);
+    aspect-ratio: 1;
+    padding: 8px;
+    border-radius: 24px 24px 24px 0;
   }
-  /* On top of the blue drawing. */
-  .nav a.btn.main {
-    background: #fff;
-    border-color: #fff;
-    color: #0b0b45;
+  .ring a svg {
+    width: 44px;
+  }
+  .ring b {
+    font-size: 18px;
+  }
+  .ring span {
+    display: block;
+  }
+  .ring a:nth-of-type(1) {
+    left: 3.5%;
+    top: 7%;
+  }
+  .ring a:nth-of-type(2) {
+    left: 9%;
+    top: 34%;
+  }
+  .ring a:nth-of-type(3) {
+    right: 3.5%;
+    top: 7%;
+  }
+  .ring a:nth-of-type(4) {
+    right: 9%;
+    top: 34%;
+  }
+  .ring a:nth-of-type(5) {
+    right: 2.5%;
+    top: 66%;
   }
 }
-@media (max-width: 1000px) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 620px) {
+  .ring {
+    width: 100%;
+    gap: 6px;
   }
-  .hero .say {
-    padding-block: 28px 0;
+  .ring a {
+    flex: 1;
+    width: auto;
+    border-radius: 12px 12px 12px 0;
   }
+  .ring a svg {
+    width: 30px;
+  }
+  .ring b {
+    font-size: 13px;
+  }
+}
+@media (max-width: 600px) {
   .art {
-    margin-inline: calc(-1 * max(5vw, 16px));
-    padding: 32px 16px;
-    min-height: 0;
-    margin-top: 40px;
+    min-height: 105vw;
+    max-height: 105vw;
   }
-  .shapes {
-    top: 0;
+  .art::before {
+    inset: 30% 0 0;
+    border-radius: 100px 0 0 0;
+  }
+  .shots .front {
+    width: 66vw;
+    left: 17vw;
+  }
+  .shots .left,
+  .shots .right {
+    width: 50vw;
+    top: 16%;
+  }
+  .shots .left {
+    left: -12vw;
+  }
+  .shots .right {
+    right: -12vw;
   }
 }
+
 @media (max-width: 620px) {
   .nav {
     gap: 18px;
@@ -613,84 +775,6 @@ a {
   }
 }
 
-/* The products and the lines between them. Pointing at one leaves only its own lines. */
-.ring {
-  position: relative;
-  width: min(100% - 32px, 540px);
-  aspect-ratio: 1;
-}
-.ring > svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.ring line {
-  stroke: #fff;
-  stroke-width: 0.5;
-  transition: opacity 0.2s;
-}
-.ring:has(a[href="#oncall"]:is(:hover, :focus-visible)) line:not(.oncall),
-.ring:has(a[href="#catalog"]:is(:hover, :focus-visible)) line:not(.catalog),
-.ring:has(a[href="#chat"]:is(:hover, :focus-visible)) line:not(.chat),
-.ring:has(a[href="#work"]:is(:hover, :focus-visible)) line:not(.work),
-.ring:has(a[href="#docs"]:is(:hover, :focus-visible)) line:not(.docs) {
-  opacity: 0.15;
-}
-.ring a {
-  position: absolute;
-  translate: -50% -50%;
-  width: 28%;
-  aspect-ratio: 1;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  padding: 8px;
-  border-radius: 24px 24px 24px 0;
-  background: #fff;
-  color: #0b0b45;
-  text-align: center;
-  text-decoration: none;
-  box-shadow: 0 14px 32px rgba(11, 11, 69, 0.28);
-}
-.ring a:focus-visible {
-  outline-color: #0b0b45;
-}
-.ring a:hover b {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.ring a svg {
-  width: 52px;
-  margin-bottom: 8px;
-}
-.ring b {
-  font-size: 19px;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
-}
-.ring span {
-  margin-top: 2px;
-  font-size: 14px;
-  line-height: 1.25;
-  color: #555879;
-}
-@media (max-width: 560px) {
-  .ring {
-    width: 100%;
-  }
-  .ring a svg {
-    width: 38px;
-    margin-bottom: 4px;
-  }
-  .ring b {
-    font-size: 16px;
-  }
-  .ring span {
-    display: none;
-  }
-}
-
 .ev {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -1070,22 +1154,17 @@ symbol {
       --to: 260px;
     }
     .art {
-      --to: 220px;
+      --to: 120px;
     }
     .leaf {
       --to: 200px;
       --turn: -14deg;
-      transform-origin: 20% 70%;
+      transform-origin: 0 100%;
     }
     .sun {
       --to: -260px;
     }
     /* The products come loose from each other. */
-    .ring > svg {
-      animation: vanish linear both;
-      animation-timeline: --hero;
-      animation-range: exit 0% exit 45%;
-    }
     .ring a:nth-of-type(1) {
       --to: -150px;
       --turn: 8deg;
@@ -1243,11 +1322,6 @@ symbol {
   }
   to {
     transform: translateY(calc(-1 * var(--y))) rotate(calc(-1 * var(--turn)));
-  }
-}
-@keyframes vanish {
-  to {
-    opacity: 0;
   }
 }
 @keyframes land {
