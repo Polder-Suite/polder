@@ -7,6 +7,7 @@ import { Tree } from './Tree';
 const node = (id: string, title: string, children: TreeNode[] = []): TreeNode => ({
   id,
   title,
+  emoji: null,
   kind: 'page',
   link: `/pages/${id}`,
   workspace: 'web',

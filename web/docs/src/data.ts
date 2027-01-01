@@ -15,6 +15,7 @@ export interface Summary {
   workspace: string;
   collection: string;
   title: string;
+  emoji: string | null;
   parent: string | null;
   position: number;
   kind: Kind;
@@ -41,6 +42,7 @@ export type FullPage = Summary & { body: string; sections: Section[] };
 export interface TreeNode {
   id: string;
   title: string;
+  emoji: string | null;
   kind: Kind;
   link: string;
   workspace: string;
@@ -53,6 +55,7 @@ export interface Entry {
   action: 'created' | 'changed' | 'suggestion_accepted' | 'restored' | 'archived' | 'unarchived';
   changed: string[];
   title: string;
+  emoji: string | null;
   kind: Kind;
   services: string[];
   note: string | null;

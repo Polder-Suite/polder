@@ -37,6 +37,7 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-tree__toggle .pl-icon { transform: rotate(-90deg); }
 .dc-tree__toggle--open .pl-icon { transform: none; }
 .dc-tree .dc-tree__row a { flex: 1; display: block; min-height: 32px; padding: 6px 8px; overflow-wrap: anywhere; }
+.dc-tree__emoji { margin-right: 6px; }
 .dc-tree__none { padding: var(--space-1) 10px; color: var(--ink-muted); }
 .dc-menu { min-width: 0; }
 .pl-side .dc-menu__manage { min-height: 32px; margin-left: 26px; padding: 0 8px; color: var(--ink-muted); font-size: 12px; text-decoration: underline; }
@@ -50,7 +51,17 @@ article > [role="status"]:empty { display: none; }
 /* Where a page is, what it is called and what can be done with it, in little height. */
 .dc-pagetop { display: flex; flex-direction: column; gap: var(--space-2); }
 .dc-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.dc-title h1 { min-width: 0; overflow-wrap: anywhere; }
+.dc-title h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dc-emoji { flex: none; }
+.dc-emoji__button { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; font-size: 28px; line-height: 1; cursor: pointer; }
+.dc-emoji__button:hover { background: var(--neutral-subtle); }
+.dc-emoji__button--none { font-size: 20px; filter: grayscale(1); opacity: 0.6; }
+.dc-emoji__panel { left: 0; right: auto; width: min(320px, calc(100vw - 32px)); font-weight: 400; }
+.dc-emoji__grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.dc-emoji__grid button { aspect-ratio: 1; padding: 0; border: 0; border-radius: var(--radius-control); background: none; font-size: 20px; cursor: pointer; }
+.dc-emoji__grid button:hover, .dc-emoji__grid button[aria-pressed="true"] { background: var(--neutral-subtle); }
+.dc-name { display: flex; align-items: center; gap: var(--space-3); }
+.dc-name > .dc-titlefield { flex: 1; min-width: 0; }
 .dc-title__actions { display: flex; flex: none; gap: var(--space-2); }
 .dc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); font-size: 13px; color: var(--ink-muted); }
 .dc-more[hidden] { display: none; }

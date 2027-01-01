@@ -136,6 +136,7 @@ export function EditPage({ id }: { id: string }) {
 
 const WORDS: Record<Field, string> = {
   title: 'title',
+  emoji: 'emoji',
   body: 'text',
   kind: 'kind',
   services: 'services',
@@ -145,6 +146,7 @@ const WORDS: Record<Field, string> = {
 
 const valuesOf = (page: FullPage): Record<Field, string> => ({
   title: page.title,
+  emoji: page.emoji ?? '',
   body: page.body,
   kind: page.kind,
   services: page.services.join(', '),
@@ -197,6 +199,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
     const changes: Record<string, unknown> = {};
     const changed = new Set(draft.changed);
     if (changed.has('title')) changes.title = draft.value('title').trim();
+    if (changed.has('emoji')) changes.emoji = draft.value('emoji') || null;
     if (changed.has('body')) changes.edits = smallEdits(page.body, draft.value('body'));
     if (changed.has('kind')) changes.kind = draft.value('kind');
     if (changed.has('services')) changes.services = serviceList(draft.value('services'));
@@ -277,7 +280,7 @@ function Editor({ page, etag, reload, tree, storeKey, start }: {
                 />
               ) : (
                 <Banner key={field} tone="warning" title={`Someone else changed the ${WORDS[field]}.`}>
-                  {(field === 'title' || field === 'services' || field === 'kind') && (
+                  {(field === 'title' || field === 'emoji' || field === 'services' || field === 'kind') && (
                     <p className="dc-wrap">It is now saved as: {current[field] || 'nothing'}</p>
                   )}
                   <div className="pl-row">

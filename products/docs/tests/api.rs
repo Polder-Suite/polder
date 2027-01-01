@@ -444,6 +444,41 @@ async fn an_archived_page_is_hidden_and_can_come_back(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_page_can_have_an_emoji(pool: PgPool) {
+    let api = docs(pool).await;
+    let id = create(&api, json!({ "emoji": "🚀" })).await;
+    assert_eq!(page(&api, &id).await["emoji"], "🚀");
+    let tree = api.get("/v1/tree").await.body;
+    assert_eq!(tree["items"][0]["emoji"], "🚀");
+
+    // A change of something else keeps it.
+    assert_eq!(
+        change(&api, &id, json!({ "title": "Other" })).await["emoji"],
+        "🚀"
+    );
+    assert_eq!(
+        change(&api, &id, json!({ "emoji": "👩‍💻" })).await["emoji"],
+        "👩‍💻"
+    );
+    let none = change(&api, &id, json!({ "emoji": null })).await;
+    assert_eq!(none["emoji"], Value::Null);
+
+    let path = format!("/v1/pages/{id}/revisions");
+    let list = api.get(&path).await.body;
+    assert_eq!(list["items"][0]["changed"], json!(["emoji"]));
+    let restored = act(&api, &api.noor, format!("{path}/1/restore")).await;
+    assert_eq!(restored.body["emoji"], "🚀");
+
+    for emoji in ["", "a", "🚀🚀", &"\u{1F468}\u{200D}".repeat(20)] {
+        let body = json!({ "title": "x", "emoji": emoji });
+        let refused = api.post(&api.noor, "/v1/pages", body).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{emoji:?}");
+        let refused = patch(&api, &api.noor, &id, 5, json!({ "emoji": emoji })).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{emoji:?}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn every_revision_stays_and_can_be_restored(pool: PgPool) {
     let api = docs(pool).await;
     let parent = create(&api, json!({ "title": "Parent" })).await;

@@ -28,12 +28,15 @@ use super::{
 };
 use crate::{
     edits::{self, Edit},
+    emoji,
     passages::{self, Passage},
     tree::{self, MAX_DEPTH, Refusal},
 };
 
 const MAX_TITLE: usize = 200;
 const MAX_SERVICES: usize = 20;
+/// The most characters in one emoji: a family with skin tones has eleven.
+const MAX_EMOJI: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,7 +59,7 @@ macro_rules! summary_columns {
         "seq, id, workspace_id,
          (SELECT key FROM workspaces w WHERE w.id = pages.workspace_id) AS workspace,
          collection_id AS collection,
-         title, parent, position, kind, services, revision,
+         title, emoji, parent, position, kind, services, revision,
          created_by, created_actor, created_at, updated_by, updated_actor, updated_at,
          archived_at, '/pages/' || id AS link"
     };
@@ -75,6 +78,8 @@ pub struct Summary {
     /// The id of its collection.
     pub collection: String,
     pub title: String,
+    /// One emoji in front of the title.
+    pub emoji: Option<String>,
     pub parent: Option<String>,
     pub position: i32,
     pub kind: String,
@@ -145,6 +150,8 @@ pub struct NewPage {
     /// The id of a collection. Left out is that of the parent, or else the only one.
     collection: Option<String>,
     title: String,
+    /// One emoji in front of the title.
+    emoji: Option<String>,
     body: Option<String>,
     parent: Option<String>,
     /// The place among the pages with the same parent, from 0. Left out is last.
@@ -163,6 +170,9 @@ pub struct Changes {
     note: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     title: Option<Option<String>>,
+    /// Null takes it away.
+    #[serde(default, deserialize_with = "nullable")]
+    emoji: Option<Option<String>>,
     /// Moves the page with everything under it. Without a parent it goes to the top.
     #[serde(default, deserialize_with = "nullable")]
     workspace: Option<Option<String>>,
@@ -279,6 +289,18 @@ pub(crate) async fn check_editor(
              A person accepts it."
         ),
     ))
+}
+
+fn emoji_of(asked: Option<String>) -> Result<Option<String>, ApiError> {
+    if let Some(asked) = &asked
+        && (asked.chars().count() > MAX_EMOJI || !emoji::is_one(asked))
+    {
+        return Err(ApiError::invalid(
+            "The emoji is not one emoji",
+            "Send one emoji, such as 🚀, or leave it out",
+        ));
+    }
+    Ok(asked)
 }
 
 fn services_of(asked: Vec<String>) -> Result<Vec<String>, ApiError> {
@@ -539,9 +561,9 @@ async fn remember(
     sqlx::query(
         "INSERT INTO revisions
             (organisation_id, page, revision, action, changed, title, body, parent, position, kind,
-             services, note, suggestion, restored_from, person_key, actor, at, written_in)
+             services, note, suggestion, restored_from, person_key, actor, at, written_in, emoji)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-             $18)",
+             $18, $19)",
     )
     .bind(&actor.organisation_id)
     .bind(&summary.id)
@@ -561,6 +583,7 @@ async fn remember(
     .bind(actor.kind.as_str())
     .bind(summary.updated_at)
     .bind(&summary.workspace_id)
+    .bind(&summary.emoji)
     .execute(&mut *connection)
     .await?;
     audit::record(
@@ -589,6 +612,7 @@ pub(crate) async fn create(
     let title = required("title", &new.title, MAX_TITLE)?;
     let body = edits::normalize(&new.body.unwrap_or_default());
     limited("body", &body, MAX_BODY)?;
+    let emoji = emoji_of(new.emoji)?;
     let services = services_of(new.services.unwrap_or_default())?;
     let note = note_of(new.note)?;
     let asked = new.workspace.as_deref();
@@ -606,8 +630,8 @@ pub(crate) async fn create(
         "INSERT INTO pages
             (id, organisation_id, workspace_id, title, body, parent, position, kind, services,
              created_by, created_actor, created_at, updated_by, updated_actor, updated_at,
-             collection_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $10, $11, $12, $13)
+             collection_id, emoji)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $10, $11, $12, $13, $14)
          RETURNING body, ",
         summary_columns!()
     ))
@@ -624,6 +648,7 @@ pub(crate) async fn create(
     .bind(actor.kind.as_str())
     .bind(Utc::now())
     .bind(&collection)
+    .bind(&emoji)
     .fetch_one(&mut *connection)
     .await?;
     number(connection, organisation, &order).await?;
@@ -648,6 +673,7 @@ pub(crate) async fn save(
         ("workspace", was.workspace_id != is.workspace_id),
         ("collection", was.collection != is.collection),
         ("title", was.title != is.title),
+        ("emoji", was.emoji != is.emoji),
         ("body", old.body != new.body),
         ("parent", was.parent != is.parent),
         ("position", was.position != is.position),
@@ -664,7 +690,8 @@ pub(crate) async fn save(
     let page: Page = sqlx::query_as(concat!(
         "UPDATE pages SET title = $3, body = $4, parent = $5, position = $6, kind = $7,
              services = $8, archived_at = $9, updated_by = $10, updated_actor = $11,
-             updated_at = $12, workspace_id = $13, collection_id = $14, revision = revision + 1
+             updated_at = $12, workspace_id = $13, collection_id = $14, emoji = $15,
+             revision = revision + 1
          WHERE organisation_id = $1 AND id = $2
          RETURNING body, ",
         summary_columns!()
@@ -683,6 +710,7 @@ pub(crate) async fn save(
     .bind(Utc::now())
     .bind(&is.workspace_id)
     .bind(&is.collection)
+    .bind(&is.emoji)
     .fetch_one(&mut *connection)
     .await?;
     if changed.contains(&"title") || changed.contains(&"body") {
@@ -739,6 +767,9 @@ pub async fn patch(
     new.body = apply_edits("edit_does_not_apply", &id, &old.body, &edits)?;
     if let Some(title) = changes.title {
         new.summary.title = required("title", &not_null("title", title)?, MAX_TITLE)?;
+    }
+    if let Some(emoji) = changes.emoji {
+        new.summary.emoji = emoji_of(emoji)?;
     }
     if let Some(kind) = changes.kind {
         new.summary.kind = not_null("kind", kind)?.as_str().to_owned();

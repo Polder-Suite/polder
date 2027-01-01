@@ -126,6 +126,7 @@ pub async fn put_settings(
 struct TreePage {
     id: String,
     title: String,
+    emoji: Option<String>,
     kind: String,
     link: String,
     workspace: String,
@@ -157,7 +158,7 @@ pub async fn tree(
         collections::find(&mut connection, &actor, id).await?;
     }
     let pages: Vec<TreePage> = sqlx::query_as(
-        "SELECT p.id, p.title, p.kind, '/pages/' || p.id AS link, w.key AS workspace,
+        "SELECT p.id, p.title, p.emoji, p.kind, '/pages/' || p.id AS link, w.key AS workspace,
              p.collection_id AS collection, p.parent
          FROM pages p
          JOIN workspaces w ON w.id = p.workspace_id

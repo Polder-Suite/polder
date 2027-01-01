@@ -43,6 +43,7 @@ import { Breadcrumb, NotFound } from './PageView';
 
 const FIELDS: Record<string, string> = {
   title: 'title',
+  emoji: 'emoji',
   body: 'text',
   parent: 'place',
   position: 'position',
@@ -193,7 +194,10 @@ function RevisionView({ page, number, etag, reload }: {
 function Shown({ page, revision }: { page: FullPage; revision: Revision }) {
   return (
     <div className="pl-panel pl-stack">
-      <p className="subheading dc-wrap">{revision.title}</p>
+      <p className="subheading dc-wrap">
+        {revision.emoji && `${revision.emoji} `}
+        {revision.title}
+      </p>
       {revision.body.trim() ? (
         <Markdown text={revision.body} base={pageHref(page.id)} />
       ) : (
@@ -206,6 +210,7 @@ function Shown({ page, revision }: { page: FullPage; revision: Revision }) {
 function Changes({ before, after }: { before: Revision; after: Revision }) {
   const fields: [string, string, string][] = [
     ['Title', before.title, after.title],
+    ['Emoji', before.emoji ?? '', after.emoji ?? ''],
     ['Kind', before.kind, after.kind],
     ['Services', before.services.join(', '), after.services.join(', ')],
   ];

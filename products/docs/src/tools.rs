@@ -111,6 +111,7 @@ impl ToolServer for Tools {
                     "properties": {
                         "workspace": text("The key of a workspace. Needed without a parent when \n                                           there is more than one."),
                         "title": text("At most 200 characters"),
+                        "emoji": text("One emoji shown in front of the title"),
                         "body": text("Markdown, without the title"),
                         "collection": text("The id of a collection, from list_collections. \
                                             Needed without a parent when the workspace has \
@@ -308,6 +309,6 @@ fn summary(page: &Summary) -> Value {
         "updated_at": page.updated_at,
         "archived_at": page.archived_at,
         "link": page.link,
-        "outside_content": { "title": page.title },
+        "outside_content": { "title": page.title, "emoji": page.emoji },
     })
 }

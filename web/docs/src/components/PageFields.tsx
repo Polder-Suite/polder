@@ -7,11 +7,12 @@ import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } fro
 import { Button, Dialog, Select, TextField } from '@polder/ui';
 import { serviceList, type TreeNode } from '../data';
 import { KindTag } from '../parts';
+import { EmojiPicker } from './EmojiPicker';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MoreMenu } from './MoreMenu';
 import { Placement } from './Placement';
 
-export type Field = 'title' | 'body' | 'kind' | 'services' | 'parent' | 'position';
+export type Field = 'title' | 'emoji' | 'body' | 'kind' | 'services' | 'parent' | 'position';
 
 interface Fields {
   value: (field: Field) => string;
@@ -67,7 +68,10 @@ export function PageFields({ draft, tree, page, note, onNote, focus, actions, me
       >
         <div className="dc-pagetop">
           {above}
-          <Title value={draft.value('title')} onChange={(title) => draft.set('title', title)} autoFocus={focus === 'title'} />
+          <div className="dc-name">
+            <EmojiPicker value={draft.value('emoji')} onChange={(emoji) => draft.set('emoji', emoji)} />
+            <Title value={draft.value('title')} onChange={(title) => draft.set('title', title)} autoFocus={focus === 'title'} />
+          </div>
           <div className="dc-meta">
             <KindTag kind={draft.value('kind') === 'runbook' ? 'runbook' : 'page'} />
             {services.length > 0 && <span>Services: {services.join(', ')}</span>}

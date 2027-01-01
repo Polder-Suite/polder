@@ -24,6 +24,7 @@ export function page(more: Partial<FullPage> = {}): FullPage {
     workspace: 'payments',
     collection: 'col_1',
     title: 'Card payments failing',
+    emoji: null,
     parent: null,
     position: 0,
     kind: 'page',

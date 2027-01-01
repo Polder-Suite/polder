@@ -101,6 +101,7 @@ function Writer({ tree, parent, storeKey, start }: {
   const draft = useDraft(
     {
       title: '',
+      emoji: '',
       body: '',
       kind: 'page',
       services: '',
@@ -119,7 +120,7 @@ function Writer({ tree, parent, storeKey, start }: {
   const [error, setError] = useState<unknown>();
   const attempt = useAttempt();
   const sent = useRef(false);
-  const written = draft.changed.includes('title') || draft.changed.includes('body');
+  const written = draft.changed.includes('title') || draft.changed.includes('emoji') || draft.changed.includes('body');
   const release = useLeaveGuard(written);
 
   useEffect(() => {
@@ -136,6 +137,7 @@ function Writer({ tree, parent, storeKey, start }: {
       ...(current !== null && !under ? { workspace: current } : {}),
       ...(collection && !under ? { collection } : {}),
       title: draft.value('title').trim(),
+      ...(draft.value('emoji') ? { emoji: draft.value('emoji') } : {}),
       body: draft.value('body'),
       kind: draft.value('kind'),
       services: serviceList(draft.value('services')),

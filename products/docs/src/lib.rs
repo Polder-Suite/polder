@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod edits;
+mod emoji;
 pub mod passages;
 pub mod tools;
 pub mod tree;

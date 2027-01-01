@@ -25,6 +25,7 @@ import {
   useWorkspaces,
   ReadOnly,
 } from '@polder/ui';
+import { EmojiPicker } from '../components/EmojiPicker';
 import { MoreMenu } from '../components/MoreMenu';
 import { useCollections, useOpenedCollection } from '../collections';
 import { MoveDialog } from '../components/MoveDialog';
@@ -161,6 +162,18 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
     }
   }
 
+  async function decorate(emoji: string) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.patch(pagePath(page.id), { emoji: emoji || null }, { ifMatch: etag ?? undefined });
+    } catch (caught) {
+      setError(caught);
+    }
+    await reload();
+    setBusy(false);
+  }
+
   async function bringBack() {
     setBusy(true);
     setError(undefined);
@@ -178,7 +191,11 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
       <header className="dc-pagetop">
         <Breadcrumb page={page} />
         <div className="dc-title">
-          <h1>{page.title}</h1>
+          {canWrite && !archived && <EmojiPicker value={page.emoji ?? ''} busy={busy} onChange={(emoji) => void decorate(emoji)} />}
+          <h1>
+            {!(canWrite && !archived) && page.emoji && `${page.emoji} `}
+            {page.title}
+          </h1>
           <div className="dc-title__actions">
             {canWrite && !archived && <LinkButton href={`${pageHref(page.id)}/edit`}>Edit</LinkButton>}
             <MoreMenu>

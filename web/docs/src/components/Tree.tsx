@@ -111,7 +111,15 @@ export function Tree({ workspace, label, current, items }: Props) {
                   data-branch={has}
                   aria-current={node.id === current ? 'page' : undefined}
                 >
-                  {node.title}
+                  {/* Inside one element, because a link in the menu puts space between them. */}
+                  <span>
+                    {node.emoji && (
+                      <span className="dc-tree__emoji" aria-hidden="true">
+                        {node.emoji}
+                      </span>
+                    )}
+                    {node.title}
+                  </span>
                 </Link>
               </div>
               {open && branch(node.children)}

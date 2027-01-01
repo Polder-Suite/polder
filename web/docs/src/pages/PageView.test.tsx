@@ -56,6 +56,17 @@ describe('Page', () => {
     expect(writes(calls)[0]!.headers['If-Match']).toBe('"rev-1"');
   });
 
+  it('gives a page an emoji', async () => {
+    const user = userEvent.setup();
+    const calls = mockDocs({ 'PATCH /v1/pages/pag_1': found(page({ emoji: '🚀', revision: 2 })) });
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Add emoji' }));
+    await user.click(screen.getByRole('button', { name: '🚀' }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]!.body).toEqual({ emoji: '🚀' });
+    expect(writes(calls)[0]!.headers['If-Match']).toBe('"rev-1"');
+  });
+
   it('offers no changes to someone who can only read', async () => {
     mockDocs({ 'GET /v1/pages/pag_1': found(page()) });
     show(['pages:read', 'spaces:read']);

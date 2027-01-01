@@ -22,7 +22,7 @@ use super::{
 macro_rules! entry_columns {
     ($readable:literal) => {
         concat!(
-            "revision, action, changed, title,
+            "revision, action, changed, title, emoji,
              (SELECT p.id FROM pages p
               WHERE p.organisation_id = revisions.organisation_id AND p.id = revisions.parent
                 AND (",
@@ -46,6 +46,7 @@ pub struct Entry {
     /// The fields that are not the same as in the revision before.
     pub changed: Vec<String>,
     pub title: String,
+    pub emoji: Option<String>,
     pub parent: Option<String>,
     pub position: i32,
     pub kind: String,
@@ -144,7 +145,7 @@ pub async fn get(
         .map(Json)
 }
 
-/// Makes a new revision with the title, text, kind and services of an old one.
+/// Makes a new revision with the title, emoji, text, kind and services of an old one.
 /// The page stays where it is, because its old parent may be gone.
 pub async fn restore(
     State(pool): State<PgPool>,
@@ -164,6 +165,7 @@ pub async fn restore(
     let mut new = old.clone();
     new.body = wanted.body;
     new.summary.title = wanted.entry.title;
+    new.summary.emoji = wanted.entry.emoji;
     new.summary.kind = wanted.entry.kind;
     new.summary.services = wanted.entry.services;
     let why = Why {
