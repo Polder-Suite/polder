@@ -7,7 +7,7 @@ export default defineConfig({
   build: {
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
-    rollupOptions: { input: ['index.html', 'privacy.html'] },
+    rollupOptions: { input: ['index.html', 'privacy.html', 'terms.html'] },
   },
   server: { port: 5180 },
 });
