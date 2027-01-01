@@ -1171,3 +1171,63 @@ async fn a_workspace_of_another_organisation_is_unknown(pool: PgPool) {
         .await;
     assert!(across.is_err());
 }
+
+#[sqlx::test(migrations = false)]
+async fn text_that_does_not_fit_says_which_field_and_how_long_it_may_be(pool: PgPool) {
+    let api = work(pool).await;
+    create(&api, json!({})).await;
+    let sprint = |name: &str, goal: String| {
+        json!({ "name": name, "goal": goal,
+            "starts_on": "2027-01-04", "ends_on": "2027-01-15" })
+    };
+    let items = "/v1/items";
+    let cycles = "/v1/projects/PAY/cycles";
+    let comments = "/v1/items/PAY-1/comments";
+    for (path, body, title, fix) in [
+        (
+            items,
+            json!({ "project": "PAY", "title": "é".repeat(201) }),
+            "The title is too long",
+            "Use at most 200 characters",
+        ),
+        (
+            items,
+            json!({ "project": "PAY", "title": " " }),
+            "The title is empty",
+            "Send a title",
+        ),
+        (
+            cycles,
+            sprint(&"é".repeat(101), String::new()),
+            "The name is too long",
+            "Use at most 100 characters",
+        ),
+        (
+            cycles,
+            sprint("Week 1", "é".repeat(1001)),
+            "The goal is too long",
+            "Use at most 1000 characters",
+        ),
+        (
+            comments,
+            json!({ "text": "é".repeat(20_001) }),
+            "The text is too long",
+            "Use at most 20000 characters",
+        ),
+    ] {
+        let refused = api.post(&api.noor, path, body).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(refused.body["title"], title);
+        assert_eq!(refused.body["fix"], fix);
+    }
+    let long = json!({ "name": "é".repeat(101) });
+    let refused = api.put("/v1/projects/PAY", long).await;
+    assert_eq!(refused.body["title"], "The name is too long");
+    for body in [
+        sprint(&"é".repeat(100), "é".repeat(1000)),
+        sprint(" Week 1 ", String::new()),
+    ] {
+        let made = api.post(&api.noor, cycles, body).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    }
+}

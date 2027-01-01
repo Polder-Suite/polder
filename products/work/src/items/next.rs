@@ -1,32 +1,12 @@
 //! What someone should pick up now.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::status::Group;
+use super::domain::Priority;
+use crate::projects::Group;
 
-/// From most to least urgent, so that the order of the variants sorts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Priority {
-    Urgent,
-    High,
-    Medium,
-    Low,
-}
-
-impl Priority {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Urgent => "urgent",
-            Self::High => "high",
-            Self::Medium => "medium",
-            Self::Low => "low",
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Candidate {
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(super) struct Candidate {
     pub key: String,
     pub group: Group,
     pub priority: Priority,
@@ -38,7 +18,7 @@ pub struct Candidate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Why {
+pub(super) enum Why {
     /// Theirs, and already being worked on.
     InProgress,
     /// Theirs, and not started.
@@ -49,7 +29,7 @@ pub enum Why {
 
 /// The items `person` can pick up, the best first. Within one reason the order
 /// is priority, then the running cycle, then age.
-pub fn pick<'a>(person: &str, candidates: &'a [Candidate]) -> Vec<(&'a Candidate, Why)> {
+pub(super) fn pick<'a>(person: &str, candidates: &'a [Candidate]) -> Vec<(&'a Candidate, Why)> {
     let mut found: Vec<(&Candidate, Why)> = candidates
         .iter()
         .filter_map(|item| {

@@ -5,7 +5,7 @@ const STEP: i64 = 1 << 32;
 
 /// A rank between two neighbours, either of which may be absent. `None` means
 /// there is no room left, and the column must be numbered again with [`spread`].
-pub fn between(before: Option<i64>, after: Option<i64>) -> Option<i64> {
+pub(super) fn between(before: Option<i64>, after: Option<i64>) -> Option<i64> {
     match (before, after) {
         (None, None) => Some(0),
         (Some(before), None) => before.checked_add(STEP),
@@ -18,7 +18,7 @@ pub fn between(before: Option<i64>, after: Option<i64>) -> Option<i64> {
 }
 
 /// New ranks for a whole column, in order.
-pub fn spread(count: usize) -> Vec<i64> {
+pub(super) fn spread(count: usize) -> Vec<i64> {
     (0..count as i64).map(|index| index * STEP).collect()
 }
 
