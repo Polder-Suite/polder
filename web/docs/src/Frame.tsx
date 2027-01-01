@@ -11,7 +11,7 @@ function SearchField() {
   }
   return (
     <form role="search" className="dc-bar__search" onSubmit={search}>
-      <TextField label="Search pages" type="search" value={text} onChange={(event) => setText(event.target.value)} maxLength={200} required />
+      <TextField label="Search pages" type="search" placeholder="Search pages" value={text} onChange={(event) => setText(event.target.value)} maxLength={200} required />
       <Button type="submit" variant="secondary" icon="search" label="Search" />
     </form>
   );

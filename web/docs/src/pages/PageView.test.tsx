@@ -48,7 +48,8 @@ describe('Page', () => {
       'POST /v1/pages/pag_1/archive': { status: 409, body: { code: 'page_has_children', title: 'Has pages', fix: 'Move' } },
     });
     show();
-    await user.click(await screen.findByRole('button', { name: 'Archive' }));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('button', { name: 'Archive' }));
     expect(writes(calls)).toHaveLength(0);
     await user.click(screen.getAllByRole('button', { name: 'Archive' }).at(-1)!);
     await screen.findByText('There are pages under this one.');

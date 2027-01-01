@@ -6,10 +6,12 @@
 .dc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .dc-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--space-3); align-items: start; }
 
-.dc-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+.dc-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: var(--space-3); }
 .dc-choose { max-width: 320px; }
 .dc-bar__search { flex: 1 1 220px; display: flex; align-items: flex-end; gap: var(--space-2); max-width: 360px; min-width: 0; margin-right: auto; }
 .dc-bar__search .pl-field { flex: 1; min-width: 0; }
+/* The placeholder says it. The label is still read out. */
+.dc-bar__search label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dc-bar__search .pl-btn { min-height: 36px; width: 36px; }
 
 .dc-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); }
@@ -33,14 +35,31 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-crumbs li { overflow-wrap: anywhere; min-width: 0; }
 .dc-crumbs li + li::before { content: "/"; padding: 0 var(--space-2); }
 .dc-copied { font-size: 13px; color: var(--ink-muted); }
-.dc-actions:has(+ [role="status"]:empty) + [role="status"] { display: none; }
+article > [role="status"]:empty { display: none; }
+
+/* Where a page is, what it is called and what can be done with it, in little height. */
+.dc-pagetop { display: flex; flex-direction: column; gap: var(--space-1); }
+.dc-title { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.dc-title h1 { min-width: 0; overflow-wrap: anywhere; }
+.dc-title__actions { display: flex; flex: none; gap: var(--space-2); }
+.dc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); font-size: 13px; color: var(--ink-muted); }
+.dc-more[hidden] { display: none; }
+.dc-more > * { justify-content: flex-start; }
+.dc-more { gap: 2px; padding: var(--space-2); }
 
 /* The text, with the table of contents above it, or beside it when there is room. */
 .dc-reading-room { container-type: inline-size; }
 .dc-reading { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-4); }
 .dc-reading__text { min-width: 0; max-width: 700px; }
-.dc-toc { min-width: 0; max-width: 700px; padding: var(--space-3) var(--space-4); border-radius: var(--radius-panel); background: var(--surface); overflow-wrap: anywhere; }
+.dc-toc { min-width: 0; max-width: 700px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-panel); background: var(--surface); overflow-wrap: anywhere; }
+.dc-toc h2 { display: none; }
+.dc-toc__toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; min-height: 32px; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.dc-toc__toggle[aria-expanded="true"] .pl-icon { transform: rotate(180deg); }
+.dc-toc--closed { display: none; }
 @container (min-width: 620px) {
+  .dc-toc h2 { display: block; }
+  .dc-toc__toggle { display: none; }
+  .dc-toc--closed { display: block; }
   .dc-reading { grid-template-columns: minmax(0, 700px) minmax(160px, 220px); gap: var(--space-6); }
   .dc-reading__text { grid-column: 1; grid-row: 1; }
   .dc-toc { grid-column: 2; grid-row: 1; position: sticky; top: var(--space-4); }

@@ -8,6 +8,7 @@ import {
   Dialog,
   EmptyState,
   ErrorState,
+  Icon,
   Link,
   LinkButton,
   Loaded,
@@ -24,6 +25,7 @@ import {
   useWorkspaces,
   ReadOnly,
 } from '@polder/ui';
+import { MoreMenu } from '../components/MoreMenu';
 import { MoveDialog } from '../components/MoveDialog';
 import { pathTo } from '../components/Tree';
 import {
@@ -124,6 +126,8 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
   const [copied, setCopied] = useState<{ link: string; done: boolean }>();
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
+  // Only where the contents are above the text, so that they do not push it down.
+  const [contents, setContents] = useState(false);
   const scrolled = useRef<string>(undefined);
   const archived = page.archived_at !== null;
   const { canChange } = useWorkspaces();
@@ -167,7 +171,58 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
 
   return (
     <article className="pl-stack">
-      <Breadcrumb page={page} />
+      <header className="dc-pagetop">
+        <Breadcrumb page={page} />
+        <div className="dc-title">
+          <h1>{page.title}</h1>
+          <div className="dc-title__actions">
+            {canWrite && !archived && <LinkButton href={`${pageHref(page.id)}/edit`}>Edit</LinkButton>}
+            <MoreMenu>
+              <LinkButton variant="quiet" href={`${pageHref(page.id)}/history`}>
+                History
+              </LinkButton>
+              <Button variant="quiet" icon="link" onClick={() => void copy()}>
+                Copy link
+              </Button>
+              {canWrite && !archived && (
+                <>
+                  <Button variant="quiet" onClick={() => setDialog('move')}>
+                    Move
+                  </Button>
+                  <MoveWorkspace
+                    what={page.title}
+                    workspace={page.workspace}
+                    along="Pages under this one move along, with their history and suggestions. It goes to the top of the tree."
+                    onMove={async (workspace) => {
+                      await api.patch(pagePath(page.id), { workspace }, { ifMatch: etag ?? undefined });
+                      await reload();
+                    }}
+                  />
+                  <Button variant="quiet" onClick={() => setDialog('archive')}>
+                    Archive
+                  </Button>
+                </>
+              )}
+            </MoreMenu>
+          </div>
+        </div>
+        <div className="dc-meta">
+          <KindTag kind={page.kind} />
+          <span>
+            Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
+          </span>
+          {page.services.length > 0 && (
+            <span>
+              Services: <Services keys={page.services} />
+            </span>
+          )}
+          {waiting > 0 && (
+            <Link href={`/suggestions?page=${encodeURIComponent(page.id)}`}>
+              {waiting === 1 ? '1 suggestion is waiting.' : `${waiting}${open.data?.next_cursor ? ' or more' : ''} suggestions are waiting.`}
+            </Link>
+          )}
+        </div>
+      </header>
       <ReadOnly workspace={page.workspace} />
       {archived && (
         <Banner
@@ -191,61 +246,6 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
         </Banner>
       )}
       {suggested && <Banner tone="success" title="Your suggestion was sent.">It changes the page when someone accepts it.</Banner>}
-      {waiting > 0 && (
-        <Banner
-          tone="progress"
-          title={waiting === 1 ? '1 suggestion is waiting.' : `${waiting}${open.data?.next_cursor ? ' or more' : ''} suggestions are waiting.`}
-          action={
-            <LinkButton variant="secondary" href={`/suggestions?page=${encodeURIComponent(page.id)}`}>
-              Read them
-            </LinkButton>
-          }
-        />
-      )}
-      <PageHeader title={page.title}>
-        Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
-      </PageHeader>
-      {(page.kind === 'runbook' || page.services.length > 0) && (
-        <div className="pl-row">
-          <KindTag kind={page.kind} />
-          {page.services.length > 0 && (
-            <span>
-              <span className="pl-muted">Services: </span>
-              <Services keys={page.services} />
-            </span>
-          )}
-        </div>
-      )}
-      <div className="pl-row dc-actions">
-        {canWrite && !archived && (
-          <LinkButton href={`${pageHref(page.id)}/edit`}>Edit</LinkButton>
-        )}
-        <LinkButton variant="secondary" href={`${pageHref(page.id)}/history`}>
-          History
-        </LinkButton>
-        <Button variant="secondary" icon="link" onClick={() => void copy()}>
-          Copy link
-        </Button>
-        {canWrite && !archived && (
-          <>
-            <Button variant="quiet" onClick={() => setDialog('move')}>
-              Move
-            </Button>
-            <MoveWorkspace
-              what={page.title}
-              workspace={page.workspace}
-              along="Pages under this one move along, with their history and suggestions. It goes to the top of the tree."
-              onMove={async (workspace) => {
-                await api.patch(pagePath(page.id), { workspace }, { ifMatch: etag ?? undefined });
-                await reload();
-              }}
-            />
-            <Button variant="quiet" onClick={() => setDialog('archive')}>
-              Archive
-            </Button>
-          </>
-        )}
-      </div>
       <div role="status">
         {copied && (
           <p className="dc-copied">
@@ -260,7 +260,16 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
               <h2 id="toc" className="body-strong">
                 On this page
               </h2>
-              <ul>
+              <button
+                type="button"
+                className="dc-toc__toggle body-strong"
+                aria-expanded={contents}
+                onClick={() => setContents(!contents)}
+              >
+                On this page
+                <Icon name="chevron" />
+              </button>
+              <ul className={contents ? undefined : 'dc-toc--closed'}>
                 {page.sections.map((section) => (
                   <li key={section.anchor} className={`dc-toc__${Math.min(section.level, 3)}`}>
                     <Link

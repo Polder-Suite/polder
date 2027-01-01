@@ -107,7 +107,8 @@ describe('the menu of Docs', () => {
         return found(page({ workspace: 'web' }));
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Move to another workspace' }));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('button', { name: 'Move to another workspace' }));
     screen.getByText(/Pages under this one move along/);
     await user.click(screen.getByRole('combobox', { name: 'To which workspace?' }));
     await user.click(screen.getByRole('option', { name: 'Web' }));

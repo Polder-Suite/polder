@@ -19,6 +19,7 @@ export {
 } from './workspaces';
 export { MoveWorkspace } from './components/MoveWorkspace';
 export { ReadOnly } from './components/ReadOnly';
+export { useDismiss } from './shell/useDismiss';
 export { Gate, useSubmit, type DoorProps } from './shell/Gate';
 export { startApp } from './startApp';
 export { PolderApp, type AppProps } from './shell/PolderApp';
