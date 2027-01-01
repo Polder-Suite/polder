@@ -59,7 +59,7 @@ volumes:
   postgres:
 ```
 
-The log shows the setup code for the first account. For others than yourself, put it behind https, set `PUBLIC_URL` to that address and use your own database password.
+Without a sign-in provider it starts too, and shows a page with the exact addresses to fill in there. The log shows the setup code for the first account. For others than yourself, put it behind https, set `PUBLIC_URL` to that address and use your own database password.
 
 | Setting | Meaning |
 | --- | --- |

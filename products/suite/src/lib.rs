@@ -5,6 +5,8 @@
 //! background work. This only hands each request to one of them, and a product hands its
 //! calls to Hub to Hub's router instead of sending them over the network.
 
+mod setup;
+
 use std::{
     net::SocketAddr,
     sync::{
@@ -66,7 +68,8 @@ pub struct Settings {
     pub listen_addr: SocketAddr,
     /// In the order of [`PRODUCTS`].
     pub databases: [PgConnectOptions; 5],
-    pub provider: Provider,
+    /// Without one nobody can sign in, and the program only explains how to set one.
+    pub provider: Option<Provider>,
     pub open_sign_up: bool,
 }
 
@@ -80,14 +83,11 @@ impl Settings {
             _ => lookup(name),
         })?;
         let (public_url, databases) = places(lookup)?;
-        let Some(provider) = config.provider else {
-            bail!("{}", server::provider_missing(&public_url));
-        };
         Ok(Self {
             public_url,
             listen_addr: config.listen_addr,
             databases,
-            provider,
+            provider: config.provider,
             open_sign_up: config.open_sign_up,
         })
     }
@@ -188,6 +188,13 @@ impl Suite {
     /// Starts every product. A product whose database does not work keeps trying, while
     /// the others run. Needs a Tokio runtime.
     pub fn start(settings: Settings) -> anyhow::Result<Self> {
+        let Some(provider) = settings.provider else {
+            tracing::warn!("{}", server::provider_missing(&settings.public_url));
+            return Ok(Self::without_provider(
+                &settings.public_url,
+                settings.open_sign_up,
+            ));
+        };
         // Hub and the products are in one program, so nobody else needs to know it, and
         // nothing that is stored depends on it.
         let secret = auth::new_secret().context("no random secret")?;
@@ -209,7 +216,7 @@ impl Suite {
             if let Some(hub) = &hub {
                 sign_in.use_local_hub(Router::clone(hub));
             } else {
-                sign_in.use_provider(settings.provider.clone());
+                sign_in.use_provider(provider.clone());
                 if settings.open_sign_up {
                     sign_in.allow_sign_up();
                 }
@@ -239,6 +246,17 @@ impl Suite {
             .fallback(dispatch)
             .with_state(routers);
         Ok(Self { router, tasks })
+    }
+
+    /// Only the page that explains how to set a provider. No product runs.
+    fn without_provider(public_url: &str, open_sign_up: bool) -> Self {
+        let mut tasks = JoinSet::new();
+        // So that `failed` does not return.
+        tasks.spawn(std::future::pending());
+        Self {
+            router: setup::router(public_url, open_sign_up),
+            tasks,
+        }
     }
 
     /// Returns only when the work of a product stopped, which is a bug. The program must
@@ -403,6 +421,13 @@ mod tests {
     }
 
     #[test]
+    fn needs_no_provider_to_start() {
+        let none = [("GITHUB_CLIENT_ID", ""), ("GITHUB_CLIENT_SECRET", "")];
+        assert!(load(&none).unwrap().provider.is_none());
+        assert!(load(&[]).unwrap().provider.is_some());
+    }
+
+    #[test]
     fn refuses_one_database_for_two_products_and_wrong_settings() {
         for set in [
             vec![
@@ -417,7 +442,6 @@ mod tests {
             vec![("DOCS_DATABASE_URL", "hunter2")],
             vec![("PUBLIC_URL", "")],
             vec![("PUBLIC_URL", "https://acme.example/polder")],
-            vec![("GITHUB_CLIENT_ID", ""), ("GITHUB_CLIENT_SECRET", "")],
             vec![("GITHUB_CLIENT_SECRET", "")],
         ] {
             let error = format!("{:#}", load(&set).err().unwrap());

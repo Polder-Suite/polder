@@ -70,7 +70,7 @@ fn start(databases: [PgConnectOptions; 5], github: GitHubApp) -> Suite {
         public_url: PUBLIC_URL.to_owned(),
         listen_addr: "127.0.0.1:0".parse().unwrap(),
         databases,
-        provider: Provider::GitHub(github),
+        provider: Some(Provider::GitHub(github)),
         open_sign_up: true,
     })
     .unwrap()
@@ -166,6 +166,52 @@ async fn health_becomes(router: &Router, status: StatusCode) -> Value {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("/health did not answer {status}");
+}
+
+/// The database does not exist, because nothing may need it yet.
+fn without_provider(open_sign_up: bool) -> Suite {
+    let nowhere: PgConnectOptions = "postgres://polder:hunter2@db.invalid/polder"
+        .parse()
+        .unwrap();
+    Suite::start(Settings {
+        public_url: PUBLIC_URL.to_owned(),
+        listen_addr: "127.0.0.1:0".parse().unwrap(),
+        databases: std::array::from_fn(|_| nowhere.clone()),
+        provider: None,
+        open_sign_up,
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn explains_how_to_set_a_provider_when_there_is_none() {
+    let mut suite = without_provider(false);
+    let health = get(&suite.router, "/health").await;
+    assert_eq!(health.status, StatusCode::OK);
+    assert_eq!(health.body, json!({ "status": "setup" }));
+
+    for (method, path) in [
+        ("GET", "/"),
+        ("GET", "/docs/a/b"),
+        ("POST", "/on-call/v1/events"),
+    ] {
+        let page = send(&suite.router, method, path, &[], json!({})).await;
+        // Not a success, so that a script sees that its call did nothing.
+        assert_eq!(page.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        for url in ["", "/github", "/oidc"] {
+            let shown = format!("<code>{PUBLIC_URL}{url}</code>");
+            assert!(page.text.contains(&shown), "{path}: {shown}");
+        }
+        assert!(page.text.contains("setup code"));
+        assert!(!page.text.contains("hunter2"));
+        assert!(!page.text.contains("{address}") && !page.text.contains("{next}"));
+    }
+    // It keeps running until it is restarted with a provider.
+    let stopped = tokio::time::timeout(Duration::from_millis(50), suite.failed()).await;
+    assert!(stopped.is_err());
+
+    let open = get(&without_provider(true).router, "/").await;
+    assert!(!open.text.contains("setup code"));
 }
 
 #[sqlx::test(migrations = false)]

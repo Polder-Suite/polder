@@ -23,8 +23,8 @@ Make it from scratch under Workspace, Templates, New Template. Do not generate i
 | `PUBLIC_URL` | `https://${{RAILWAY_PUBLIC_DOMAIN}}` | The address in the browser, without a path. |
 | `PORT` | `4100` | The port for the healthcheck. |
 | `OPEN_SIGN_UP` | `false` | `true` lets anybody make an organisation. |
-| `GITHUB_CLIENT_ID` | empty, required | The client ID of your GitHub OAuth app. Make one at https://github.com/settings/developers |
-| `GITHUB_CLIENT_SECRET` | empty, required | A client secret of the same GitHub OAuth app. |
+| `GITHUB_CLIENT_ID` | empty, optional | Leave empty at first. Polder shows how to get it once it runs. |
+| `GITHUB_CLIENT_SECRET` | empty, optional | Leave empty at first. Polder shows how to get it once it runs. |
 
 ## Overview text
 
@@ -38,16 +38,16 @@ Polder Suite is a free, open source set of tools for teams that build and run so
 
 ## About Hosting Polder Suite
 
-The template starts one program with every product, and one Postgres with a database for each product. People log in with GitHub, so you need a GitHub OAuth app:
+The template starts one program with every product, and one Postgres with a database for each product. People log in with GitHub:
 
-1. Make an OAuth app at https://github.com/settings/developers. You do not know your address yet, so use `https://example.com` for both URLs.
-2. Deploy this template with the client ID and a client secret of that app.
-3. Copy the address of the Polder Suite service in Railway. In the OAuth app, set the homepage URL to that address and the authorization callback URL to that address with `/github` at the end.
-4. Open the address. The setup code it asks for is in the deploy log of the Polder Suite service.
+1. Deploy this template. There is nothing to fill in.
+2. Open the address of the Polder Suite service. The page shows how to make a GitHub OAuth app, with the addresses to copy.
+3. Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in the variables of the Polder Suite service, and deploy the change.
+4. Open the address again. The setup code it asks for is in the deploy log of the Polder Suite service.
 
 After that, invite others on the People page.
 
-With your own domain, set `PUBLIC_URL` to it and change the two URLs of the OAuth app. To log in with an OpenID Connect provider instead, remove the two `GITHUB_` variables and set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. The redirect URL is your address with `/oidc` at the end.
+With your own domain, set `PUBLIC_URL` to it and change the two URLs of the OAuth app. To log in with an OpenID Connect provider instead, leave the two `GITHUB_` variables empty and set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. The redirect URL is your address with `/oidc` at the end.
 
 Services on the free plan of Railway sleep when nobody uses them. On-call does not escalate while it sleeps.
 

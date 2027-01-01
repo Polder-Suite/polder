@@ -9,7 +9,7 @@ run="polder-check-$$"
 products=(on-call catalog work docs hub)
 
 clean_up() {
-  docker rm --force --volumes "$run-postgres" "$run-suite-postgres" "$run-suite" \
+  docker rm --force --volumes "$run-postgres" "$run-suite-postgres" "$run-suite" "$run-setup" \
     "${products[@]/#/$run-}" >/dev/null 2>&1 || true
   docker network rm "$run" >/dev/null 2>&1 || true
 }
@@ -102,6 +102,20 @@ for product in "${products[@]}"; do
   stop_politely "$container"
   echo "$product works"
 done
+
+# Without a sign-in provider the suite explains how to set one, and needs no database.
+docker run --detach --name "$run-setup" --publish 127.0.0.1::4100 \
+  --env DATABASE_URL="postgres://polder:polder@nowhere.invalid:5432/polder" \
+  --env PUBLIC_URL="https://app.invalid" \
+  "ghcr.io/polder-suite/polder-suite:$tag" >/dev/null
+address=$(address_of "$run-setup")
+if ! wait_for fetch "$address/health" ||
+  ! curl --silent --max-time 5 "$address/" | grep -q 'https://app.invalid/github'; then
+  docker logs "$run-setup" >&2
+  exit 1
+fi
+stop_politely "$run-setup"
+echo "setup page works"
 
 # Every product in one program, on an empty Postgres of its own. Its public address does
 # not exist, so starting to sign in only works when the call to Hub stays in the program.
