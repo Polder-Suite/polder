@@ -1,18 +1,16 @@
 //! Polder Docs.
 
-mod collections;
+mod domain;
 mod erasure;
+mod features;
 mod limits;
-mod pages;
-mod revisions;
-mod search;
 mod shared;
-mod suggestions;
 mod tools;
 
 use std::sync::Arc;
 
 use axum::Router;
+use features::{collections, pages, revisions, search, suggestions};
 use polder_core::{
     server::{self, Product},
     sign_in::SignIn,

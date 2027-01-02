@@ -1,16 +1,8 @@
-//! What several features use: lists, fields of a request and the lock.
+//! What every feature needs: pages of a list, and the lock that every write takes.
 
-use polder_core::{domain::Text, error::ApiError};
-use serde::{Deserialize, Deserializer, Serialize};
+use polder_core::error::ApiError;
+use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
-
-/// Why something changed.
-pub(crate) type Note = Text<500>;
-
-/// Only spaces is the same as leaving it out.
-pub(crate) fn note_of(note: Option<&str>) -> Result<Option<Note>, ApiError> {
-    Ok(Note::parse_optional("note", note)?)
-}
 
 #[derive(Serialize)]
 pub(crate) struct List<T> {
@@ -46,24 +38,6 @@ pub(crate) fn cut<T>(mut items: Vec<T>, limit: i64, key: impl Fn(&T) -> String) 
     items.truncate(limit as usize);
     let next_cursor = items.last().filter(|_| more).map(key);
     List { items, next_cursor }
-}
-
-/// For a field where leaving it out and sending null differ.
-pub(crate) fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
-}
-
-pub(crate) fn not_null<T>(field: &str, value: Option<T>) -> Result<T, ApiError> {
-    value.ok_or_else(|| {
-        ApiError::invalid(
-            format!("{field} cannot be empty"),
-            format!("Send a {field}, or leave it out to keep the current one"),
-        )
-    })
 }
 
 /// One change at a time per organisation. That keeps the order of pages without
