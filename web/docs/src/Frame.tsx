@@ -1,6 +1,17 @@
-/** Search in the header of Docs, and the button to make a page, on top of its pages. */
+/** The collections and search in the header of Docs, and the button to make something, on top of its pages. */
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Icon, LinkButton, navigate, TextField, usePath, useSession, useWorkspaces } from '@polder/ui';
+import { Button, navigate, TextField, usePath, useSession, useWorkspaces } from '@polder/ui';
+import { CollectionsMenu } from './components/CollectionsMenu';
+import { CreateMenu } from './components/CreateMenu';
+
+export function DocsHeader() {
+  return (
+    <>
+      <CollectionsMenu />
+      <HeaderSearch />
+    </>
+  );
+}
 
 export function HeaderSearch() {
   const [text, setText] = useState('');
@@ -36,11 +47,7 @@ export function DocsFrame({ page, workspace, children }: {
   return (
     <>
       <div className={makes ? 'dc-content dc-content--create pl-stack' : 'dc-content pl-stack'}>{children}</div>
-      {makes && (
-        <LinkButton href={under ? `/new?parent=${encodeURIComponent(under)}` : '/new'} className="dc-create" aria-label="New page">
-          <Icon name="plus" size={24} />
-        </LinkButton>
-      )}
+      {makes && <CreateMenu under={under} />}
     </>
   );
 }

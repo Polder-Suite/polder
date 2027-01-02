@@ -1,7 +1,7 @@
 /** The collections of a workspace, and the one you are in. */
-import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { api, inWorkspace, useSession, useSharedData, useWorkspaces, type Page } from '@polder/ui';
-import { store } from './data';
+import { store, useAttempt } from './data';
 
 export interface Collection {
   id: string;
@@ -42,6 +42,35 @@ export function useCollections() {
   const all = found.data?.items ?? [];
   const current = workspace === null ? undefined : (all.find((one) => one.id === id) ?? all[0]);
   return { ...found, all, current };
+}
+
+/** The form for a new collection in the workspace you are in, which becomes the chosen one. */
+export function useNewCollection(done?: () => void) {
+  const { current } = useWorkspaces();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const attempt = useAttempt();
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    const body = { ...(current !== null ? { workspace: current } : {}), name: text.trim() };
+    try {
+      const made = await api.post<Collection>('/v1/collections', body, { idempotencyKey: attempt.key(body) });
+      attempt.done();
+      chooseCollection(made.workspace, made.id);
+      setText('');
+      done?.();
+    } catch (caught) {
+      attempt.failed(caught);
+      setError(caught);
+    }
+    setBusy(false);
+  }
+
+  return { text, setText, busy, error, add };
 }
 
 /** For a page: you go to its collection. Once per thing, so that it never fights the person. */

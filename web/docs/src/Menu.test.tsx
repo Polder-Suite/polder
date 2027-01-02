@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { PolderApp } from '@polder/ui';
 import { type Reply } from '@polder/ui/testing';
+import { DocsHeader } from './Frame';
 import { DocsMenu } from './Menu';
 import { nav, routes, settings } from './routes';
 import { COLLECTION, found, list, mockDocs, page, PAYMENTS, SESSION, suggestion, writes } from './testing';
@@ -44,18 +45,19 @@ function show(address: string, others: Record<string, Reply | (() => Reply)> = {
     'GET /v1/tree?workspace=payments': { body: { items: [node('pag_1', 'Card payments failing', 'payments')] } },
     ...others,
   });
-  render(<PolderApp product="docs" productName="Docs" nav={nav} menu={DocsMenu} settings={settings} routes={routes} />);
+  render(<PolderApp product="docs" productName="Docs" nav={nav} header={DocsHeader} menu={DocsMenu} settings={settings} routes={routes} />);
   return calls;
 }
 const menu = () => screen.findByRole('region', { name: 'Pages' });
+const switcher = () => screen.findByRole('button', { name: /^Collections/ });
 
 describe('the menu of Docs', () => {
   it('has the tree of pages and nothing about workspaces when there is one', async () => {
     const calls = show('/', { 'GET /v1/workspaces': list(PAYMENTS) });
-    await screen.findByRole('link', { name: 'Suggestions 1 waiting' });
     const tree = await within(await menu()).findByRole('navigation', { name: 'Pages in Handbook' });
     await within(tree).findByRole('link', { name: 'Card payments failing' });
-    expect(screen.getByRole('link', { name: 'Archived pages' }).getAttribute('href')).toBe('/archived');
+    // Only the collection and its pages.
+    expect(within(await menu()).getAllByRole('link').map((link) => link.textContent)).toEqual(['Handbook', 'Card payments failing']);
     await screen.findByRole('heading', { level: 1, name: 'Handbook' });
     expect(screen.queryByRole('button', { name: /switch workspace/ })).toBeNull();
     expect(screen.queryByText('Payments')).toBeNull();
@@ -113,8 +115,8 @@ describe('the menu of Docs', () => {
     await within(await menu()).findByRole('link', { name: 'Card payments failing' });
     expect(within(await menu()).queryByRole('link', { name: 'Restart' })).toBeNull();
 
-    await user.click(screen.getByRole('combobox', { name: 'Collection' }));
-    await user.click(screen.getByRole('option', { name: 'Runbooks' }));
+    await user.click(await switcher());
+    await user.click(screen.getByRole('button', { name: 'Runbooks' }));
     await screen.findByRole('heading', { level: 1, name: 'Runbooks' });
     await within(await menu()).findByRole('link', { name: 'Restart' });
     expect(within(await menu()).queryByRole('link', { name: 'Card payments failing' })).toBeNull();
@@ -156,6 +158,28 @@ describe('the menu of Docs', () => {
     expect(writes(calls)[0]!.body).toEqual({ workspace: 'payments', name: 'Runbooks' });
   });
 
+  it('has the other lists under Collections, with what is waiting', async () => {
+    const user = userEvent.setup();
+    show('/', { 'GET /v1/workspaces': list(PAYMENTS) });
+    await user.click(await screen.findByRole('button', { name: 'Collections 1 waiting' }));
+    expect(screen.getByRole('link', { name: 'All collections' }).getAttribute('href')).toBe('/collections');
+    expect(screen.getByRole('link', { name: 'Archived pages' }).getAttribute('href')).toBe('/archived');
+    await user.click(screen.getByRole('link', { name: 'Suggestions 1 waiting' }));
+    expect(window.location.pathname).toBe('/suggestions');
+    expect(screen.queryByRole('link', { name: 'All collections' })).toBeNull();
+  });
+
+  it('opens a collection from the list of all of them', async () => {
+    const user = userEvent.setup();
+    show('/collections', {
+      'GET /v1/collections?workspace=payments': list(COLLECTION, RUNBOOKS),
+      'GET /v1/pages?collection=col_2': list(),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Runbooks' }));
+    await screen.findByRole('heading', { level: 1, name: 'Runbooks' });
+    expect(window.location.pathname).toBe('/');
+  });
+
   it('has no screen for a space of before', async () => {
     show('/spaces/payments', { 'GET /v1/workspaces': list(PAYMENTS) });
     await screen.findByRole('heading', { name: 'This page does not exist' });
@@ -167,6 +191,7 @@ describe('the menu of Docs', () => {
       [`${WAITING}&workspace=payments`]: { status: 500 },
     });
     await screen.findByRole('heading', { name: 'There are no runbooks yet' });
+    await userEvent.setup().click(await switcher());
     screen.getByRole('link', { name: 'Suggestions' });
     expect(screen.queryByRole('alert')).toBeNull();
   });

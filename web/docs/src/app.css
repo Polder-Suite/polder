@@ -9,15 +9,18 @@
 .dc-choose { max-width: 320px; }
 
 /* Search, in the header. The button is inside the field. */
-.dc-search { position: relative; flex: 1; min-width: 0; max-width: 360px; margin-left: auto; }
+.dc-search { position: relative; flex: 1; min-width: 0; margin-left: auto; }
 .dc-search input { padding-right: 36px !important; }
 /* The placeholder says it. The label is still read out. */
 .dc-search label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dc-search input::-webkit-search-cancel-button { display: none; }
 .dc-search .pl-btn { position: absolute; right: 2px; bottom: 2px; }
 
-/* The button to make a page, which stays in the corner. */
-.dc-create { position: fixed; z-index: 5; right: var(--space-4); bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); width: 56px; height: 56px; padding: 0; border-radius: 50%; box-shadow: var(--shadow-overlay); }
+/* The button to make a page or a collection, which stays in the corner. */
+.dc-create { position: fixed; z-index: 5; right: var(--space-4); bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); }
+.dc-create .dc-create__button { width: 56px; height: 56px; padding: 0; border-radius: 50%; box-shadow: var(--shadow-overlay); }
+.dc-create__panel { top: auto; bottom: calc(100% + var(--space-2)); width: 200px; gap: 2px; padding: var(--space-2); }
+.dc-create__panel > * { justify-content: flex-start; }
 /* So that it does not cover the last lines. */
 .dc-content--create { padding-bottom: 72px; }
 
@@ -40,7 +43,18 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-tree__emoji { margin-right: 6px; }
 .dc-tree__none { padding: var(--space-1) 10px; color: var(--ink-muted); }
 .dc-menu { min-width: 0; }
-.pl-side .dc-menu__manage { min-height: 32px; margin-left: 26px; padding: 0 8px; color: var(--ink-muted); font-size: 12px; text-decoration: underline; }
+.pl-side .dc-menu__collection { font-weight: 700; font-size: 16px; overflow-wrap: anywhere; }
+
+/* The collections, in the header next to the name of the product. */
+.pl-top:has(> .dc-switch) .pl-top__name { flex: none; }
+.dc-switch > .pl-btn { gap: var(--space-2); }
+.dc-switch__panel { left: 0; right: auto; width: min(260px, calc(100vw - 32px)); max-height: min(480px, 80vh); overflow-y: auto; gap: 2px; padding: var(--space-2); }
+.dc-switch__panel > :is(a, button) { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: var(--space-2); min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); font: 500 14px/20px var(--font-sans); text-align: left; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
+.dc-switch__panel > :is(a, button):hover { background: var(--neutral-subtle); }
+.dc-switch__panel > [aria-current] { background: var(--action-subtle); color: var(--action-ink); font-weight: 700; }
+.dc-switch__panel > .pl-menu__line { flex: none; }
+.dc-open { padding: 0; border: 0; background: none; color: var(--ink); font: 600 14px/20px var(--font-sans); text-align: left; cursor: pointer; }
+.dc-open:hover { text-decoration: underline; }
 
 .dc-crumbs ol { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; color: var(--ink-muted); }
 .dc-crumbs li { overflow-wrap: anywhere; min-width: 0; }
@@ -198,6 +212,8 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-history > :first-child { flex-basis: 420px; }
 
 @media (max-width: 720px) {
+  /* The icon and the count say enough. The label is still read out. */
+  .dc-switch__label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dc-tree .dc-tree__row a { min-height: 40px; padding-block: 10px; }
   .dc-tree__toggle { width: 32px; height: 40px; }
   .dc-tree ul ul { margin-left: 15px; }

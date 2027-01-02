@@ -7,14 +7,14 @@ import {
   EmptyState,
   ErrorState,
   Loaded,
+  navigate,
   PageHeader,
   ReadOnly,
   TextField,
   useSession,
   useWorkspaces,
 } from '@polder/ui';
-import { chooseCollection, collectionPath, useCollections, type Collection } from '../collections';
-import { useAttempt } from '../data';
+import { chooseCollection, collectionPath, useCollections, useNewCollection, type Collection } from '../collections';
 import { Actions } from '../parts';
 
 export function CollectionsPage() {
@@ -42,7 +42,18 @@ export function CollectionsPage() {
                 <ul className="dc-list">
                   {found.all.map((one) => (
                     <li key={one.id}>
-                      <div className="dc-list__main">{one.name}</div>
+                      <div className="dc-list__main">
+                        <button
+                          type="button"
+                          className="dc-open"
+                          onClick={() => {
+                            chooseCollection(one.workspace, one.id);
+                            navigate('/');
+                          }}
+                        >
+                          {one.name}
+                        </button>
+                      </div>
                       {canArrange && (
                         <>
                           <Button variant="secondary" onClick={() => setDialog({ what: 'rename', collection: one })}>
@@ -68,28 +79,7 @@ export function CollectionsPage() {
 }
 
 function NewCollection() {
-  const { current } = useWorkspaces();
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
-  const attempt = useAttempt();
-
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(undefined);
-    const body = { ...(current !== null ? { workspace: current } : {}), name: text.trim() };
-    try {
-      const made = await api.post<Collection>('/v1/collections', body, { idempotencyKey: attempt.key(body) });
-      attempt.done();
-      chooseCollection(made.workspace, made.id);
-      setText('');
-    } catch (caught) {
-      attempt.failed(caught);
-      setError(caught);
-    }
-    setBusy(false);
-  }
+  const { text, setText, busy, error, add } = useNewCollection();
 
   return (
     <>
