@@ -211,37 +211,6 @@ pub struct Item {
     pub missing: bool,
 }
 
-/// What an agent may not do to an item that exists.
-pub fn check_agent_change(before: &Item, after: &Item) -> Result<(), ApiError> {
-    let refused =
-        |title: &str, fix: &str| Err(ApiError::forbidden("agent_not_allowed", title, fix));
-    if before.owner != after.owner {
-        // This changes who gets paged.
-        let what = if before.kind == Kind::Service {
-            "a service"
-        } else {
-            "an item"
-        };
-        return refused(
-            &format!("An agent cannot give {what} to another team by itself"),
-            "Leave the owner as it is, or ask the person you act for to change it",
-        );
-    }
-    if before.kind != after.kind {
-        return refused(
-            "An agent cannot change the kind of an item by itself",
-            "Leave the kind as it is, or ask the person you act for to change it",
-        );
-    }
-    if (before.lifecycle == Lifecycle::Retired) != (after.lifecycle == Lifecycle::Retired) {
-        return refused(
-            "An agent cannot retire an item or bring it back by itself",
-            "Leave the lifecycle as it is, or ask the person you act for to change it",
-        );
-    }
-    Ok(())
-}
-
 pub fn check_kind(item: &Item, only: Kind) -> Result<(), ApiError> {
     if item.kind == only {
         return Ok(());

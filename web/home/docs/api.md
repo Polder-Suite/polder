@@ -21,7 +21,7 @@ Make a token on the **API tokens** page of Hub and choose the products it works 
 | Who uses it | What it can do |
 | --- | --- |
 | Me, in a script or tool | Acts as you |
-| An agent that acts for me | Acts for you, with limits on what agents may do |
+| An agent that acts for me | Acts for you. The history says that an agent did it |
 | A service, such as a CI pipeline | Belongs to one workspace, and to no person |
 
 Choose only the permissions it needs, and an end date. A personal or agent token never does more than you may do yourself. Send it with every call:

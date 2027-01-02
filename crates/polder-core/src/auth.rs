@@ -94,18 +94,6 @@ impl Actor {
             ))
         }
     }
-
-    /// For actions that need an approval. Refused until approvals exist.
-    pub fn refuse_agent(&self) -> Result<(), ApiError> {
-        if self.kind == ActorKind::Agent {
-            return Err(ApiError::forbidden(
-                "agent_not_allowed",
-                "An agent cannot do this by itself",
-                "Ask the person you act for to do it",
-            ));
-        }
-        Ok(())
-    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Actor {

@@ -41,8 +41,7 @@ pub async fn find(pool: &PgPool, actor: &Actor, arguments: Value) -> Result<Valu
 pub fn register_service() -> Tool {
     Tool {
         name: "register_service",
-        description: "Add a service or update it. Fields you leave out stay the same. \
-                      Giving a service to another team is not possible.",
+        description: "Add a service or update it. Fields you leave out stay the same.",
         input_schema: json!({
             "type": "object",
             "properties": {

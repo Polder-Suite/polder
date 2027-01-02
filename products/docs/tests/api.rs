@@ -103,43 +103,6 @@ async fn search(api: &Api, query: &str) -> Value {
     answer.body
 }
 
-const SETTINGS: &str = "/v1/workspaces/general/settings";
-
-#[sqlx::test(migrations = false)]
-async fn what_agents_may_do_is_set_per_workspace(pool: PgPool) {
-    let api = docs(pool).await;
-    let settings = api.get(SETTINGS).await.body;
-    assert_eq!(
-        settings,
-        json!({ "workspace": "general", "agents_edit_directly": false })
-    );
-    let saved = api
-        .put(SETTINGS, json!({ "agents_edit_directly": true }))
-        .await;
-    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
-    assert_eq!(api.get(SETTINGS).await.body, saved.body);
-    // Another workspace has its own.
-    api.workspace("org_1", "ops").await;
-    let other = api.get("/v1/workspaces/ops/settings").await.body;
-    assert_eq!(other["agents_edit_directly"], false);
-
-    let missing = api.get("/v1/workspaces/nope/settings").await;
-    assert_eq!(missing.status, StatusCode::NOT_FOUND);
-    for body in [
-        json!({}),
-        json!({ "agents_edit_directly": true, "private": true }),
-    ] {
-        let refused = api.put(SETTINGS, body).await;
-        assert!(refused.status.is_client_error(), "{}", refused.body);
-    }
-    // An agent cannot give itself more room.
-    for token in [&api.agent, &api.service] {
-        let body = json!({ "agents_edit_directly": true });
-        let refused = api.send(token, "PUT", SETTINGS, &[], body).await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    }
-}
-
 #[sqlx::test(migrations = false)]
 async fn a_page_is_made_and_read(pool: PgPool) {
     let api = docs(pool).await;
@@ -398,7 +361,7 @@ async fn an_archived_page_is_hidden_and_can_come_back(pool: PgPool) {
 
     assert_eq!(archive(&a).await.body["code"], "page_has_children");
     let open = suggested(&api, &b, edit("zebra", "horse")).await;
-    for token in [&api.agent, &api.service] {
+    for token in [&api.service] {
         let refused = act(&api, token, format!("/v1/pages/{b}/archive")).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN);
     }
@@ -530,8 +493,8 @@ async fn every_revision_stays_and_can_be_restored(pool: PgPool) {
         let missing = api.get(&format!("{path}/{number}")).await;
         assert_eq!(missing.status, StatusCode::NOT_FOUND, "{number}");
     }
-    let refused = act(&api, &api.agent, restore).await;
-    assert_eq!(refused.body["code"], "agent_must_suggest");
+    let restored = act(&api, &api.agent, restore).await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
     // Postgres itself refuses to rewrite history.
     for sql in ["UPDATE revisions SET note = 'x'", "DELETE FROM revisions"] {
         assert!(sqlx::query(sql).execute(&api.pool).await.is_err(), "{sql}");
@@ -556,7 +519,7 @@ async fn a_suggestion_is_accepted_on_the_current_text(pool: PgPool) {
 
     // An edit somewhere else is no problem.
     change(&api, &id, edit("Call Noor", "Call Eva")).await;
-    for token in [&api.agent, &api.service] {
+    for token in [&api.service] {
         for action in ["accept", "reject"] {
             let refused = act(&api, token, format!("/v1/suggestions/{one}/{action}")).await;
             assert_eq!(refused.status, StatusCode::FORBIDDEN);
@@ -668,29 +631,12 @@ async fn agents_and_services_are_held_back(pool: PgPool) {
         assert_eq!(made.body["created_by"], person);
     }
     let id = create(&api, json!({ "body": "one" })).await;
-    let refused = patch(&api, &api.agent, &id, 1, edit("one", "two")).await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    assert_eq!(refused.body["code"], "agent_must_suggest");
-    assert!(refused.body["fix"].as_str().unwrap().contains(&id));
-    let refused = patch(&api, &api.agent, &id, 1, json!({ "title": "x" })).await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
-
-    let body = json!({ "agents_edit_directly": true });
-    api.put(SETTINGS, body).await;
     let changed = patch(&api, &api.agent, &id, 1, edit("one", "two")).await;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     assert_eq!(changed.body["updated_actor"], "agent");
-    // Still not these, and a service never edits.
     let one = suggested(&api, &id, edit("two", "three")).await;
-    for path in [
-        format!("/v1/suggestions/{one}/accept"),
-        format!("/v1/suggestions/{one}/reject"),
-        format!("/v1/pages/{id}/archive"),
-        format!("/v1/pages/{id}/unarchive"),
-    ] {
-        let refused = act(&api, &api.agent, path).await;
-        assert_eq!(refused.body["code"], "agent_not_allowed");
-    }
+    let rejected = act(&api, &api.agent, format!("/v1/suggestions/{one}/reject")).await;
+    assert_eq!(rejected.status, StatusCode::OK, "{}", rejected.body);
     let refused = patch(&api, &api.service, &id, 2, edit("two", "x")).await;
     assert_eq!(refused.body["code"], "person_required");
     let allowed = suggest(&api, &api.service, &id, edit("two", "x")).await;
@@ -849,7 +795,6 @@ async fn permissions_are_checked(pool: PgPool) {
     let mut all = calls(&id, &suggestion);
     for path in [
         "/v1/tree",
-        SETTINGS,
         "/v1/pages",
         "/v1/suggestions",
         "/v1/search?q=noor",
@@ -857,8 +802,6 @@ async fn permissions_are_checked(pool: PgPool) {
     ] {
         all.push(("GET", path.to_owned(), Value::Null));
     }
-    let settings = json!({ "agents_edit_directly": true });
-    all.push(("PUT", SETTINGS.to_owned(), settings));
     let new = json!({ "title": "x" });
     all.push(("POST", "/v1/pages".to_owned(), new.clone()));
     for (method, path, body) in all {
@@ -886,7 +829,6 @@ async fn permissions_are_checked(pool: PgPool) {
     .await;
     let mut readable = calls(&id, &suggestion);
     readable.push(("GET", "/v1/tree".to_owned(), Value::Null));
-    readable.push(("GET", SETTINGS.to_owned(), Value::Null));
     readable.push(("POST", "/v1/pages".to_owned(), new));
     for (method, path, body) in readable {
         let answer = api
@@ -959,9 +901,6 @@ async fn another_organisation_sees_and_touches_nothing(pool: PgPool) {
     }
 
     // Their own workspace with the same key stays apart.
-    let body = json!({ "agents_edit_directly": true });
-    let theirs = api.send(&other, "PUT", SETTINGS, &[], body).await;
-    assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
     empty(&api, "/v1/tree?workspace=general").await;
     let body = json!({ "title": "x", "parent": id });
     let refused = api.post(&other, "/v1/pages", body).await;
@@ -989,8 +928,6 @@ async fn another_organisation_sees_and_touches_nothing(pool: PgPool) {
         }
     }
     assert_eq!(page(&api, &id).await, before);
-    let mine = api.get(SETTINGS).await.body;
-    assert_eq!(mine["agents_edit_directly"], false);
     let read = api.get(&format!("/v1/suggestions/{suggestion}")).await;
     assert_eq!(read.body["state"], "open");
 }
@@ -1139,9 +1076,6 @@ async fn a_page_never_moves_to_another_workspace(pool: PgPool) {
     create(&api, json!({ "title": "B", "parent": a })).await;
     let target = create(&api, json!({ "workspace": "ops", "title": "T" })).await;
     let there = page(&api, &target).await["collection"].clone();
-    // Where agents may edit directly they cannot either.
-    api.put(SETTINGS, json!({ "agents_edit_directly": true }))
-        .await;
     for who in [&api.noor, &api.agent] {
         for (body, code) in [
             (json!({ "workspace": "ops" }), "workspace_fixed"),
@@ -1293,10 +1227,10 @@ async fn a_workspace_has_collections_of_pages(pool: PgPool) {
         .await;
     assert_eq!(renamed.body["name"], "How to", "{}", renamed.body);
 
-    // Only an empty one goes away, and only people arrange them.
+    // Only an empty one goes away, and a service arranges nothing.
     let refused = api.send(&api.noor, "DELETE", &path, &[], Value::Null).await;
     assert_eq!(refused.body["code"], "collection_has_pages");
-    for token in [&api.agent, &api.service] {
+    for token in [&api.service] {
         for (method, path, body) in [
             ("POST", "/v1/collections", json!({ "name": "x" })),
             ("PATCH", path.as_str(), json!({ "name": "x" })),

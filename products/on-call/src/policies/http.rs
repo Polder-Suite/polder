@@ -121,7 +121,6 @@ pub(super) async fn put(
     Body(policy): Body<Policy>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("policies:write")?;
-    actor.refuse_agent()?;
     let id = Key::parse("policy", &id)?;
     let services = domain::services(policy.services)?;
     let name = Name::parse("name", &policy.name)?;

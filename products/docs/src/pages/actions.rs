@@ -1,12 +1,7 @@
 //! What can be done with a page, with the checks. The API and the tools use the same
 //! functions, and so do revisions and suggestions.
 
-use polder_core::{
-    access::ChangeableWorkspace,
-    auth::{Actor, ActorKind},
-    error::ApiError,
-    id, workspaces,
-};
+use polder_core::{access::ChangeableWorkspace, auth::Actor, error::ApiError, id, workspaces};
 use sqlx::{PgConnection, PgPool};
 
 use super::{
@@ -19,7 +14,6 @@ use crate::{
     collections,
     revisions::{self, Action},
     search,
-    settings::agents_edit_directly,
     shared::{Note, lock_organisation, not_null},
 };
 
@@ -37,33 +31,10 @@ pub(crate) fn check_not_archived(page: &Page) -> Result<(), ApiError> {
 
 /// Who may change this page: a person, or an agent acting for one where the
 /// workspace allows that. Returns the workspace of the page.
-pub(crate) async fn check_editor(
-    connection: &mut PgConnection,
-    actor: &Actor,
-    page: &Page,
-) -> Result<ChangeableWorkspace, ApiError> {
+pub(crate) fn check_editor(actor: &Actor, page: &Page) -> Result<ChangeableWorkspace, ApiError> {
     actor.require("pages:write")?;
     actor.person()?;
-    let Summary {
-        id,
-        workspace,
-        workspace_id,
-        ..
-    } = &page.summary;
-    let changeable = actor.changeable_workspace(Some(workspace_id))?;
-    if actor.kind != ActorKind::Agent
-        || agents_edit_directly(connection, &actor.organisation_id, workspace_id).await?
-    {
-        return Ok(changeable);
-    }
-    Err(ApiError::forbidden(
-        "agent_must_suggest",
-        format!("An agent cannot change an existing page in the workspace {workspace}"),
-        format!(
-            "Propose the change with POST /v1/pages/{id}/suggestions or the tool suggest_edit. \
-             A person accepts it."
-        ),
-    ))
+    actor.changeable_workspace(Some(&page.summary.workspace_id))
 }
 
 /// Checks that a page can go under a parent in a collection. A new page is `None`.

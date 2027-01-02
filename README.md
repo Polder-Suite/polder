@@ -25,7 +25,7 @@ Polder Suite is a set of tools for teams that build and run software. You host i
 
 - **One program and one Postgres database per product, plus Polder Hub.** Hub handles signing in; alerts, workers, API tokens and open sessions keep working while Hub is down.
 - **Everything goes through a public API.** The screens use the same calls as your own scripts.
-- **AI agents can help through MCP.** An agent acts for a person, and cannot do things such as declare a serious incident or change a schedule.
+- **AI agents can help through MCP.** An agent acts for a person, and with its permissions it can do what that person can.
 - **Every change is logged,** with who made it.
 
 The [API design](docs/api-design.md) describes the calls and the choices behind them.

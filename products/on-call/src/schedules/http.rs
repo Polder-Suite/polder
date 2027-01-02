@@ -166,7 +166,6 @@ pub(super) async fn put(
     Body(new): Body<NewSchedule>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("schedules:write")?;
-    actor.refuse_agent()?;
     let id = Key::parse("schedule", &id)?;
     let rotation = CheckedRotation::parse(Rotation {
         name: new.name,
@@ -252,7 +251,6 @@ pub(super) async fn add_override(
     Body(new): Body<NewOverride>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("schedules:write")?;
-    actor.refuse_agent()?;
     let period = domain::Period::of_override(new.from, new.until)?;
     let mut transaction = pool.begin().await?;
     let schedule = store::changeable(&mut transaction, &actor, &id)
@@ -290,7 +288,6 @@ pub(super) async fn remove_override(
     Path((id, override_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     actor.require("schedules:write")?;
-    actor.refuse_agent()?;
     let mut transaction = pool.begin().await?;
     let no_override = || {
         ApiError::not_found(

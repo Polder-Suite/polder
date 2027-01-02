@@ -92,7 +92,6 @@ pub(super) async fn put(
     Body(new): Body<NewProject>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("projects:write")?;
-    actor.refuse_agent()?;
     actor.person()?;
     let key = ProjectKey::parse(&key)?;
     let name = ProjectName::parse("name", &new.name)?;

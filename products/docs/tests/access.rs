@@ -207,10 +207,6 @@ async fn an_outsider_finds_nothing_of_a_private_workspace(pool: PgPool) {
         api.same_as_unknown(&api.eva, "POST", &path, &suggestion, "sug_nothere", body)
             .await;
     }
-    let settings = json!({ "agents_edit_directly": true });
-    let path = "/v1/workspaces/{}/settings";
-    api.same_as_unknown(&api.eva, "PUT", path, "secret", "nothere", settings)
-        .await;
     let path = format!("/v1/pages/{general}");
     api.same_as_unknown(
         &api.eva,
@@ -257,7 +253,6 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
             assert_code(&answer, StatusCode::FORBIDDEN, "not_a_member");
         }
     }
-    let settings = "/v1/workspaces/open/settings";
     for (method, path, body) in [
         (
             "PATCH",
@@ -279,11 +274,6 @@ async fn an_open_workspace_is_read_by_all_and_changed_by_its_members(pool: PgPoo
             "POST",
             format!("/v1/suggestions/{suggestion}/reject"),
             json!({}),
-        ),
-        (
-            "PUT",
-            settings.to_owned(),
-            json!({ "agents_edit_directly": true }),
         ),
     ] {
         let answer = api.send(&api.eva, method, &path, &any, body).await;

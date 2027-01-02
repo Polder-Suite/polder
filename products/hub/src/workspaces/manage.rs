@@ -70,7 +70,6 @@ pub(super) async fn begin(
     actor: &Actor,
     key: &str,
 ) -> Result<(Transaction<'static, Postgres>, Managed), ApiError> {
-    actor.refuse_agent()?;
     if actor.require(MANAGE).is_ok() {
         return begin_as_organisation_admin(pool, sign_in, actor, key).await;
     }

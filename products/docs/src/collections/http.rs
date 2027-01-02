@@ -21,10 +21,9 @@ use super::{
 };
 use crate::shared::lock_organisation;
 
-/// A person who is not an agent arranges the collections.
+/// A person or their agent arranges the collections.
 fn arranger(actor: &Actor) -> Result<(), ApiError> {
     actor.require("pages:write")?;
-    actor.refuse_agent()?;
     actor.person()?;
     Ok(())
 }

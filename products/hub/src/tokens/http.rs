@@ -78,7 +78,7 @@ pub(super) async fn list(
     actor: Actor,
 ) -> Result<Json<Value>, ApiError> {
     let mut connection = pool.acquire().await?;
-    let sees_all = actor.kind == ActorKind::Person && actor.require(MANAGE).is_ok();
+    let sees_all = actor.kind != ActorKind::Service && actor.require(MANAGE).is_ok();
     let managed = if actor.is_session {
         store::administers(&mut connection, &actor).await?
     } else {

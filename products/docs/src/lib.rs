@@ -6,7 +6,6 @@ mod limits;
 mod pages;
 mod revisions;
 mod search;
-mod settings;
 mod shared;
 mod suggestions;
 mod tools;
@@ -40,7 +39,6 @@ pub const PRODUCT: Product = Product {
 
 pub fn router(pool: PgPool, sign_in: Arc<SignIn>) -> Router {
     let api = Router::new()
-        .merge(settings::routes())
         .merge(collections::routes())
         .merge(pages::routes())
         .merge(revisions::routes())

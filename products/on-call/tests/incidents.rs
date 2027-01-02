@@ -466,15 +466,15 @@ async fn roles_go_to_people_in_the_organisation(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_agent_is_refused_what_needs_approval(pool: PgPool) {
+async fn an_agent_can_do_what_its_person_can(pool: PgPool) {
     let api = Api::new(pool).await;
     let key = api.incident().await;
     let path = format!("/v1/incidents/{key}");
     for (method, path, body) in [
         (
-            "POST",
-            "/v1/incidents".to_owned(),
-            json!({ "title": "x", "severity": 1 }),
+            "PUT",
+            format!("{path}/roles/lead"),
+            json!({ "person": "eva" }),
         ),
         (
             "POST",
@@ -486,47 +486,13 @@ async fn an_agent_is_refused_what_needs_approval(pool: PgPool) {
             format!("{path}/updates"),
             json!({ "text": "x", "status": "resolved" }),
         ),
-        ("POST", format!("{path}/resolve"), json!({ "text": "x" })),
-        (
-            "PUT",
-            format!("{path}/roles/lead"),
-            json!({ "person": "eva" }),
-        ),
-        (
-            "PUT",
-            format!("{path}/roles/communication"),
-            json!({ "person": null }),
-        ),
     ] {
         let answer = api.send(&api.agent, method, &path, &[], body).await;
-        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
-        assert_eq!(answer.body["code"], "agent_not_allowed");
-        assert!(
-            answer.body["fix"]
-                .as_str()
-                .unwrap()
-                .contains("person you act for")
-        );
+        assert!(answer.status.is_success(), "{path}: {}", answer.body);
     }
-    for (tool, arguments) in [
-        ("declare_incident", json!({ "title": "x", "severity": 1 })),
-        (
-            "post_update",
-            json!({ "incident_key": key, "text": "x", "audience": "public" }),
-        ),
-        (
-            "post_update",
-            json!({ "incident_key": key, "text": "x", "status": "resolved" }),
-        ),
-    ] {
-        let (is_error, body) = api.tool(&api.agent, tool, arguments).await;
-        assert!(is_error, "{tool}");
-        assert_eq!(body["code"], "agent_not_allowed", "{tool}");
-    }
-    assert_eq!(kinds(&api.timeline(&key).await), ["declared"]);
-    let list = api.get("/v1/incidents").await.body;
-    assert_eq!(list["items"].as_array().unwrap().len(), 1);
-    assert_eq!(list["items"][0]["status"], "investigating");
+    let arguments = json!({ "title": "x", "severity": 1 });
+    let (is_error, body) = api.tool(&api.agent, "declare_incident", arguments).await;
+    assert!(!is_error, "{body}");
 }
 
 #[sqlx::test(migrations = false)]

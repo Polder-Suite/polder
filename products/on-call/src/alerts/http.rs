@@ -144,8 +144,6 @@ pub(super) async fn escalate(
     Path(id): Path<String>,
 ) -> Result<Json<Alert>, ApiError> {
     actor.require("alerts:write")?;
-    // Paging someone needs an approval when an agent asks for it.
-    actor.refuse_agent()?;
     let mut transaction = pool.begin().await?;
     let (held, alert) = store::lock(&mut transaction, &actor, &id).await?;
     match alert.status {

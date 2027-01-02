@@ -170,7 +170,6 @@ pub(super) async fn get(
 /// Only a person decides, however much the workspace allows an agent.
 fn decider(actor: &Actor) -> Result<(), ApiError> {
     actor.require("pages:write")?;
-    actor.refuse_agent()?;
     actor.person()?;
     Ok(())
 }

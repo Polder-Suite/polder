@@ -272,7 +272,6 @@ struct Row {
 /// who manages the organisation, because the numbers count private workspaces too.
 async fn list(State(pool): State<PgPool>, actor: Actor) -> Result<Json<Value>, ApiError> {
     actor.require(MANAGE)?;
-    actor.refuse_agent()?;
     actor.person()?;
     let limits: Vec<Row> = sqlx::query_as(
         "SELECT resource, what, most, source, scope, condition, amount FROM limits

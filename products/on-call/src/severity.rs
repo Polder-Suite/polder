@@ -9,8 +9,6 @@ use serde::Serialize;
 pub(crate) struct Severity(i16);
 
 impl Severity {
-    pub const MOST_SERIOUS: Self = Self(1);
-
     pub fn parse(severity: i64) -> Result<Self, Invalid> {
         let nearest = Self::nearest(severity);
         if i64::from(nearest.0) == severity {
@@ -49,7 +47,7 @@ mod tests {
 
     #[test]
     fn a_severity_of_an_event_is_moved_to_the_nearest() {
-        assert_eq!(Severity::nearest(-3), Severity::MOST_SERIOUS);
+        assert_eq!(Severity::nearest(-3), Severity(1));
         assert_eq!(Ok(Severity::nearest(99)), Severity::parse(4));
     }
 }

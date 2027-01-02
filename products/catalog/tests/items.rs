@@ -414,9 +414,6 @@ async fn only_a_retired_item_that_no_source_sees_can_be_deleted(pool: PgPool) {
         .send(&api.noor, "DELETE", "/v1/items/old", &stale, Value::Null)
         .await;
     assert_eq!(answer.status, StatusCode::PRECONDITION_FAILED);
-    let (status, _) = delete(&api, &api.agent, "old").await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-
     let (status, _) = delete(&api, &api.noor, "old").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(api.get("/v1/items/old").await.status, StatusCode::NOT_FOUND);
@@ -533,48 +530,23 @@ async fn services_are_a_view_of_the_items_of_that_kind(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_agent_cannot_change_the_kind_or_retire_or_delete(pool: PgPool) {
+async fn an_agent_can_change_the_kind_retire_and_delete(pool: PgPool) {
     let api = catalog(pool).await;
     item(&api, "db", json!({ "kind": "database", "owner": "orders" })).await;
     item(&api, "old", json!({ "lifecycle": "retired" })).await;
-    let same = json!({ "kind": "database", "owner": "orders" });
-    for (key, body) in [
-        ("db", json!({ "kind": "server", "owner": "orders" })),
-        ("db", json!({ "owner": "orders" })),
-        ("db", json!({ "kind": "database", "owner": "storefront" })),
-        (
-            "db",
-            json!({ "kind": "database", "owner": "orders", "lifecycle": "retired" }),
-        ),
-        ("old", json!({})),
-    ] {
-        let path = format!("/v1/items/{key}");
-        let answer = api.send(&api.agent, "PUT", &path, &[], body.clone()).await;
-        assert_eq!(answer.body["code"], "agent_not_allowed", "{key} {body}");
-    }
-    let answer = api.send(&api.agent, "PUT", "/v1/items/db", &[], same).await;
-    assert_eq!(answer.status, StatusCode::OK);
-    let (status, body) = delete(&api, &api.agent, "old").await;
-    assert_eq!(
-        (status, &body["code"]),
-        (StatusCode::FORBIDDEN, &json!("agent_not_allowed"))
-    );
-
-    for arguments in [
-        json!({ "key": "db", "kind": "server" }),
-        json!({ "key": "db", "lifecycle": "retired" }),
-        json!({ "key": "old", "lifecycle": "live" }),
-    ] {
-        let (is_error, body) = api.tool(&api.agent, "register_item", arguments).await;
-        assert!(is_error);
-        assert_eq!(body["code"], "agent_not_allowed");
-    }
+    let body = json!({ "kind": "server", "owner": "storefront", "lifecycle": "retired" });
+    let answer = api.send(&api.agent, "PUT", "/v1/items/db", &[], body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let arguments = json!({ "key": "db", "lifecycle": "live" });
+    let (is_error, body) = api.tool(&api.agent, "register_item", arguments).await;
+    assert!(!is_error, "{body}");
     let db = read(&api, "/v1/items/db").await;
     assert_eq!(
-        (&db["kind"], &db["owner"]),
-        (&json!("database"), &json!("orders"))
+        (&db["kind"], &db["owner"], &db["lifecycle"]),
+        (&json!("server"), &json!("storefront"), &json!("live"))
     );
-    assert_eq!(read(&api, "/v1/items/old").await["lifecycle"], "retired");
+    let (status, body) = delete(&api, &api.agent, "old").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
 
 #[sqlx::test(migrations = false)]

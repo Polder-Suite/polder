@@ -60,7 +60,7 @@ pub(super) async fn restore(
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, &actor.organisation_id).await?;
     let old = pages::read(&mut transaction, &actor, &id).await?;
-    let workspace = pages::check_editor(&mut transaction, &actor, &old).await?;
+    let workspace = pages::check_editor(&actor, &old)?;
     pages::check_not_archived(&old)?;
     check_revision(&headers, old.summary.revision)?;
     let Revision { entry, body } = store::read(&mut transaction, &actor, &id, &revision).await?;

@@ -90,9 +90,9 @@ export function NewTokenDialog({
   // A token of a service for Hub sees the whole organisation, so only who manages it.
   const offered = found.products.filter((product) => kind !== 'service' || product.id !== HUB_ID || can(MANAGE));
   const products = offered.filter((product) => on.includes(product.id));
-  // Agents and services are never allowed to manage accounts.
+  // A service is never allowed to manage accounts.
   const possible = (product: Available) =>
-    product.permissions.filter((permission) => kind === 'person' || permission !== MANAGE);
+    product.permissions.filter((permission) => kind !== 'service' || permission !== MANAGE);
   const permissionsOf = (product: Available) =>
     possible(product).filter(
       {

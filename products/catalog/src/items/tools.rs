@@ -50,9 +50,7 @@ pub fn register_item() -> Tool {
     Tool {
         name: "register_item",
         description: "Add an item of any kind or update it. Fields you leave out stay \
-                      the same, and so do properties you do not name. You cannot give \
-                      an item to another team, change its kind, retire it or bring it \
-                      back.",
+                      the same, and so do properties you do not name.",
         input_schema: json!({
             "type": "object",
             "properties": {

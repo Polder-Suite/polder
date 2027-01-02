@@ -237,9 +237,6 @@ async fn a_link_replaced_or_withdrawn_while_it_is_accepted_does_not_work(pool: P
 async fn managing_accounts_needs_its_own_permission_and_a_person(pool: PgPool) {
     let (site, noor) = Site::with_people(pool).await;
     let tom = site.join(&noor, "tom", "member").await;
-    let agent = site
-        .token(ActorKind::Agent, Some("noor"), PRODUCT.permissions)
-        .await;
     let service = site
         .token(ActorKind::Service, None, PRODUCT.permissions)
         .await;
@@ -263,7 +260,6 @@ async fn managing_accounts_needs_its_own_permission_and_a_person(pool: PgPool) {
         let answer = site.send(method, path, &tom, body.clone()).await;
         assert_code(&answer, StatusCode::FORBIDDEN, "missing_permission");
         for (token, code) in [
-            (&agent, "agent_not_allowed"),
             (&service, "person_required"),
             (&weak, "missing_permission"),
             (&strong, "missing_permission"),

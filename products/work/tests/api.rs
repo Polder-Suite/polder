@@ -524,11 +524,11 @@ async fn comments_and_deleting(pool: PgPool) {
                 .await
         }
     };
-    for token in [api.agent.clone(), api.service.clone()] {
+    for token in [api.service.clone()] {
         assert_eq!(delete(token).await.status, StatusCode::FORBIDDEN);
     }
     assert_eq!(
-        delete(api.noor.clone()).await.status,
+        delete(api.agent.clone()).await.status,
         StatusCode::NO_CONTENT
     );
     assert_eq!(delete(api.noor.clone()).await.status, StatusCode::NOT_FOUND);
@@ -697,7 +697,7 @@ async fn agents_and_services_are_held_back(pool: PgPool) {
     let operations: Vec<Value> = (0..21)
         .map(|_| json!({ "create": { "project": "PAY", "title": "x" } }))
         .collect();
-    // Creating many is fine, changing more than 20 is not.
+    // An agent sends batches as large as a person does.
     let body = json!({ "operations": operations });
     let made = api.post(&api.agent, "/v1/items/batch", body).await;
     assert_eq!(made.status, StatusCode::OK, "{}", made.body);
@@ -707,10 +707,7 @@ async fn agents_and_services_are_held_back(pool: PgPool) {
             .collect();
         json!({ "operations": operations })
     };
-    let refused = api.post(&api.agent, "/v1/items/batch", changes(21)).await;
-    assert_eq!(refused.body["code"], "agent_not_allowed");
-    assert_eq!(api.get("/v1/items/PAY-1").await.body["priority"], "medium");
-    let allowed = api.post(&api.agent, "/v1/items/batch", changes(20)).await;
+    let allowed = api.post(&api.agent, "/v1/items/batch", changes(21)).await;
     assert_eq!(allowed.status, StatusCode::OK);
 
     let moved = api
@@ -723,7 +720,7 @@ async fn agents_and_services_are_held_back(pool: PgPool) {
     assert_eq!(moved.status, StatusCode::OK);
     let cycle_path = format!("/v1/projects/PAY/cycles/{sprint}");
     let new_cycle = json!({ "name": "x", "starts_on": "2027-01-01", "ends_on": "2027-01-02" });
-    for token in [&api.agent, &api.service] {
+    for token in [&api.service] {
         for (method, path, body) in [
             ("PUT", "/v1/projects/PAY".to_owned(), json!({ "name": "x" })),
             (

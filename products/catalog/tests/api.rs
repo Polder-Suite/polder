@@ -312,7 +312,7 @@ async fn a_organisation_cannot_see_or_change_another(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_agent_cannot_change_the_owner(pool: PgPool) {
+async fn an_agent_can_change_the_owner(pool: PgPool) {
     let api = catalog(pool).await;
     ok(
         &api,
@@ -320,20 +320,12 @@ async fn an_agent_cannot_change_the_owner(pool: PgPool) {
         json!({ "name": "Web", "owner": "orders" }),
     )
     .await;
-    for body in [
-        json!({ "owner": "storefront" }),
-        json!({ "name": "No owner" }),
-    ] {
-        let answer = api
-            .send(&api.agent, "PUT", "/v1/services/web", &[], body)
-            .await;
-        assert_eq!(answer.body["code"], "agent_not_allowed");
-    }
-    let service = api.get("/v1/services/web").await.body;
-    assert_eq!(
-        (&service["name"], &service["owner"]),
-        (&json!("Web"), &json!("orders"))
-    );
+    let body = json!({ "owner": "storefront" });
+    let answer = api
+        .send(&api.agent, "PUT", "/v1/services/web", &[], body)
+        .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["owner"], "storefront");
 }
 
 #[sqlx::test(migrations = false)]
@@ -346,15 +338,9 @@ async fn an_agent_can_help_through_mcp(pool: PgPool) {
     let (_, service) = api.tool(&api.agent, "register_service", change).await;
     assert_eq!(service["owner"], "storefront");
     assert_eq!(service["outside_content"]["name"], "Web shop");
-    let (is_error, body) = api
-        .tool(
-            &api.agent,
-            "register_service",
-            json!({ "key": "web", "owner": "orders" }),
-        )
-        .await;
-    assert!(is_error);
-    assert_eq!(body["code"], "agent_not_allowed");
+    let change = json!({ "key": "web", "owner": "orders" });
+    let (_, service) = api.tool(&api.agent, "register_service", change).await;
+    assert_eq!(service["owner"], "orders");
 
     sync(
         &api,

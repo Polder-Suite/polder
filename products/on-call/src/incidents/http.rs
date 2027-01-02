@@ -9,7 +9,7 @@ use axum::{
 use chrono::Utc;
 use polder_core::{
     audit,
-    auth::{Actor, ActorKind},
+    auth::Actor,
     error::ApiError,
     http::{Body, Query, check_version, etag},
     workspaces,
@@ -177,13 +177,6 @@ pub(super) async fn declare(
     let person = Person::acting(actor)?;
     let title = Title::parse("title", &new.title)?;
     let severity = Severity::parse(new.severity)?;
-    if severity == Severity::MOST_SERIOUS {
-        refuse_agent(
-            actor,
-            "An agent cannot declare a severity 1 incident",
-            "Ask the person you act for to declare it, or declare severity 2 to 4",
-        )?;
-    }
     let mut declaration = Declaration {
         title,
         severity,
@@ -329,13 +322,6 @@ pub(super) async fn update(
     actor.person()?;
     let text = UpdateText::parse("text", &new.text)?;
     let audience = Audience::parse(new.audience.as_deref())?;
-    if audience == Audience::Public {
-        refuse_agent(
-            actor,
-            "An agent cannot post a public update",
-            "Post it with the audience internal, and ask the person you act for to publish it",
-        )?;
-    }
     let asked = match new.status.as_deref() {
         None => None,
         Some(status) => Some(Status::parse(status).ok_or_else(|| {
@@ -345,13 +331,6 @@ pub(super) async fn update(
             )
         })?),
     };
-    if asked == Some(Status::Resolved) {
-        refuse_agent(
-            actor,
-            "An agent cannot end an incident",
-            "Post the update without a status, and ask the person you act for to resolve it",
-        )?;
-    }
 
     let mut transaction = pool.begin().await?;
     let (changeable, incident) = store::lock(&mut transaction, actor, key).await?;
@@ -407,11 +386,6 @@ pub(super) async fn put_role(
     Body(body): Body<Role>,
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("incidents:write")?;
-    refuse_agent(
-        &actor,
-        "An agent cannot give someone a role",
-        "Ask the person you act for to do it",
-    )?;
     actor.person()?;
     let role = domain::Role::parse(&role).ok_or_else(|| {
         ApiError::not_found(
@@ -636,12 +610,4 @@ pub(super) async fn get_postmortem(
         markdown: postmortem(&draft),
         key: incident.key,
     }))
-}
-
-/// Like [`Actor::refuse_agent`], with what to do instead.
-fn refuse_agent(actor: &Actor, title: &str, fix: &str) -> Result<(), ApiError> {
-    if actor.kind == ActorKind::Agent {
-        return Err(ApiError::forbidden("agent_not_allowed", title, fix));
-    }
-    Ok(())
 }

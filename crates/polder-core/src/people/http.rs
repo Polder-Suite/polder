@@ -59,7 +59,6 @@ pub(super) async fn put(
     Body(new): Body<NewPerson>,
 ) -> Result<Json<Person>, ApiError> {
     actor.require("people:write")?;
-    actor.refuse_agent()?;
     let key = Key::parse("person", &key)?;
     let details = Details::parse(&new.name, new.email.as_deref())?;
     let mut transaction = pool.begin().await?;

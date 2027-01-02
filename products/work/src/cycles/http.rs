@@ -96,10 +96,9 @@ async fn changeable(
     Ok((cycle, workspace))
 }
 
-/// Who may plan: a person, not an agent or a service.
+/// Who may plan: a person or their agent, not a service.
 fn planner(actor: &Actor) -> Result<(), ApiError> {
     actor.require("projects:write")?;
-    actor.refuse_agent()?;
     actor.person()?;
     Ok(())
 }

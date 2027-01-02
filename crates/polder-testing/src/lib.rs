@@ -273,7 +273,7 @@ impl Api {
         expected.sort_unstable();
         assert_eq!(found, expected);
         // The numbers count private workspaces too.
-        for token in [&self.service, &self.agent] {
+        for token in [&self.service] {
             let refused = self
                 .send(token, "GET", "/v1/limits", &[], Value::Null)
                 .await;

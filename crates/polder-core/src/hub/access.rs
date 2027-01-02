@@ -78,7 +78,6 @@ pub(super) async fn save_link(
 
 /// For a person who manages accounts, or their own token.
 fn check_reader(actor: &Actor) -> Result<(), ApiError> {
-    actor.refuse_agent()?;
     actor.person()?;
     actor.require(MANAGE)
 }

@@ -220,7 +220,7 @@ pub(super) async fn patch(
     let mut transaction = pool.begin().await?;
     lock_organisation(&mut transaction, organisation).await?;
     let old = store::read(&mut transaction, &actor, &id).await?;
-    let at = check_editor(&mut transaction, &actor, &old).await?;
+    let at = check_editor(&actor, &old)?;
     require_if_match(&headers)?;
     check_not_archived(&old)?;
     check_revision(&headers, old.summary.revision)?;
@@ -359,11 +359,9 @@ pub(super) async fn unarchive(
     Ok(answer(page))
 }
 
-/// Until approvals exist, an agent cannot make a page disappear, also not where
-/// it may edit.
+/// Who may make a page disappear: a person or their agent.
 fn archiver(actor: &Actor) -> Result<(), ApiError> {
     actor.require("pages:write")?;
-    actor.refuse_agent()?;
     actor.person()?;
     Ok(())
 }

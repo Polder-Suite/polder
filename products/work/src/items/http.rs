@@ -89,7 +89,6 @@ pub(super) async fn delete(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     changer(&actor)?;
-    actor.refuse_agent()?;
     let mut transaction = begin_change(&pool, &actor).await?;
     let item = read(&mut transaction, &actor, &key).await?;
     let workspace = actor.changeable_workspace(Some(&item.workspace_id))?;

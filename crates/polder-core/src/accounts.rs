@@ -101,7 +101,6 @@ pub async fn begin_managing(
     actor: &Actor,
     product: &Product,
 ) -> Result<(Transaction<'static, Postgres>, Manager), ApiError> {
-    actor.refuse_agent()?;
     actor.require(MANAGE)?;
     actor.person()?;
     let (transaction, manager) = begin(pool, actor, product).await?;

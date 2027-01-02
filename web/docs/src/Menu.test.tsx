@@ -5,7 +5,7 @@ import { PolderApp } from '@polder/ui';
 import { type Reply, pickAction } from '@polder/ui/testing';
 import { DocsHeader } from './Frame';
 import { DocsMenu } from './Menu';
-import { nav, routes, settings } from './routes';
+import { nav, routes } from './routes';
 import { COLLECTION, found, list, mockDocs, page, PAYMENTS, SESSION, suggestion, writes } from './testing';
 
 const WAITING = 'GET /v1/suggestions?state=open&limit=100';
@@ -45,7 +45,7 @@ function show(address: string, others: Record<string, Reply | (() => Reply)> = {
     'GET /v1/tree?workspace=payments': { body: { items: [node('pag_1', 'Card payments failing', 'payments')] } },
     ...others,
   });
-  render(<PolderApp product="docs" productName="Docs" nav={nav} header={DocsHeader} menu={DocsMenu} settings={settings} routes={routes} />);
+  render(<PolderApp product="docs" productName="Docs" nav={nav} header={DocsHeader} menu={DocsMenu} routes={routes} />);
   return calls;
 }
 const menu = () => screen.findByRole('region', { name: 'Pages' });

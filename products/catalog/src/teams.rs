@@ -57,7 +57,6 @@ async fn save(
 ) -> Result<impl IntoResponse, ApiError> {
     actor.require("teams:write")?;
     // The team decides who gets paged.
-    actor.refuse_agent()?;
     let key = Key::parse("team", &key)?;
     let organisation = &actor.organisation_id;
     let mut transaction = pool.begin().await?;

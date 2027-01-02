@@ -5,11 +5,6 @@ import { api, ApiError, newIdempotencyKey, useData, inWorkspace, usePeople, useS
 export type Kind = 'page' | 'runbook';
 export type ActorKind = 'person' | 'agent' | 'service';
 
-export interface Settings {
-  workspace: string;
-  agents_edit_directly: boolean;
-}
-
 export interface Summary {
   id: string;
   workspace: string;
@@ -108,7 +103,6 @@ export const MAX_BODY = 100_000;
 
 export const pagePath = (id: string) => `/v1/pages/${encodeURIComponent(id)}`;
 export const pageHref = (id: string) => `/pages/${encodeURIComponent(id)}`;
-export const settingsPath = (key: string) => `/v1/workspaces/${encodeURIComponent(key)}/settings`;
 
 /** `a, b c` becomes `['a', 'b', 'c']`. */
 export const serviceList = (text: string) => text.split(/[\s,]+/).filter(Boolean);

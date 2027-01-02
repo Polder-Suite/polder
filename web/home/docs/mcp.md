@@ -1,6 +1,6 @@
 # MCP for agents
 
-On-call, Catalog, Work and Docs each have an MCP server, so that AI agents can help. An agent acts for a person: it never does more than that person may, and some things are kept for people, such as changing a schedule.
+On-call, Catalog, Work and Docs each have an MCP server, so that AI agents can help. An agent acts for a person: it never does more than that person may. Within the permissions of its token it can do what that person can, so choose them with care.
 
 ## Connect
 

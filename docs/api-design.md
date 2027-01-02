@@ -11,7 +11,7 @@ Every Polder product is a public API first. The screens, scripts and agents all 
 - **REST with JSON** under `/v1`, one API per product, described in OpenAPI.
 - **One MCP server per product** at `/mcp`, with four to nine tools shaped around tasks instead of endpoints.
 - **No product needs another one.** They connect through a shared key for each service, events and links.
-- **Agents act as themselves, on behalf of a person.** Paging people, public updates and deleting wait for a person’s approval.
+- **Agents act as themselves, on behalf of a person.** With the permission for it, an agent can do what its person can, and the history says that an agent did it.
 - **On-call accepts an event only after it is safely stored.** A lost alert is the one failure the design cannot allow.
 
 ## Rules every API follows
@@ -130,7 +130,7 @@ Calls on Polder Hub:
 - **A session is a cookie that ends after 30 days.** Pages cannot read it, and only the product's own pages can make changes with it. All of `/v1` accepts a session or a token.
 - **MCP accepts only tokens,** never a session.
 - **Only Hub has invitations.** Whoever makes one passes on `/invitation#{secret}`. It works once, for 7 days, and a new link replaces the old one. The part after the `#` never reaches a server log.
-- **Managing Hub accounts needs `accounts:write`.** Nobody can give permissions they do not have, or make a link for someone who has more. `people:write` is not enough, and agents and services are refused.
+- **Managing Hub accounts needs `accounts:write`.** Nobody can give permissions they do not have, or make a link for someone who has more. `people:write` is not enough, and services are refused.
 - **An account without a linked account at the provider,** such as after a change of provider, cannot log in. An invitation links one. Whoever runs Hub can print such a link for someone with all permissions with `polder-hub sign-in <key> [organisation]`. It is valid for a few minutes.
 - **Blocking someone** also deletes the open links that they made.
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
@@ -190,29 +190,7 @@ Products ask each other questions over REST and tell each other about changes th
 
 Permissions are named after the thing and the action: `alerts:read`, `alerts:write`, `people:page`.
 
-Three levels decide what an agent may do:
-
-| Level | Examples | What happens |
-| --- | --- | --- |
-| Read | Who is on call, search docs | Runs straight away |
-| Write | Create work, add an internal update | Runs if the permission was granted, and is logged |
-| Approval | Page a person, publish to customers, delete | Waits until a person says yes |
-
-A call that needs approval answers with 202 and an approval to follow:
-
-```json
-{
-  "status": "needs_approval",
-  "approval": {
-    "id": "apr_01K7",
-    "summary": "Page Eva Smit about INC-58",
-    "requested_by": { "type": "agent", "name": "Triage agent", "on_behalf_of": "noor" },
-    "expires_at": "2027-01-04T14:20:00Z"
-  }
-}
-```
-
-Only a signed-in person can approve, through `POST /v1/approvals/{id}/approve`. An agent token is always refused there.
+An agent has the same rights as a token that acts as its person, limited by the permissions of the token. Nothing waits for an approval. The audit log says that it was an agent and for whom it acted.
 
 Text from alerts, pages and comments reaches agents marked as outside content. Tools never treat it as an instruction.
 
@@ -243,7 +221,7 @@ GET /v1/workspaces
 ```
 
 - **A workspace has a `key`** like that of a service, which is unique in the organisation and never changes, and a `name`. The list is in order of name, with the archived ones in it.
-- **Organisation admins make, archive and restore workspaces,** and whoever makes one is its admin. They and the admins of a workspace rename it, manage its members and make it private or open; a workspace admin only in a browser session. Agents and services can do none of this. The last one that is not archived cannot be archived: `last_workspace`. An organisation has at most 500, with the archived ones: `too_many_workspaces`.
+- **Organisation admins make, archive and restore workspaces,** and whoever makes one is its admin. They and the admins of a workspace rename it, manage its members and make it private or open; a workspace admin only in a browser session. Services can do none of this. The last one that is not archived cannot be archived: `last_workspace`. An organisation has at most 500, with the archived ones: `too_many_workspaces`.
 - **A product keeps a copy** and never waits for Hub. It copies when someone signs in through Hub, every two minutes, and on `POST /v1/hub/refresh`, which only works with the session of a person (`session_required` otherwise). The answer is `{ "refreshed": true }`, or `false` when Hub did not answer within 3 seconds, with the `theme` of the person when they chose one. A copy that is still running goes on. A failed or empty answer changes nothing.
 - **Workspaces are matched by their id in Hub,** never by key or name. Before a product heard from Hub, an organisation has a local `general`, which becomes the oldest workspace of Hub with all that is in it. A local workspace that is in the way of a key of Hub gets `-2` behind its key.
 
@@ -369,7 +347,6 @@ Added while building:
 - **A step that reaches nobody passes on right away.** The waits after it stay the same.
 - **A running alert keeps its own copy of the policy,** so a change applies to new alerts only.
 - **Permissions:** `events:write`, `alerts:read`, `alerts:write`, `people:read`, `people:write`, `accounts:write`, `schedules:read`, `schedules:write`, `policies:read`, `policies:write`.
-- **Until approvals exist,** agents cannot escalate, swap shifts or change people, schedules and policies.
 
 ### Receiving an event
 
@@ -488,7 +465,7 @@ Added while building:
 - **The postmortem is `{ "key", "markdown" }`.** Text that someone typed is escaped or put in a code block.
 - **Permissions:** `incidents:read`, which includes the history of the linked alert, and `incidents:write`. Tokens made before need a new one; accounts with all permissions have them.
 - **Changing incidents needs a person,** or an agent acting for one. A service token can only read.
-- **Until approvals exist,** agents cannot declare severity 1, post public updates, end an incident (with `resolve` or an update) or give someone a role. Declaring still makes their person lead. They may tick off follow-ups.
+- **An agent** can do what its person can, also declare severity 1, post public updates, end an incident and give someone a role. Declaring makes its person lead.
 
 ### The pager stays separate
 
@@ -622,7 +599,7 @@ PUT /v1/sources/aws/items
 A key that belongs to another kind answers 404, and a `PUT` on it answers 409. A `PUT` also sets the kind by hand, so no source can turn the service into something else.
 
 - **Permissions** are the same for items and services: `services:read` (also for changes), `services:write`, `sources:write`, `changes:write`, `teams:read`, `teams:write`, `people:read`, `people:write`, `accounts:write`.
-- **Until approvals exist,** agents cannot change who owns an item or what kind it is, cannot retire it or bring it back, and cannot delete it. There is no `set_owner` tool.
+- **An agent** can change who owns an item and what kind it is, retire it, bring it back and delete it, as its person can.
 
 ### MCP tools
 
@@ -719,7 +696,7 @@ Added while building:
 - **Lists of items are newest first,** in the order they were made, and the cursor stays valid when items change or go. The board is in card order, with at most 100 cards per column (`limit`, up to 500), `total` and `more`. Its cards have no `description`.
 - **A batch** is `{ "operations": [ { "create": {...} }, { "update": { "key", "version", "status", ... } } ] }`. The error of the first operation that fails has its `index`, counted from 0, and nothing is saved.
 - **A cycle** is `planned`, `active` or `completed`, with at most one active per project. Only the active one can be completed, with `unfinished_to`: the id of a cycle that is not completed, or `backlog`. Unfinished means not in a `done` status. A completed cycle gets no items and cannot be changed.
-- **Until approvals exist,** agents cannot delete items, change more than 20 different items in one batch, or change projects and cycles. Creating does not count towards the 20.
+- **An agent** can delete items, change projects and cycles and send batches of the same size as its person.
 - **A service token** can create and comment, and nothing else that changes.
 - **Permissions:** `items:read`, `items:write` (also for comments), `projects:read` (also for cycles), `projects:write`, `people:read`, `people:write`, `accounts:write`. The board needs `items:read` and `projects:read`.
 - **Sizes:** title 200 characters, description 50,000, comment 20,000, 20 services. A request is at most 2 MB.
@@ -775,13 +752,12 @@ If-Match: "rev-41"
 | `suggest_edit` | Propose a change to an existing page |
 | `list_collections` | Which collections are there? |
 
-Agents suggest changes to existing pages and don’t edit them directly. A person accepts with one click. Teams can allow direct edits per workspace.
+Agents can suggest changes to existing pages, which a person accepts with one click, or change them directly through the API.
 
 Added while building:
 
 | Call | What it does |
 | --- | --- |
-| `GET /v1/workspaces/{key}/settings` and `PUT` | Reads and saves if agents may edit directly there |
 | `POST /v1/collections`, `PATCH` and `DELETE /v1/collections/{id}` | Makes, renames and removes a collection |
 | `GET /v1/pages?workspace=&collection=&kind=&service=&archived=` | Lists pages without their text, newest first |
 | `POST /v1/pages/{id}/archive` and `POST /v1/pages/{id}/unarchive` | Hides a page, and brings it back |
@@ -792,8 +768,7 @@ Added while building:
 | `POST /v1/suggestions/{id}/accept` and `POST /v1/suggestions/{id}/reject` | Decides on a suggestion |
 | `GET /v1/people` and `PUT /v1/people/{key}` | Lists and saves the people in the organisation |
 
-- **The settings of a workspace** are `{ "workspace": "general", "agents_edit_directly": false }`, which is `false` at first. Reading needs `spaces:read`, saving `spaces:write` and a person who is not an agent.
-- **A collection** is `{ "id": "col_01K7", "workspace": "general", "name": "Guides" }`. Who sees and changes it follows from its workspace. A name is used once per workspace, without regard to capitals: `name_taken`. Only a person who is not an agent can make, rename or remove one, and only one without pages, archived ones included, can be removed: `collection_has_pages`.
+- **A collection** is `{ "id": "col_01K7", "workspace": "general", "name": "Guides" }`. Who sees and changes it follows from its workspace. A name is used once per workspace, without regard to capitals: `name_taken`. Only a person or their agent can make, rename or remove one, and only one without pages, archived ones included, can be removed: `collection_has_pages`.
 - **A new page** needs `title`. It can have `emoji`, `workspace`, `collection`, `body`, `parent`, `position`, `kind`, `services` and `note`. Under a parent it is in the collection of the parent, and naming another one is refused. Without a parent or `collection` it goes to the only collection of the workspace, which is made as `General` when there is none. With more than one the answer is `collection_required`.
 - **A page and its parent are always in the same collection,** and the database enforces it. `PATCH` with `collection` moves a page with everything under it to another collection of its workspace, also the archived pages, to the top or under a `parent` there. Each of them gets a revision. A collection says its workspace.
 - **The tree** has all workspaces that you can see, one after the other, or with `?workspace=` or `?collection=` one of them. Collections come by name.
@@ -806,9 +781,9 @@ Added while building:
 - **A revision** holds the whole page. `action` is `created`, `changed`, `suggestion_accepted`, `restored`, `archived` or `unarchived`, and `changed` names the fields that differ from the one before. Postgres refuses to change or remove a revision. Restoring takes the title, emoji, text, kind and services, and not the place in the tree.
 - **A suggestion** has `edits`, a `note` and the `revision` it was written for, which is the current one when it is left out. The edits must fit that revision. `applies` says if they fit the page as it is now.
 - **Accepting applies the edits to the current text.** When they no longer fit, the answer is `suggestion_does_not_apply` and the suggestion stays open. A second decision gets `suggestion_already_decided`. The new revision names the suggestion and the person who accepted it.
-- **An agent** can create pages and suggest changes. Where `agents_edit_directly` is on, it can also change pages and restore revisions through the API. It can never accept or reject a suggestion, archive a page or change settings. The tool `suggest_edit` always makes a suggestion.
+- **An agent** can do what its person can. The tool `suggest_edit` always makes a suggestion.
 - **A service token** can create pages and suggest changes, and nothing else that changes.
-- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write`, `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read`. What someone reads also depends on the workspace, see Roles and private workspaces. A revision that was written in a private workspace stays hidden from others, also of a page that moved to another workspace when that was still possible.
+- **Permissions:** `pages:read` (also for search, runbooks, revisions and suggestions), `pages:write` (also for suggestions), `spaces:read`, `spaces:write` (neither is used anymore), `people:read`, `people:write`, `accounts:write`. The tree needs `pages:read`. What someone reads also depends on the workspace, see Roles and private workspaces. A revision that was written in a private workspace stays hidden from others, also of a page that moved to another workspace when that was still possible.
 - **Sizes:** title 200 characters, body 100,000, note 500, 50 edits, 20 services. A request is at most 2 MB.
 
 How search works:
@@ -820,7 +795,7 @@ How search works:
 - **The text search configuration is `english`,** for every page. It finds `deploying` with `deploy` and skips words such as `the` and `how`, so a question in a sentence still works. Text in another language is found too, because the page and the question are treated alike, but only without help for its word forms. A question with only skipped words finds nothing. The configuration `simple` would treat all languages the same, but then every form and every small word has to match. A choice per workspace can come later: it only needs the passages to be made again.
 - **Words joined by a dot, slash, colon, hyphen or underscore are also found apart,** so `deploy` finds `deploy.sh`.
 
-**Spaces are gone.** When Docs was upgraded, every space became a page at the top of `general`, with its name as title and its description as text, and its pages under it in the same order. Agents may edit directly in `general` only where every space allowed it. `/v1/spaces` and the `space` fields no longer exist.
+**Spaces are gone.** When Docs was upgraded, every space became a page at the top of `general`, with its name as title and its description as text, and its pages under it in the same order. `/v1/spaces` and the `space` fields no longer exist.
 
 **Collections came later.** The pages that were there went into one collection per workspace, `General`.
 

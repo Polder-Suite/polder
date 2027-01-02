@@ -6,11 +6,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use polder_core::{
-    auth::{Actor, ActorKind},
-    error::ApiError,
-    http::Body,
-};
+use polder_core::{auth::Actor, error::ApiError, http::Body};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -23,9 +19,6 @@ use super::{
 use crate::shared::{begin_change, take};
 
 const MAX_BATCH: usize = 100;
-/// The most different items an agent may change in one batch.
-const MAX_AGENT_CHANGES: usize = 20;
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Batch {
@@ -140,24 +133,6 @@ pub(super) async fn post(
         match operation(value) {
             Ok(operation) => operations.push(operation),
             Err(error) => return Ok(at(index, error)),
-        }
-    }
-    if actor.kind == ActorKind::Agent {
-        let mut changed: Vec<&str> = operations
-            .iter()
-            .filter_map(|operation| match operation {
-                Operation::Update { key, .. } => Some(key.as_str()),
-                Operation::Create(_) => None,
-            })
-            .collect();
-        changed.sort_unstable();
-        changed.dedup();
-        if changed.len() > MAX_AGENT_CHANGES {
-            return Err(ApiError::forbidden(
-                "agent_not_allowed",
-                format!("An agent cannot change more than {MAX_AGENT_CHANGES} items at once"),
-                "Change fewer items, or ask the person you act for to do it",
-            ));
         }
     }
     let mut transaction = begin_change(&pool, &actor).await?;

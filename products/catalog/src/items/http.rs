@@ -8,7 +8,7 @@ use axum::{
 };
 use polder_core::{
     audit,
-    auth::{Actor, ActorKind},
+    auth::Actor,
     domain::Key,
     error::ApiError,
     http::{Body, Query, check_version, etag},
@@ -20,8 +20,8 @@ use sqlx::PgPool;
 
 use super::{
     domain::{
-        Description, Item, Kind, Lifecycle, Properties, PropertyFilter, SetByHand,
-        check_agent_change, check_kind, parse_name,
+        Description, Item, Kind, Lifecycle, Properties, PropertyFilter, SetByHand, check_kind,
+        parse_name,
     },
     store::{self, Wanted},
 };
@@ -232,10 +232,6 @@ pub async fn save(
     let (item, version) = store::read(&mut transaction, actor, key.as_str())
         .await?
         .ok_or_else(|| unknown(key.as_str()))?;
-    if let (ActorKind::Agent, Some((before, _))) = (actor.kind, before) {
-        // Dropping the transaction undoes the change.
-        check_agent_change(&before, &item)?;
-    }
     let action = format!("{what}.saved");
     audit::record(&mut transaction, actor, &action, key.as_str(), json!(new)).await?;
     transaction.commit().await?;
@@ -250,7 +246,6 @@ pub async fn delete(
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     actor.require("services:write")?;
-    actor.refuse_agent()?;
     let mut transaction = pool.begin().await?;
     let organisation = &actor.organisation_id;
     store::lock_organisation(&mut transaction, organisation).await?;

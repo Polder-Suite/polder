@@ -332,10 +332,8 @@ async fn escalating_pages_the_next_person_now(pool: PgPool) {
     let id = api.trigger().await;
     api.tick(0).await;
     let path = format!("/v1/alerts/{id}/escalate");
-    let refused = api.post(&api.agent, &path, Value::Null).await;
-    assert_eq!(refused.body["code"], "agent_not_allowed");
     assert_eq!(
-        api.post(&api.noor, &path, Value::Null).await.status,
+        api.post(&api.agent, &path, Value::Null).await.status,
         StatusCode::OK
     );
     api.tick(0).await;
@@ -373,9 +371,7 @@ async fn who_is_on_call_follows_the_schedule_and_overrides(pool: PgPool) {
         "person": "eva", "from": "2027-01-05T12:00:00Z", "until": "2027-01-05T20:00:00Z",
     });
     let overrides = "/v1/schedules/payments/overrides";
-    let refused = api.post(&api.agent, overrides, swap.clone()).await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    let answer = api.post(&api.noor, overrides, swap).await;
+    let answer = api.post(&api.agent, overrides, swap).await;
     assert_eq!(answer.status, StatusCode::CREATED);
     let step = api.get(path).await.body["steps"][0].clone();
     assert_eq!(step["person"], "eva");
@@ -685,13 +681,12 @@ async fn shifts_show_overrides_until_they_are_removed(pool: PgPool) {
         let (api, path) = (&api, &path);
         async move { api.send(&token, "DELETE", path, &[], Value::Null).await }
     };
-    assert_eq!(remove(&api.agent).await.body["code"], "agent_not_allowed");
     let wrong = format!("/v1/schedules/other/overrides/{id}");
     let answer = api
         .send(&api.noor, "DELETE", &wrong, &[], Value::Null)
         .await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
-    assert_eq!(remove(&api.noor).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(remove(&api.agent).await.status, StatusCode::NO_CONTENT);
     assert_eq!(remove(&api.noor).await.status, StatusCode::NOT_FOUND);
     assert_eq!(
         api.get(shifts).await.body["items"],
@@ -847,16 +842,6 @@ async fn schedules_and_policies_are_in_a_workspace(pool: PgPool) {
     // It never moves, and a refused change saves nothing.
     let mut body = weekly(&["eva"]);
     body["workspace"] = json!("general");
-    let refused = api
-        .send(
-            &api.agent,
-            "PUT",
-            "/v1/schedules/primary",
-            &[],
-            body.clone(),
-        )
-        .await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
     body["people"] = json!(["noor"]);
     let refused = api.put("/v1/schedules/primary", body.clone()).await;
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);

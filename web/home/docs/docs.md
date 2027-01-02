@@ -14,7 +14,7 @@ A runbook is a page of the kind runbook that names one or more services. That is
 
 ## Suggestions
 
-Instead of changing a page, someone can suggest a change. Another person accepts or rejects it on the **Suggestions** page. Agents suggest changes this way. An admin can let agents edit directly in a workspace, under Settings, Agent settings.
+Instead of changing a page, someone can suggest a change. Another person accepts or rejects it on the **Suggestions** page. An agent can suggest a change too, or change the page itself through the API.
 
 ## Search
 

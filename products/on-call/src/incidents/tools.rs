@@ -33,7 +33,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         Tool {
             name: "declare_incident",
             description: "Start an incident, from an alert or from nothing. The person you \
-                              act for becomes lead. You cannot declare severity 1.",
+                              act for becomes lead.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -58,7 +58,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         Tool {
             name: "post_update",
             description: "Add an internal update to an incident, and move its status if it \
-                              changed. Public updates and ending an incident need a person.",
+                              changed.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
