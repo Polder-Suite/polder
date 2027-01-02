@@ -39,7 +39,7 @@ export function CollectionsPage() {
               found.all.length === 0 ? (
                 <EmptyState title="There are no collections yet">The first page makes one by itself.</EmptyState>
               ) : (
-                <ul className="dc-list">
+                <ul className="dc-list dc-collections">
                   {found.all.map((one) => (
                     <li key={one.id}>
                       <div className="dc-list__main">

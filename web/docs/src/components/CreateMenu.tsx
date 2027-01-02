@@ -23,7 +23,7 @@ export function CreateMenu({ under }: {
 
   return (
     <div className="dc-create" ref={menu}>
-      <button ref={button} type="button" className="pl-btn dc-create__button" aria-label="New" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="pl-btn pl-btn--primary dc-create__button" aria-label="New" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon name="plus" size={24} />
       </button>
       {open && (
