@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, pickAction, findRow } from '@polder/ui/testing';
 import { PeopleList } from './pages/PeopleList';
 
 const noor = { id: 'per_1', key: 'noor', name: 'Noor Bakker', email: null };
@@ -9,7 +9,7 @@ const list = (...items: unknown[]) => ({ body: { items, next_cursor: null } });
 const show = (session = TEST_SESSION) =>
   render(
     <WithSession session={session}>
-      <PeopleList columns={[]} manage={() => null} dialog={() => null}>
+      <PeopleList side={() => null} manage={() => null} dialog={() => null}>
         Everyone in your organisation.
       </PeopleList>
     </WithSession>,
@@ -27,7 +27,7 @@ describe('List of people', () => {
       },
     });
     show();
-    await screen.findByRole('rowheader', { name: 'Noor Bakker' });
+    await findRow('Noor Bakker');
     await user.click(screen.getByRole('button', { name: 'Add person' }));
     await user.type(screen.getByLabelText('Name'), 'Noor');
     screen.getByText('Someone already has this key. Choose another one.');
@@ -37,7 +37,7 @@ describe('List of people', () => {
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Eva Smit');
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByRole('rowheader', { name: 'Eva Smit' });
+    await findRow('Eva Smit');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ name: 'Eva Smit', email: null });
   });
@@ -49,7 +49,7 @@ describe('List of people', () => {
       'PUT /v1/people/noor': { status: 400, body: { title: 'The name is empty', fix: 'Send a name' } },
     });
     show();
-    await user.click(await screen.findByRole('button', { name: 'Edit Noor Bakker' }));
+    await pickAction(user, 'Noor Bakker', 'Edit');
     expect(screen.getByLabelText<HTMLInputElement>('Key').readOnly).toBe(true);
     await user.type(screen.getByLabelText('Email (optional)'), 'noor@example.com');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -67,7 +67,7 @@ describe('List of people', () => {
   it('has no buttons to change people without the permission', async () => {
     mockApi({ 'GET /v1/people': list(noor) });
     show({ ...TEST_SESSION, permissions: ['people:read'] });
-    await screen.findByRole('rowheader', { name: 'Noor Bakker' });
+    await findRow('Noor Bakker');
     expect(screen.queryByRole('button')).toBeNull();
   });
 });
@@ -77,8 +77,8 @@ describe('Someone who deleted their account', () => {
     const gone = { id: 'per_2', key: 'deleted-person', name: 'Deleted person', email: null, deleted: true };
     mockApi({ 'GET /v1/people': list(noor, gone) });
     show();
-    await screen.findByRole('rowheader', { name: 'Deleted person' });
-    screen.getByRole('button', { name: 'Edit Noor Bakker' });
-    expect(screen.queryByRole('button', { name: 'Edit Deleted person' })).toBeNull();
+    await findRow('Deleted person');
+    screen.getByRole('button', { name: 'Actions for Noor Bakker' });
+    expect(screen.queryByRole('button', { name: 'Actions for Deleted person' })).toBeNull();
   });
 });

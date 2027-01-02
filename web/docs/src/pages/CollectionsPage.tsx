@@ -13,6 +13,8 @@ import {
   TextField,
   useSession,
   useWorkspaces,
+  Row,
+  Rows,
 } from '@polder/ui';
 import { chooseCollection, collectionPath, useCollections, useNewCollection, type Collection } from '../collections';
 import { Actions } from '../parts';
@@ -25,7 +27,7 @@ export function CollectionsPage() {
   const [dialog, setDialog] = useState<{ what: 'rename' | 'delete'; collection: Collection }>();
   return (
     <>
-      <PageHeader title="Collections">
+      <PageHeader title="Collections" list>
         {many && current !== null ? `What the pages of ${name(current)} are kept in.` : 'What your pages are kept in.'}
       </PageHeader>
       <ReadOnly />
@@ -39,34 +41,31 @@ export function CollectionsPage() {
               found.all.length === 0 ? (
                 <EmptyState title="There are no collections yet">The first page makes one by itself.</EmptyState>
               ) : (
-                <ul className="dc-list dc-collections">
+                <Rows label="Collections">
                   {found.all.map((one) => (
-                    <li key={one.id}>
-                      <div className="dc-list__main">
-                        <button
-                          type="button"
-                          className="dc-open"
-                          onClick={() => {
-                            chooseCollection(one.workspace, one.id);
-                            navigate('/');
-                          }}
-                        >
-                          {one.name}
-                        </button>
-                      </div>
-                      {canArrange && (
-                        <>
-                          <Button variant="secondary" onClick={() => setDialog({ what: 'rename', collection: one })}>
-                            Rename<span className="pl-hidden"> {one.name}</span>
-                          </Button>
-                          <Button variant="quiet" onClick={() => setDialog({ what: 'delete', collection: one })}>
-                            Delete<span className="pl-hidden"> {one.name}</span>
-                          </Button>
-                        </>
-                      )}
-                    </li>
+                    <Row
+                      key={one.id}
+                      title={one.name}
+                      onOpen={() => {
+                        chooseCollection(one.workspace, one.id);
+                        navigate('/');
+                      }}
+                      menu={{
+                        of: one.name,
+                        actions: canArrange
+                          ? [
+                              { label: 'Rename', onSelect: () => setDialog({ what: 'rename', collection: one }) },
+                              {
+                                label: 'Delete',
+                                danger: true,
+                                onSelect: () => setDialog({ what: 'delete', collection: one }),
+                              },
+                            ]
+                          : [],
+                      }}
+                    />
                   ))}
-                </ul>
+                </Rows>
               )
             }
           </Loaded>

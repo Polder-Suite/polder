@@ -1,7 +1,6 @@
 import {
   EmptyState,
   inWorkspace,
-  Link,
   LinkButton,
   Loaded,
   PageHeader,
@@ -9,6 +8,9 @@ import {
   useSession,
   useWorkspaces,
   ReadOnly,
+  Icon,
+  Row,
+  Rows,
 } from '@polder/ui';
 import { useCollections } from '../collections';
 import { actorName, pageHref, useNames, usePaged, type Summary } from '../data';
@@ -28,7 +30,7 @@ export function HomePage() {
   const list = usePaged<Summary>(path);
   return (
     <>
-      <PageHeader title={collection?.name ?? (many && current !== null ? name(current) : 'Pages')} />
+      <PageHeader title={collection?.name ?? (many && current !== null ? name(current) : 'Pages')} list />
       <ReadOnly />
       {!can('pages:read') ? (
         <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
@@ -54,7 +56,7 @@ export function HomePage() {
                 <h2 id="all" className="heading">
                   Pages, newest first
                 </h2>
-                <PageList pages={pages} />
+                <PageList pages={pages} label="Pages" />
                 <LoadMore list={list} />
               </section>
             )
@@ -65,22 +67,43 @@ export function HomePage() {
   );
 }
 
-export function PageList({ pages, extra }: { pages: Summary[]; extra?: (page: Summary) => React.ReactNode }) {
+export function PageList({
+  pages,
+  label,
+  extra,
+}: {
+  pages: Summary[];
+  label: string;
+  extra?: (page: Summary) => React.ReactNode;
+}) {
   const name = useNames();
   return (
-    <ul className="dc-list">
+    <Rows label={label}>
       {pages.map((page) => (
-        <li key={page.id}>
-          <div className="dc-list__main">
-            <Link href={pageHref(page.id)}>{page.title}</Link>
-            <span className="pl-muted">
-              Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
+        <Row
+          key={page.id}
+          lead={
+            <span className="dc-mark" aria-hidden="true">
+              {page.emoji ?? <Icon name="page" />}
             </span>
-          </div>
-          <KindTag kind={page.kind} />
-          {extra?.(page)}
-        </li>
+          }
+          title={page.title}
+          href={pageHref(page.id)}
+          about={
+            <>
+              Changed by {actorName(page.updated_by, page.updated_actor, name)}. <Time value={page.updated_at} />
+            </>
+          }
+          side={
+            (page.kind === 'runbook' || extra) && (
+              <>
+                <KindTag kind={page.kind} />
+                {extra?.(page)}
+              </>
+            )
+          }
+        />
       ))}
-    </ul>
+    </Rows>
   );
 }

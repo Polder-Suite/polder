@@ -24,6 +24,8 @@ import {
   inWorkspace,
   useWorkspaces,
   ReadOnly,
+  Row,
+  Rows,
 } from '@polder/ui';
 import {
   itemHref,
@@ -98,10 +100,21 @@ export function ItemsPage() {
     </Button>
   );
   const teamOptions = teams.data ?? [];
+  const facts = (item: Item) => (
+    <>
+      <span>{KINDS[item.kind]}</span>
+      <span>
+        <span className="pl-muted">Owner: </span>
+        {item.owner ? teamName(item.owner) : 'None'}
+      </span>
+      {item.lifecycle !== 'live' && <StatusTag>{LIFECYCLES[item.lifecycle]}</StatusTag>}
+      {item.missing && <MissingTag />}
+    </>
+  );
 
   return (
     <>
-      <PageHeader title="Items" actions={add}>
+      <PageHeader title="Items" actions={add} list={view === 'list'}>
         What you run and use, who owns it and what depends on it.
       </PageHeader>
       <ReadOnly />
@@ -170,26 +183,33 @@ export function ItemsPage() {
                 {items.length} {items.length === 1 ? 'item' : 'items'} shown
                 {list.hasMore ? ', there are more' : ''}.
               </p>
-              <ul className={view === 'tiles' ? 'cat-items cat-items--tiles' : 'cat-items'}>
-                {items.map((item) => (
-                  <li key={item.key}>
-                    <Avatar name={item.name} kind="thing" size={36} decorative />
-                    <div className="cat-items__main">
-                      <Link href={itemHref(item.key)}>{item.name}</Link>
-                      <p className="pl-muted">{item.description ?? 'No description'}</p>
-                    </div>
-                    <div className="cat-items__side">
-                      <span>{KINDS[item.kind]}</span>
-                      <span>
-                        <span className="pl-muted">Owner: </span>
-                        {item.owner ? teamName(item.owner) : 'None'}
-                      </span>
-                      {item.lifecycle !== 'live' && <StatusTag>{LIFECYCLES[item.lifecycle]}</StatusTag>}
-                      {item.missing && <MissingTag />}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              {view === 'tiles' ? (
+                <ul className="cat-tiles">
+                  {items.map((item) => (
+                    <li key={item.key}>
+                      <Avatar name={item.name} kind="thing" size={36} decorative />
+                      <div className="cat-tiles__main">
+                        <Link href={itemHref(item.key)}>{item.name}</Link>
+                        <p className="pl-muted">{item.description ?? 'No description'}</p>
+                      </div>
+                      <div className="pl-row">{facts(item)}</div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <Rows label="Items">
+                  {items.map((item) => (
+                    <Row
+                      key={item.key}
+                      lead={<Avatar name={item.name} kind="thing" size={36} decorative />}
+                      title={item.name}
+                      href={itemHref(item.key)}
+                      about={item.description ?? 'No description'}
+                      side={facts(item)}
+                    />
+                  ))}
+                </Rows>
+              )}
               <LoadMore list={list} />
             </>
           )

@@ -8,17 +8,20 @@ export function PageHeader({
   title,
   children,
   actions,
+  list,
 }: {
   title: string;
   /** A short description under the title. */
   children?: ReactNode;
   actions?: ReactNode;
+  /** For a page that is one list. Keeps everything on it as wide as its rows. */
+  list?: boolean;
 }) {
   useEffect(() => {
     document.title = title;
   }, [title]);
   return (
-    <div className="pl-pagehead">
+    <div className={list ? 'pl-pagehead pl-pagehead--list' : 'pl-pagehead'}>
       <div>
         <h1 className="pl-title">{title}</h1>
         {children && <p>{children}</p>}

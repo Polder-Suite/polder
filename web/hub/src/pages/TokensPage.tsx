@@ -7,6 +7,7 @@ import {
   Loaded,
   PageHeader,
   StatusTag,
+  TextField,
   Time,
   useData,
   useSession,
@@ -55,7 +56,6 @@ function actsAs(token: Token, workspaceName: (key: string) => string): string {
 
 export function TokensPage() {
   const { can } = useSession();
-  const { name } = useWorkspaces();
   const tokens = useData('/v1/tokens', (signal) => api.get<Tokens>('/v1/tokens', { signal }));
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<Token | null>(null);
@@ -85,53 +85,7 @@ export function TokensPage() {
               A token lets a script or an agent use the API and MCP without signing in.
             </EmptyState>
           ) : (
-            <div className="pl-scroll">
-              <table className="pl-table pl-tokens">
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Acts as</th>
-                    <th scope="col">Works on</th>
-                    <th scope="col">Made</th>
-                    <th scope="col">Last used</th>
-                    <th scope="col">Expires</th>
-                    <th scope="col">
-                      <span className="pl-hidden">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((token) => (
-                    <tr key={token.id}>
-                      <th scope="row">{token.name}</th>
-                      <td>{actsAs(token, name)}</td>
-                      <td>
-                        <WorksOn token={token} products={products} />
-                      </td>
-                      <td>
-                        <Time value={token.created_at} />
-                        <div className="pl-muted">{token.made_by ? `by ${token.made_by}` : 'on the command line'}</div>
-                      </td>
-                      <td>
-                        {token.last_used_at ? (
-                          <Time value={token.last_used_at} />
-                        ) : (
-                          <span className="pl-muted">Not used yet</span>
-                        )}
-                      </td>
-                      <td>
-                        <Expiry at={token.expires_at} />
-                      </td>
-                      <td>
-                        <Button variant="quiet" onClick={() => setRevoking(token)}>
-                          Revoke<span className="pl-hidden"> {token.name}</span>
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <TokenTable tokens={items} products={products} onRevoke={setRevoking} />
           )
         }
       </Loaded>
@@ -147,6 +101,86 @@ export function TokensPage() {
             void tokens.refetch();
           }}
         />
+      )}
+    </>
+  );
+}
+
+/** Kept as a table, because the dates are there to compare. */
+function TokenTable({
+  tokens,
+  products,
+  onRevoke,
+}: {
+  tokens: Token[];
+  products: Available[];
+  onRevoke: (token: Token) => void;
+}) {
+  const { name } = useWorkspaces();
+  const [filter, setFilter] = useState('');
+  const wanted = filter.trim().toLowerCase();
+  const shown = tokens.filter((token) => `${token.name} ${actsAs(token, name)}`.toLowerCase().includes(wanted));
+  return (
+    <>
+      <div className="pl-find">
+        <TextField
+          label="Find a token"
+          type="search"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      </div>
+      <p className={shown.length === 0 ? 'pl-muted' : 'pl-hidden'} role="status">
+        {shown.length === 0 ? 'No token has that in its name or in who it acts as.' : wanted && `${shown.length} shown.`}
+      </p>
+      {shown.length > 0 && (
+        <div className="pl-scroll pl-compact">
+          <table className="pl-table pl-tokens">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Acts as</th>
+                <th scope="col">Works on</th>
+                <th scope="col">Made</th>
+                <th scope="col">Last used</th>
+                <th scope="col">Expires</th>
+                <th scope="col">
+                  <span className="pl-hidden">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((token) => (
+                <tr key={token.id}>
+                  <th scope="row">{token.name}</th>
+                  <td>{actsAs(token, name)}</td>
+                  <td>
+                    <WorksOn token={token} products={products} />
+                  </td>
+                  <td>
+                    <Time value={token.created_at} />
+                    <div className="pl-muted">{token.made_by ? `by ${token.made_by}` : 'on the command line'}</div>
+                  </td>
+                  <td>
+                    {token.last_used_at ? (
+                      <Time value={token.last_used_at} />
+                    ) : (
+                      <span className="pl-muted">Not used yet</span>
+                    )}
+                  </td>
+                  <td>
+                    <Expiry at={token.expires_at} />
+                  </td>
+                  <td>
+                    <Button variant="quiet" onClick={() => onRevoke(token)}>
+                      Revoke<span className="pl-hidden"> {token.name}</span>
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   );

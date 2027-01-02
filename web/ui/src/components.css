@@ -14,7 +14,6 @@ a.pl-key { color: var(--action-ink); }
 /* Layout helpers for pages */
 .pl-stack { display: flex; flex-direction: column; gap: var(--space-4); }
 .pl-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.pl-person { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
 .pl-narrow { max-width: 640px; }
 .pl-narrow h2 { font-size: 16px; line-height: 24px; }
 .pl-narrow ul { margin: 0; padding-left: var(--space-5); }
@@ -31,8 +30,46 @@ a.pl-key { color: var(--action-ink); }
 .pl-table th, .pl-table td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--border); }
 .pl-table thead th { color: var(--ink-muted); font: 500 12px/16px var(--font-sans); }
 .pl-table tbody th { font-weight: 600; }
-.pl-table__actions { display: flex; gap: var(--space-1); }
 .pl-table tbody tr:last-child > * { border-bottom: 0; }
+
+/* A table to compare values in, for when rows do not do. */
+.pl-compact { border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.pl-compact .pl-table :is(th, td) { padding: 8px 14px; }
+.pl-compact .pl-table thead th { background: var(--surface-raised); }
+.pl-compact .pl-table tbody tr:hover { background: var(--surface-raised); }
+.pl-compact .pl-tokens tbody td:last-child { padding-block: 2px; text-align: right; }
+
+.pl-find { max-width: 320px; }
+
+/* A list in a panel, see Rows.tsx. The panel does not clip, because a menu hangs out of it. */
+.pl-pagehead--list { width: 100%; }
+.pl-main:has(.pl-pagehead--list) > *, .pl-rows { max-width: 960px; }
+.pl-rows { width: 100%; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.pl-rows__row { position: relative; display: flex; align-items: center; gap: var(--space-3); min-height: 60px; padding: 10px 14px; }
+.pl-rows__row + .pl-rows__row { border-top: 1px solid var(--border); }
+.pl-rows__row:first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
+.pl-rows__row:last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
+.pl-rows__row--opens:hover { background: var(--surface-raised); }
+.pl-rows__row--current, .pl-rows__row--current:hover { background: var(--action-subtle); }
+.pl-rows__lead { flex: none; display: flex; }
+.pl-rows__body { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.pl-rows__main { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.pl-rows__title { font-weight: 600; }
+.pl-rows__about { color: var(--ink-muted); font-size: 13px; line-height: 18px; }
+.pl-rows__side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+.pl-rows__chevron { flex: none; color: var(--ink-muted); transform: rotate(-90deg); }
+.pl-rows__open, .pl-rows__open:hover { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+/* Covers the row, so that all of it opens. What can be clicked by itself is on top. */
+.pl-rows__open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.pl-rows__open:focus-visible { outline: none; }
+.pl-rows__open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 9px; }
+.pl-rows :is(a, button, input, label):not(.pl-rows__open) { position: relative; z-index: 1; }
+.pl-rows__row > .pl-menu > .pl-btn { color: var(--ink-muted); }
+.pl-menu__panel.pl-rowmenu { width: max-content; min-width: 160px; max-width: 280px; gap: 2px; padding: var(--space-1); top: calc(100% + var(--space-1)); }
+.pl-rowmenu button { min-height: 36px; padding: 6px 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); font: 500 14px/20px var(--font-sans); text-align: left; cursor: pointer; }
+.pl-rowmenu button:is(:hover, :focus-visible) { background: var(--neutral-subtle); }
+.pl-rowmenu .pl-rowmenu__danger { color: var(--danger-ink); }
+@media (max-width: 720px) { .pl-rows__row { padding-inline: 12px; } }
 
 .pl-tokens :is(th, td) { vertical-align: top; white-space: nowrap; }
 .pl-tokens tbody th { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }
@@ -175,12 +212,6 @@ a.pl-key { color: var(--action-ink); }
 .pl-dialog h2 { font-size: 20px; line-height: 26px; letter-spacing: -0.01em; }
 .pl-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 
-.pl-alert { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
-.pl-alert__main { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.pl-alert__main strong { display: block; font-weight: 600; }
-.pl-alert__main strong a { color: var(--ink); text-decoration: none; }
-.pl-alert__main strong a:hover { text-decoration: underline; }
-.pl-alert__main > span { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
 
 .pl-service { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-panel) var(--radius-panel) var(--radius-panel) 0; background: var(--surface-raised); overflow-wrap: anywhere; }
 .pl-service header { display: flex; align-items: center; gap: var(--space-3); }

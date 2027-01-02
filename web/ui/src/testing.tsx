@@ -1,5 +1,6 @@
 /** Helpers for the tests of this package and the apps. */
 import type { ReactNode } from 'react';
+import { screen, waitFor } from '@testing-library/react';
 import { vi } from 'vitest';
 import { SessionContext, type Session } from './session';
 import { WorkspacesProvider } from './shell/WorkspacesProvider';
@@ -79,6 +80,22 @@ export async function choose(user: { click: (element: Element) => Promise<void> 
     options.find((each) => each.dataset.value === wanted) ?? options.find((each) => each.textContent === wanted);
   if (!option) throw new Error(`No option "${wanted}" in ${options.map((each) => each.textContent).join(', ')}`);
   await user.click(option);
+}
+
+/** The row in `Rows` with this title. */
+export async function findRow(title: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const titles = [...document.querySelectorAll<HTMLElement>('.pl-rows__title')];
+    const found = titles.find((each) => each.textContent === title)?.closest('li');
+    if (!found) throw new Error(`No row "${title}" in ${titles.map((each) => each.textContent).join(', ')}`);
+    return found;
+  });
+}
+
+/** Opens the menu of a row and picks an action. `of` is the name of what the row is about. */
+export async function pickAction(user: { click: (element: Element) => Promise<void> }, of: string, action: string) {
+  await user.click(await screen.findByRole('button', { name: `Actions for ${of}` }));
+  await user.click(screen.getByRole('menuitem', { name: action }));
 }
 
 export const TEST_SESSION: Session = {

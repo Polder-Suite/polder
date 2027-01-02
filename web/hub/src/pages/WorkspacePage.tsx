@@ -20,6 +20,8 @@ import {
   useData,
   useSession,
   type Workspace,
+  Row,
+  Rows,
 } from '@polder/ui';
 import { ROLE_OPTIONS, ROLE_WORDS, type Role } from '../roles';
 import { PRIVATE_MEANS, WORKSPACES, workspacePath } from './WorkspacesPage';
@@ -62,7 +64,7 @@ export function WorkspacePage({ workspaceKey }: { workspaceKey: string }) {
   if (!found.data) {
     return (
       <>
-        <PageHeader title="Workspace" />
+        <PageHeader title="Workspace" list />
         <Loaded data={found}>{() => null}</Loaded>
       </>
     );
@@ -74,7 +76,7 @@ export function WorkspacePage({ workspaceKey }: { workspaceKey: string }) {
         <Link href="/workspaces">All workspaces</Link>
       </p>
       {found.error !== undefined && <ErrorState error={found.error} onRetry={() => void found.refetch()} />}
-      <PageHeader title={workspace!.name}>
+      <PageHeader title={workspace!.name} list>
         {workspace!.private && <Icon name="lock" size={14} />}{' '}
         {workspace!.private ? `Private. ${PRIVATE_MEANS}` : 'Open. Everybody in the organisation can read it.'} Members
         change what is in it.{workspace!.archived && ' It is archived.'}
@@ -199,51 +201,31 @@ function People({
       {members.items.length === 0 ? (
         <p>Nobody is a member.</p>
       ) : (
-        <div className="pl-scroll">
-          <table className="pl-table">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Role here</th>
-                {members.can_manage && (
-                  <th scope="col">
-                    <span className="pl-hidden">Change</span>
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {members.items.map((member) => (
-                <tr key={member.key}>
-                  <th scope="row">
-                    <span className="pl-person">
-                      <Avatar name={member.name} decorative />
-                      {member.name}
-                    </span>
-                  </th>
-                  <td>{ROLE_WORDS[member.role]}</td>
-                  {members.can_manage && (
-                    <td>
-                      <div className="pl-table__actions">
-                        <Button
-                          variant="quiet"
-                          busy={busy === member.key}
-                          onClick={() => ask(member, member.role === 'admin' ? 'member' : 'admin')}
-                        >
-                          {member.role === 'admin' ? 'Make member' : 'Make admin'}
-                          <span className="pl-hidden"> {member.name}</span>
-                        </Button>
-                        <Button variant="quiet" disabled={busy === member.key} onClick={() => ask(member, null)}>
-                          Remove<span className="pl-hidden"> {member.name}</span>
-                        </Button>
-                      </div>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Rows>
+          {members.items.map((member) => (
+            <Row
+              key={member.key}
+              lead={<Avatar name={member.name} size={36} decorative />}
+              title={member.name}
+              about={ROLE_WORDS[member.role]}
+              menu={
+                members.can_manage
+                  ? {
+                      of: member.name,
+                      busy: busy === member.key,
+                      actions: [
+                        {
+                          label: member.role === 'admin' ? 'Make member' : 'Make admin',
+                          onSelect: () => ask(member, member.role === 'admin' ? 'member' : 'admin'),
+                        },
+                        { label: 'Remove', danger: true, onSelect: () => ask(member, null) },
+                      ],
+                    }
+                  : undefined
+              }
+            />
+          ))}
+        </Rows>
       )}
       {members.can_manage &&
         (members.others.length === 0 ? (

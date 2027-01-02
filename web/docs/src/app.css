@@ -55,10 +55,6 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-switch__panel > :is(a, button):hover { background: var(--neutral-subtle); }
 .dc-switch__panel > [aria-current] { background: var(--action-subtle); color: var(--action-ink); font-weight: 700; }
 .dc-switch__panel > .pl-menu__line { flex: none; }
-.dc-open { padding: 0; border: 0; background: none; color: var(--ink); font: 600 14px/20px var(--font-sans); text-align: left; cursor: pointer; }
-.dc-open:hover { text-decoration: underline; }
-/* So that the buttons of a collection stay next to its name. */
-.dc-collections .dc-list__main { flex-basis: 120px; }
 
 .dc-crumbs ol { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; color: var(--ink-muted); }
 .dc-crumbs li { overflow-wrap: anywhere; min-width: 0; }
@@ -205,12 +201,8 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-diff__line--remove { background: var(--danger-subtle); color: var(--danger-ink); }
 .dc-diff__gap { color: var(--ink-muted); font-family: var(--font-sans); }
 
-.dc-list, .dc-cards { list-style: none; margin: 0; padding: 0; }
-.dc-list { border-top: 1px solid var(--border); }
-.dc-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
-.dc-list__main { flex: 1 1 220px; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
-.dc-list__main a { font-weight: 600; color: var(--ink); }
-.dc-list__main a[aria-current] { color: var(--action-ink); font-weight: 700; }
+.dc-cards { list-style: none; margin: 0; padding: 0; }
+.dc-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-control); background: var(--neutral-subtle); color: var(--ink-muted); font-size: 20px; line-height: 1; }
 .dc-result__heading { font-weight: 400; }
 .dc-cards { display: flex; flex-direction: column; gap: var(--space-4); max-width: 760px; }
 .dc-history > :first-child { flex-basis: 420px; }

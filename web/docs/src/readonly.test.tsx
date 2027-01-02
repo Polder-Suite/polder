@@ -20,7 +20,7 @@ describe('Docs for someone who can only read', () => {
     await screen.findByRole('heading', { level: 1 });
     await screen.findByText(READ_ONLY);
     expect(screen.queryByRole('link', { name: /Edit|New page/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Archive|Move/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Actions for|Archive|Move/ })).toBeNull();
   });
 
   it('has nothing to write on at the address of a new page', async () => {

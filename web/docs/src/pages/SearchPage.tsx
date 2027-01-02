@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   Button,
   EmptyState,
-  Link,
   Loaded,
   inWorkspace,
   navigate,
@@ -11,7 +10,9 @@ import {
   useSearch,
   useSession,
   useWorkspaces,
-  } from '@polder/ui';
+  Row,
+  Rows,
+} from '@polder/ui';
 import { usePaged, type Found } from '../data';
 import { KindTag, LoadMore } from '../parts';
 
@@ -33,7 +34,7 @@ export function SearchPage() {
 
   return (
     <>
-      <PageHeader title="Search" />
+      <PageHeader title="Search" list />
       {!allowed ? (
         <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
       ) : (
@@ -67,21 +68,24 @@ export function SearchPage() {
                       Try fewer words, another spelling{many ? ', or another workspace' : ''}.
                     </EmptyState>
                   ) : (
-                    <ul className="dc-list">
+                    <Rows label="Results">
                       {found.map((one) => (
-                        <li key={one.link}>
-                          <div className="dc-list__main">
-                            <Link href={one.link}>
+                        <Row
+                          key={one.link}
+                          title={
+                            <>
                               {one.title}
                               {one.heading && <span className="dc-result__heading"> › {one.heading}</span>}
-                            </Link>
-                            {/* Plain text, as the server says: never read as Markdown or HTML. */}
-                            <span>{one.excerpt}</span>
-                          </div>
-                          <KindTag kind={one.kind} />
-                        </li>
+                            </>
+                          }
+                          href={one.link}
+                          side={one.kind === 'runbook' && <KindTag kind={one.kind} />}
+                        >
+                          {/* Plain text, as the server says: never read as Markdown or HTML. */}
+                          <p>{one.excerpt}</p>
+                        </Row>
                       ))}
-                    </ul>
+                    </Rows>
                   )}
                   <LoadMore list={results} />
                 </>

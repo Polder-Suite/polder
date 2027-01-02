@@ -7,7 +7,6 @@ import {
   Button,
   Dialog,
   ErrorState,
-  Link,
   Loaded,
   navigate,
   PageHeader,
@@ -19,6 +18,8 @@ import {
   useOpenedWorkspace,
   ReadOnly,
   useWorkspaces,
+  Row,
+  Rows,
 } from '@polder/ui';
 import {
   actorName,
@@ -112,24 +113,23 @@ function History({ page, etag, reload }: { page: FullPage; etag: string | null; 
           </h2>
           <Loaded data={list.first}>
             {(entries) => (
-              <ol className="dc-list">
+              <Rows ordered label="Revisions">
                 {entries.map((entry) => (
-                  <li key={entry.revision}>
-                    <div className="dc-list__main">
-                      <Link
-                        href={`${pageHref(page.id)}/history?rev=${entry.revision}`}
-                        aria-current={entry.revision === number ? 'true' : undefined}
-                      >
-                        Revision {entry.revision}: {what(entry)}
-                      </Link>
-                      <span className="pl-muted">
+                  <Row
+                    key={entry.revision}
+                    title={`Revision ${entry.revision}: ${what(entry)}`}
+                    href={`${pageHref(page.id)}/history?rev=${entry.revision}`}
+                    current={entry.revision === number}
+                    about={
+                      <>
                         {capital(actorName(entry.person, entry.actor, name))}. <Time value={entry.at} />
-                      </span>
-                      {entry.note && <span>{entry.note}</span>}
-                    </div>
-                  </li>
+                      </>
+                    }
+                  >
+                    {entry.note && <p>{entry.note}</p>}
+                  </Row>
                 ))}
-              </ol>
+              </Rows>
             )}
           </Loaded>
           <LoadMore list={list} />

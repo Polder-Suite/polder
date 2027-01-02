@@ -3,7 +3,6 @@ import {
   api,
   Button,
   EmptyState,
-  Link,
   Loaded,
   navigate,
   PageHeader,
@@ -15,6 +14,8 @@ import {
   inWorkspace,
   useWorkspaces,
   ReadOnly,
+  Row,
+  Rows,
 } from '@polder/ui';
 import { IncidentStatusTag, SeverityTag, useNames, when } from '../common';
 import { DeclareDialog } from '../components/DeclareDialog';
@@ -35,6 +36,7 @@ export function IncidentsPage() {
     <>
       <PageHeader
         title="Incidents"
+        list
         actions={
           canDeclare && <Button onClick={() => setDeclaring(true)}>Declare incident</Button>
         }
@@ -96,29 +98,25 @@ function IncidentList({ status }: { status: string }) {
           </EmptyState>
         ) : (
           <>
-            <ul className="oc-alerts" aria-label="Incidents">
+            <Rows label="Incidents">
               {items.map((incident) => (
-                <li key={incident.key} className="pl-alert">
-                  <SeverityTag severity={incident.severity} />
-                  <div className="pl-alert__main">
-                    <strong>
-                      <Link href={`/incidents/${incident.key}`}>{incident.title}</Link>
-                    </strong>
-                    <span>
-                      {[
-                        incident.key,
-                        incident.services.join(', '),
-                        `declared ${when(incident.declared_at)}`,
-                        incident.lead && `lead ${name(incident.lead)}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>{' '}
-                  </div>
-                  <IncidentStatusTag status={incident.status} />
-                </li>
+                <Row
+                  key={incident.key}
+                  lead={<SeverityTag severity={incident.severity} />}
+                  title={incident.title}
+                  href={`/incidents/${incident.key}`}
+                  about={[
+                    incident.key,
+                    incident.services.join(', '),
+                    `declared ${when(incident.declared_at)}`,
+                    incident.lead && `lead ${name(incident.lead)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  side={<IncidentStatusTag status={incident.status} />}
+                />
               ))}
-            </ul>
+            </Rows>
             {hasMore && (
               <div className="pl-row">
                 <Button variant="secondary" busy={loadingMore} onClick={() => void more()}>

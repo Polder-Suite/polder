@@ -3,7 +3,6 @@ import {
   Button,
   Dialog,
   EmptyState,
-  Link,
   Loaded,
   navigate,
   PageHeader,
@@ -11,6 +10,8 @@ import {
   useSession,
   useWorkspaces,
   ReadOnly,
+  Row,
+  Rows,
 } from '@polder/ui';
 import { useNames, useSchedules, when } from '../common';
 import { RotationForm } from '../components/RotationForm';
@@ -30,7 +31,7 @@ export function SchedulesPage() {
 
   return (
     <>
-      <PageHeader title="Schedules" actions={add}>
+      <PageHeader title="Schedules" actions={add} list>
         Who takes turns, and who is on call now.
       </PageHeader>
       <ReadOnly />
@@ -42,14 +43,15 @@ export function SchedulesPage() {
               A schedule says whose turn it is.
             </EmptyState>
           ) : (
-            <ul className="oc-cards" aria-label="Schedules">
+            <Rows label="Schedules">
               {items.map((schedule) => (
-                <li key={schedule.id} className="oc-card">
-                  <h2>
-                    <Link href={`/schedules/${schedule.id}`}>{schedule.name}</Link>
-                  </h2>
-                  <div className="oc-who">
-                    <Avatar name={schedule.now ? name(schedule.now.person) : '?'} size={36} decorative />
+                <Row
+                  key={schedule.id}
+                  lead={<Avatar name={schedule.now ? name(schedule.now.person) : '?'} size={36} decorative />}
+                  title={schedule.name}
+                  href={`/schedules/${schedule.id}`}
+                  about={`${schedule.shift_days === 1 ? 'Shifts of 1 day' : `Shifts of ${schedule.shift_days} days`}, ${schedule.time_zone}`}
+                  side={
                     <span>
                       <strong>{schedule.now ? `${name(schedule.now.person)} is on call` : 'Nobody is on call'}</strong>
                       <br />
@@ -61,14 +63,10 @@ export function SchedulesPage() {
                             : 'The first shift has not started'}
                       </span>
                     </span>
-                  </div>
-                  <p className="pl-muted">
-                    {schedule.shift_days === 1 ? 'Shifts of 1 day' : `Shifts of ${schedule.shift_days} days`},{' '}
-                    {schedule.time_zone}
-                  </p>
-                </li>
+                  }
+                />
               ))}
-            </ul>
+            </Rows>
           );
         }}
       </Loaded>

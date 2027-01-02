@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, Button, Dialog, EmptyState, ErrorState, Loaded, PageHeader, StatusTag, useSession, ReadOnly, useWorkspaces } from '@polder/ui';
+import { api, Button, Dialog, EmptyState, ErrorState, Loaded, PageHeader, StatusTag, useSession, ReadOnly, useWorkspaces, Row, Rows } from '@polder/ui';
 import { CompleteCycle } from '../components/CompleteCycle';
 import { CycleForm } from '../components/CycleForm';
 import { etagOf, formatDay, projectPath, useCycles, type Cycle, type Project } from '../data';
@@ -46,7 +46,7 @@ export function CyclesPage({ project }: { project: Project }) {
 
   return (
     <>
-      <PageHeader title="Cycles" actions={add}>
+      <PageHeader title="Cycles" actions={add} list>
         A cycle is a planned stretch of work. One can be active at a time.
       </PageHeader>
       <ReadOnly workspace={project.workspace} />
@@ -58,27 +58,16 @@ export function CyclesPage({ project }: { project: Project }) {
               The board shows every item until a cycle is active.
             </EmptyState>
           ) : (
-            <ul className="wk-cycles">
+            <Rows label="Cycles">
               {items.map((cycle) => (
-                <li key={cycle.id} aria-labelledby={cycle.id}>
-                  <div className="wk-cycles__main">
-                    <div className="pl-row">
-                      <h2 id={cycle.id} className="subheading">
-                        {cycle.name}
-                      </h2>
+                <Row
+                  key={cycle.id}
+                  title={cycle.name}
+                  about={`${formatDay(cycle.starts_on)} to ${formatDay(cycle.ends_on)}`}
+                  side={
+                    <>
                       <StatusTag tone={STATES[cycle.state].tone}>{STATES[cycle.state].word}</StatusTag>
-                    </div>
-                    <p className="pl-muted">
-                      {formatDay(cycle.starts_on)} to {formatDay(cycle.ends_on)}
-                    </p>
-                    {cycle.goal && <p className="wk-text">{cycle.goal}</p>}
-                  </div>
-                  {canWrite && cycle.state !== 'completed' && (
-                    <div className="pl-row">
-                      <Button variant="quiet" onClick={() => setEditing(cycle.id)}>
-                        Change<span className="pl-hidden"> {cycle.name}</span>
-                      </Button>
-                      {cycle.state === 'planned' ? (
+                      {canWrite && cycle.state === 'planned' && (
                         <Button
                           variant="secondary"
                           busy={busy === cycle.id}
@@ -88,16 +77,26 @@ export function CyclesPage({ project }: { project: Project }) {
                         >
                           Start<span className="pl-hidden"> {cycle.name}</span>
                         </Button>
-                      ) : (
+                      )}
+                      {canWrite && cycle.state === 'active' && (
                         <Button onClick={() => setCompleting(cycle.id)}>
                           Complete<span className="pl-hidden"> {cycle.name}</span>
                         </Button>
                       )}
-                    </div>
-                  )}
-                </li>
+                    </>
+                  }
+                  menu={{
+                    of: cycle.name,
+                    actions:
+                      canWrite && cycle.state !== 'completed'
+                        ? [{ label: 'Change', onSelect: () => setEditing(cycle.id) }]
+                        : [],
+                  }}
+                >
+                  {cycle.goal && <p className="wk-text">{cycle.goal}</p>}
+                </Row>
               ))}
-            </ul>
+            </Rows>
           )
         }
       </Loaded>

@@ -23,7 +23,7 @@ function show(page: ReactNode) {
   render(<WithWorkspaces session={SESSION}>{page}</WithWorkspaces>);
 }
 const nothingToDo = () => {
-  expect(screen.queryByRole('button', { name: /Create|Save|Move|Add|Delete|Edit|Comment|New|Make/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Actions for|Create|Save|Move|Add|Delete|Edit|Comment|New|Make/ })).toBeNull();
   expect(screen.queryByRole('textbox')).toBeNull();
 };
 

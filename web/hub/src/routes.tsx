@@ -19,7 +19,7 @@ import { HubDoor } from './pages/HubDoor';
 import { INVITATION_PATH, InvitationScreen } from './pages/InvitationScreen';
 import { InviteDialog } from './pages/InviteDialog';
 import { LimitsPage } from './pages/LimitsPage';
-import { PeopleList } from './pages/PeopleList';
+import { INVITE, PeopleList } from './pages/PeopleList';
 import { ProductsPage } from './pages/ProductsPage';
 import { TokensPage } from './pages/TokensPage';
 import { ORGANISATIONS_PATH, OrganisationsPage } from './pages/OrganisationsPage';
@@ -50,31 +50,24 @@ export function HubPeoplePage() {
   const roleOf = new Map((roles.data ?? []).map((entry) => [entry.key, entry.role]));
   return (
     <PeopleList
-      columns={[
-        {
-          title: 'Role',
-          render: (person) => {
-            const role = roleOf.get(person.key);
-            if (person.deleted) return <span className="pl-muted">None</span>;
-            return role ? ROLE_WORDS[role] : <span className="pl-muted">None yet</span>;
-          },
-        },
-        {
-          title: 'Sign-in',
-          render: (person) => (
+      side={(person) => {
+        const role = roleOf.get(person.key);
+        return (
+          <>
+            {!person.deleted && <span className="pl-muted">{role ? ROLE_WORDS[role] : 'No role yet'}</span>}
             <SignInTag
               provider={provider}
               person={person}
               blocked={blockedKeys.has(person.key)}
               unlinked={unlinkedKeys.has(person.key)}
             />
-          ),
-        },
-      ]}
+          </>
+        );
+      }}
       manage={(person) => {
         if (person.key === own.key) return roleOf.has(person.key) ? 'Change role' : null;
         if (blockedKeys.has(person.key)) return 'Manage sign-in';
-        return person.sign_in === 'none' ? 'Invite' : 'Manage sign-in';
+        return person.sign_in === 'none' ? INVITE : 'Manage sign-in';
       }}
       dialog={(person, dialog) => (
         <InviteDialog

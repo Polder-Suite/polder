@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { choose, mockApi, TEST_SESSION, WithSession, type Call, type Reply } from '@polder/ui/testing';
+import { choose, mockApi, TEST_SESSION, WithSession, type Call, type Reply, pickAction, findRow } from '@polder/ui/testing';
 import { describe, expect, it } from 'vitest';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { WorkspacesPage } from './pages/WorkspacesPage';
@@ -26,7 +26,7 @@ const members = (can_manage: boolean, items: unknown[] = [NOOR, EVA], others: un
 const writes = (calls: Call[]) => calls.filter((call) => call.method !== 'GET');
 
 describe('Workspaces in Hub', () => {
-  it('lists them with a lock on a private one, and restores an archived one', async () => {
+  it('lists them with a tag on a private one, and restores an archived one', async () => {
     const user = userEvent.setup();
     let old = OLD;
     mockApi({
@@ -38,10 +38,10 @@ describe('Workspaces in Hub', () => {
     });
     show('list');
     await screen.findByRole('heading', { name: 'Archived' });
-    within(screen.getByRole('row', { name: /Web shop/ })).getByRole('img', { name: 'Private' });
-    expect(within(screen.getByRole('row', { name: /General/ })).queryByRole('img')).toBeNull();
-    section('Archived').getByRole('rowheader', { name: 'Old shop' });
-    await user.click(screen.getByRole('button', { name: 'Restore Old shop' }));
+    within(await findRow('Web shop')).getByText('Private');
+    expect(within(await findRow('General')).queryByText('Private')).toBeNull();
+    section('Archived').getByRole('link', { name: 'Old shop' });
+    await pickAction(user, 'Old shop', 'Restore');
     await screen.findByText('Old shop is restored.');
     expect(screen.queryByRole('heading', { name: 'Archived' })).toBeNull();
   });
@@ -77,7 +77,7 @@ describe('Workspaces in Hub', () => {
       },
     });
     show('list');
-    await user.click(await screen.findByRole('button', { name: 'Archive General' }));
+    await pickAction(user, 'General', 'Archive');
     await screen.findByText('This is the only workspace that is not archived.');
   });
 
@@ -94,7 +94,7 @@ describe('Workspaces in Hub', () => {
   it('shows the members to a member without buttons', async () => {
     mockApi({ 'GET /v1/workspaces': list(SHOP), 'GET /v1/workspaces/shop/members': members(false) });
     show('shop', ['products:use']);
-    await screen.findByRole('row', { name: /Eva Smit Member/ });
+    within(await findRow('Eva Smit')).getByText('Member');
     screen.getByText(/Private. Only its members and organisation admins see that it exists./);
     screen.getByText('Only an admin of this workspace or of the organisation can change it.');
     expect(screen.queryByRole('button')).toBeNull();
@@ -119,9 +119,9 @@ describe('Workspaces in Hub', () => {
     await user.click(await screen.findByLabelText('Private'));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved.');
-    await user.click(screen.getByRole('button', { name: 'Make admin Eva Smit' }));
+    await pickAction(user, 'Eva Smit', 'Make admin');
     await screen.findByText('Eva Smit is now an admin.');
-    await user.click(screen.getByRole('button', { name: 'Remove Eva Smit' }));
+    await pickAction(user, 'Eva Smit', 'Remove');
     await screen.findByText('Eva Smit is removed.');
     await choose(user, screen.getByLabelText('Add someone of the organisation'), 'tom');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
@@ -144,10 +144,10 @@ describe('Workspaces in Hub', () => {
     });
     window.history.replaceState(null, '', '/workspaces/shop');
     show('shop', ['products:use']);
-    await user.click(await screen.findByRole('button', { name: 'Make member Noor Bakker' }));
+    await pickAction(user, 'Noor Bakker', 'Make member');
     screen.getByText('You stay a member, but you cannot manage Web shop anymore.');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    await user.click(screen.getByRole('button', { name: 'Remove Noor Bakker' }));
+    await pickAction(user, 'Noor Bakker', 'Remove');
     screen.getByText(/Web shop is private, so you will not see it anymore/);
     expect(writes(calls)).toHaveLength(0);
     await user.click(screen.getByRole('button', { name: 'Remove me' }));
@@ -158,7 +158,7 @@ describe('Workspaces in Hub', () => {
     const user = userEvent.setup();
     mockApi({ 'GET /v1/workspaces': list(SHOP), 'GET /v1/workspaces/shop/members': members(true) });
     show('shop');
-    await user.click(await screen.findByRole('button', { name: 'Remove Noor Bakker' }));
+    await pickAction(user, 'Noor Bakker', 'Remove');
     screen.getByText(/As an admin of the organisation you still see and manage it./);
   });
 

@@ -21,6 +21,8 @@ import {
   useOpenedWorkspace,
   useWorkspaces,
   ReadOnly,
+  Row,
+  Rows,
 } from '@polder/ui';
 import {
   itemHref,
@@ -186,11 +188,11 @@ export function ItemPage({ itemKey }: { itemKey: string }) {
                       <p className="pl-muted">No changes recorded yet. Your release pipeline can send them.</p>
                     ) : (
                       <>
-                        <ul className="cat-changes">
+                        <Rows label="Latest changes">
                           {items.map((change) => (
                             <ChangeItem key={change.id} change={change} />
                           ))}
-                        </ul>
+                        </Rows>
                         {next_cursor && (
                           <p>
                             <Link href={`/changes?service=${encodeURIComponent(found.key)}`}>
@@ -332,21 +334,22 @@ function ImpactList({
       {items.length === 0 ? (
         <p className="pl-muted">{none}</p>
       ) : (
-        <ul className="cat-impact" aria-label={title}>
+        <Rows label={title}>
           {items.map((item) => (
-            <li key={item.key}>
-              <span>
-                <Link className="code cat-wrap" href={itemHref(item.key)}>
-                  {item.key}
-                </Link>{' '}
-                <span className="pl-muted">{KINDS[item.kind]}</span>
-              </span>
-              <span>{item.depth === 1 ? 'Direct' : `${item.depth} steps away`}</span>
-              <span>{KNOWN_FROM[item.known_from]}</span>
-              <span className="pl-muted">{item.owner ? teamName(item.owner) : 'No owner'}</span>
-            </li>
+            <Row
+              key={item.key}
+              title={<span className="code">{item.key}</span>}
+              href={itemHref(item.key)}
+              about={
+                <>
+                  <span>{KINDS[item.kind]}</span> · <span>{KNOWN_FROM[item.known_from]}</span> ·{' '}
+                  <span>{item.owner ? teamName(item.owner) : 'No owner'}</span>
+                </>
+              }
+              side={<span>{item.depth === 1 ? 'Direct' : `${item.depth} steps away`}</span>}
+            />
           ))}
-        </ul>
+        </Rows>
       )}
     </div>
   );

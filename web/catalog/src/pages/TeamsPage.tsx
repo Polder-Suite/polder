@@ -14,6 +14,8 @@ import {
   TextField,
   useSession,
   type Person,
+  Row,
+  Rows,
 } from '@polder/ui';
 import { applyTicks, usePersonName, useTeams, type Team } from '../data';
 import { Picker } from '../parts';
@@ -33,7 +35,7 @@ export function TeamsPage() {
 
   return (
     <>
-      <PageHeader title="Teams" actions={add}>
+      <PageHeader title="Teams" actions={add} list>
         Who owns your services and other items.
       </PageHeader>
       {!allowed ? (
@@ -46,41 +48,36 @@ export function TeamsPage() {
                 Add a team, then make it the owner of a service.
               </EmptyState>
             ) : (
-              <ul className="cat-teams">
+              <Rows label="Teams">
                 {items.map((team) => (
-                  <li key={team.key} className="pl-panel pl-stack">
-                    <div className="pl-row">
-                      <Avatar name={team.name} kind="thing" size={36} decorative />
-                      <div className="cat-wrap">
-                        <h2 className="subheading">{team.name}</h2>
-                        <span className="pl-key">{team.key}</span>
-                      </div>
-                    </div>
-                    {team.members.length === 0 ? (
-                      <p className="pl-muted">No members</p>
-                    ) : (
-                      <ul className="cat-plain" aria-label={`Members of ${team.name}`}>
-                        {team.members.map((key) => (
-                          <li key={key} className="pl-row">
-                            <Avatar name={personName(key)} size={24} decorative />
-                            <span className="cat-wrap">{personName(key)}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <div className="pl-row cat-teams__actions">
+                  <Row
+                    key={team.key}
+                    lead={<Avatar name={team.name} kind="thing" size={36} decorative />}
+                    title={team.name}
+                    about={<span className="pl-key">{team.key}</span>}
+                    side={
                       <LinkButton variant="secondary" href={`/items?owner=${encodeURIComponent(team.key)}`}>
                         See items<span className="pl-hidden"> of {team.name}</span>
                       </LinkButton>
-                      {canWrite && (
-                        <Button variant="quiet" onClick={() => setEditing(team)}>
-                          Edit<span className="pl-hidden"> {team.name}</span>
-                        </Button>
+                    }
+                    menu={{
+                      of: team.name,
+                      actions: canWrite ? [{ label: 'Edit', onSelect: () => setEditing(team) }] : [],
+                    }}
+                  >
+                    <p>
+                      {team.members.length === 0 ? (
+                        <span className="pl-muted">No members</span>
+                      ) : (
+                        <>
+                          <span className="pl-muted">Members: </span>
+                          {team.members.map(personName).join(', ')}
+                        </>
                       )}
-                    </div>
-                  </li>
+                    </p>
+                  </Row>
                 ))}
-              </ul>
+              </Rows>
             )
           }
         </Loaded>

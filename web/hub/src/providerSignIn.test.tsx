@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browser, PolderApp } from '@polder/ui';
-import { mockApi, TEST_SESSION, type Reply } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, type Reply, findRow } from '@polder/ui/testing';
 import { HubDoor } from './pages/HubDoor';
 import { account, entrances, gates, nav, routes } from './routes';
 
@@ -249,7 +249,7 @@ describe('your organisations', () => {
     });
     await user.click(await screen.findByRole('button', { name: /Your account/ }));
     await user.click(screen.getByRole('link', { name: 'Organisations' }));
-    await screen.findByRole('row', { name: /Acme.*You are here/ });
+    expect((await findRow('Acme')).textContent).toMatch(/You are here/);
     await user.click(screen.getByRole('button', { name: 'Switch to Globex' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith('/'));
     expect(calls.at(-1)!.body).toEqual({ organisation: 'Globex' });

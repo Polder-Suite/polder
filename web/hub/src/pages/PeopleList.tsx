@@ -1,4 +1,4 @@
-/** The table of people in Hub, and the form to add or edit one. */
+/** The list of people in Hub, and the form to add or edit one. */
 import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   api,
@@ -15,6 +15,8 @@ import {
   usePeople,
   useSession,
   type Person,
+  Row,
+  Rows,
 } from '@polder/ui';
 
 interface DialogActions {
@@ -22,16 +24,20 @@ interface DialogActions {
   onChanged: () => void;
 }
 
-/** A table to add and edit people. */
+/** The next step for someone who cannot sign in yet. */
+export const INVITE = 'Invite';
+
+/** A list to add and edit people. */
 export function PeopleList({
   children,
-  columns,
+  side,
   manage,
   dialog,
 }: {
   children: ReactNode;
-  columns: { title: string; render: (person: Person) => ReactNode }[];
-  /** The name of the button for who manages accounts. */
+  /** At the end of the row, such as their role. */
+  side: (person: Person) => ReactNode;
+  /** The name of the action for who manages accounts. `INVITE` is a button in the row. */
   manage: (person: Person) => string | null;
   dialog: (person: Person, actions: DialogActions) => ReactNode;
 }) {
@@ -53,7 +59,7 @@ export function PeopleList({
 
   return (
     <>
-      <PageHeader title="People" actions={actions}>
+      <PageHeader title="People" actions={actions} list>
         {children}
       </PageHeader>
       <Loaded data={people}>
@@ -61,64 +67,47 @@ export function PeopleList({
           items.length === 0 ? (
             <EmptyState title="There are no people yet" action={actions} />
           ) : (
-            <div className="pl-scroll">
-              <table className="pl-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Key</th>
-                    <th scope="col">Email</th>
-                    {columns.map(({ title }) => (
-                      <th scope="col" key={title}>
-                        {title}
-                      </th>
-                    ))}
-                    {(canWrite || canManage) && (
-                      <th scope="col">
-                        <span className="pl-hidden">Actions</span>
-                      </th>
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((person) => (
-                    <tr key={person.key}>
-                      <th scope="row">
-                        <span className="pl-person">
-                          <Avatar name={person.name} decorative />
-                          {person.name}
-                        </span>
-                      </th>
-                      <td className="pl-key">{person.key}</td>
-                      <td>{person.email ?? <span className="pl-muted">None</span>}</td>
-                      {columns.map(({ title, render }) => (
-                        <td key={title}>{render(person)}</td>
-                      ))}
-                      {(canWrite || canManage) && (
-                        <td>
-                          {/* There is nothing to change about someone who deleted their account. */}
-                          {!person.deleted && (
-                            <div className="pl-table__actions">
-                              {canWrite && (
-                                <Button variant="quiet" onClick={() => setEditing(person)}>
-                                  Edit<span className="pl-hidden"> {person.name}</span>
-                                </Button>
-                              )}
-                              {canManage && manage(person) && (
-                                <Button variant="quiet" onClick={() => setManaging(person.key)}>
-                                  {manage(person)}
-                                  <span className="pl-hidden"> {person.name}</span>
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Rows label="People">
+              {items.map((person) => {
+                const managing = !person.deleted && canManage ? manage(person) : null;
+                return (
+                  <Row
+                    key={person.key}
+                    lead={<Avatar name={person.name} size={36} decorative />}
+                    title={person.name}
+                    about={
+                      <>
+                        <span className="pl-key">{person.key}</span>
+                        {person.email && ` · ${person.email}`}
+                      </>
+                    }
+                    side={
+                      <>
+                        {side(person)}
+                        {managing === INVITE && (
+                          <Button variant="secondary" onClick={() => setManaging(person.key)}>
+                            {INVITE}
+                            <span className="pl-hidden"> {person.name}</span>
+                          </Button>
+                        )}
+                      </>
+                    }
+                    menu={{
+                      of: person.name,
+                      // There is nothing to change about someone who deleted their account.
+                      actions: person.deleted
+                        ? []
+                        : [
+                            ...(canWrite ? [{ label: 'Edit', onSelect: () => setEditing(person) }] : []),
+                            ...(managing && managing !== INVITE
+                              ? [{ label: managing, onSelect: () => setManaging(person.key) }]
+                              : []),
+                          ],
+                    }}
+                  />
+                );
+              })}
+            </Rows>
           )
         }
       </Loaded>

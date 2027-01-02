@@ -38,7 +38,7 @@ function show(page: ReactNode) {
   });
   render(<WithWorkspaces session={{ ...TEST_SESSION, permissions: ALL }}>{page}</WithWorkspaces>);
 }
-const CHANGES = /New|Make|Save|Edit|Add|Remove|Retire|Delete/;
+const CHANGES = /Actions for|New|Make|Save|Edit|Add|Remove|Retire|Delete/;
 
 describe('Catalog for someone who can only read', () => {
   it('lists items without a way to make one', async () => {

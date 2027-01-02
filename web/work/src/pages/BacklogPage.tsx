@@ -14,6 +14,8 @@ import {
   useSession,
   ReadOnly,
   useWorkspaces,
+  Row,
+  Rows,
 } from '@polder/ui';
 import {
   isConflict,
@@ -87,7 +89,7 @@ export function BacklogPage({ project }: { project: Project }) {
 
   return (
     <>
-      <PageHeader title="Backlog">Items that are not in a cycle, newest first.</PageHeader>
+      <PageHeader title="Backlog" list>Items that are not in a cycle, newest first.</PageHeader>
       <ReadOnly workspace={project.workspace} />
       {moved && <Banner tone="success">{moved}</Banner>}
       {isConflict(error) ? (
@@ -135,36 +137,51 @@ export function BacklogPage({ project }: { project: Project }) {
                   {chosen.length > MAX_BATCH && <span className="pl-muted">Choose at most {MAX_BATCH} at once.</span>}
                 </form>
               )}
-              <ul className="wk-list">
+              <Rows label="Backlog">
                 {items.map((item) => (
-                  <li key={item.key}>
-                    {canWrite && (
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${item.key}`}
-                        checked={selected.has(item.key)}
-                        onChange={(event) => toggle([item.key], event.target.checked)}
-                      />
-                    )}
-                    <div className="wk-list__main">
-                      <Link href={itemHref(item.key)}>{item.title}</Link>
-                      <span className="wk-list__meta">
+                  <Row
+                    key={item.key}
+                    lead={
+                      canWrite && (
+                        <input
+                          className="wk-tick"
+                          type="checkbox"
+                          aria-label={`Select ${item.key}`}
+                          checked={selected.has(item.key)}
+                          onChange={(event) => toggle([item.key], event.target.checked)}
+                        />
+                      )
+                    }
+                    title={item.title}
+                    href={itemHref(item.key)}
+                    about={
+                      <span className="wk-meta">
                         <span className="pl-key">{item.key}</span>
-                        <span className="pl-muted">{TYPE_WORDS[item.type]}</span>
+                        <span>{TYPE_WORDS[item.type]}</span>
                         <PriorityLabel priority={item.priority} />
                       </span>
-                    </div>
-                    <StatusTag
-                      tone={item.status_group === 'done' ? 'success' : item.status_group === 'doing' ? 'progress' : 'neutral'}
-                    >
-                      {item.status}
-                    </StatusTag>
-                    <span className="wk-list__who">
-                      {item.assignee && <Avatar name={name(item.assignee)} size={24} />}
-                    </span>
-                  </li>
+                    }
+                    side={
+                      <>
+                        <StatusTag
+                          tone={
+                            item.status_group === 'done'
+                              ? 'success'
+                              : item.status_group === 'doing'
+                                ? 'progress'
+                                : 'neutral'
+                          }
+                        >
+                          {item.status}
+                        </StatusTag>
+                        <span className="wk-who">
+                          {item.assignee && <Avatar name={name(item.assignee)} size={24} />}
+                        </span>
+                      </>
+                    }
+                  />
                 ))}
-              </ul>
+              </Rows>
               <LoadMore list={list} />
             </>
           )

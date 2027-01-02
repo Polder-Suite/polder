@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession, type Call, type Reply, choose } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, type Call, type Reply, choose, pickAction, findRow } from '@polder/ui/testing';
 import { HubPeoplePage } from './routes';
 
 const MANAGER = { ...TEST_SESSION, permissions: ['products:use', 'people:read', 'people:write', 'accounts:write'] };
@@ -69,11 +69,13 @@ describe('Sign-in of people in Hub', () => {
       person('tom', 'Tom Vos', 'none'),
     ];
     show(() => people, {}, { ...MANAGER, permissions: ['products:use', 'people:read', 'people:write'] });
-    await screen.findByRole('row', { name: /Noor Bakker.*Admin.*Has an account/ });
-    screen.getByRole('row', { name: /Eva Smit.*Member.*Has an account/ });
-    screen.getByRole('row', { name: /Tom Vos.*None yet.*No sign-in/ });
+    expect((await findRow('Noor Bakker')).textContent).toMatch(/Admin.*Has an account/);
+    expect((await findRow('Eva Smit')).textContent).toMatch(/Member.*Has an account/);
+    expect((await findRow('Tom Vos')).textContent).toMatch(/No role yet.*No sign-in/);
     screen.getByText(/A member can use every product/);
-    expect(screen.queryByRole('button', { name: /Invite|Manage|role/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Invite/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Eva Smit' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Edit']);
   });
 
   it('makes a link for one workspace without asking which, and shows it once', async () => {
@@ -123,8 +125,8 @@ describe('Sign-in of people in Hub', () => {
   it('changes the role of someone with an account', async () => {
     const user = userEvent.setup();
     const calls = show(EVA, { 'PUT /v1/people/eva/role': { status: 204 } });
-    await screen.findByRole('row', { name: /Eva Smit.*Member/ });
-    await user.click(screen.getByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    expect((await findRow('Eva Smit')).textContent).toMatch(/Member/);
+    await pickAction(user, 'Eva Smit', 'Manage sign-in');
     expect(screen.getByRole('button', { name: 'Save role' })).toHaveProperty('disabled', true);
     await choose(user, screen.getByLabelText('Role in the organisation'), 'admin');
     await user.click(screen.getByRole('button', { name: 'Save role' }));
@@ -139,7 +141,7 @@ describe('Sign-in of people in Hub', () => {
       body: { code: 'last_account', title: 'Nobody else can manage all accounts', fix: 'Make someone else an admin first' },
     };
     const calls = show(EVA, { 'PUT /v1/people/noor/role': refusal });
-    await user.click(await screen.findByRole('button', { name: 'Change role Noor Bakker' }));
+    await pickAction(user, 'Noor Bakker', 'Change role');
     // Nothing else can be done with yourself.
     expect(screen.queryByRole('button', { name: /Block|link/ })).toBeNull();
     await choose(user, screen.getByLabelText('Role in the organisation'), 'member');
@@ -155,7 +157,7 @@ describe('Sign-in of people in Hub', () => {
     const calls = show(() => [person('eva', 'Eva Smit', 'invited', EXPIRES)], {
       'DELETE /v1/people/eva/sign-in-link': { status: 204 },
     });
-    await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    await pickAction(user, 'Eva Smit', 'Manage sign-in');
     await user.click(screen.getByRole('button', { name: 'Withdraw link' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
@@ -164,7 +166,7 @@ describe('Sign-in of people in Hub', () => {
   it('makes no link for someone who logs in with GitHub', async () => {
     const user = userEvent.setup();
     show(() => [person('eva', 'Eva Smit', 'active')], {});
-    await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    await pickAction(user, 'Eva Smit', 'Manage sign-in');
     expect(screen.queryByLabelText(/Workspaces/)).toBeNull();
     expect(screen.queryByRole('button', { name: /link/i })).toBeNull();
     screen.getByRole('button', { name: 'Block' });
@@ -179,8 +181,8 @@ describe('Sign-in of people in Hub', () => {
       () => [],
       ['eva'],
     );
-    await screen.findByRole('row', { name: /Eva Smit.*No GitHub account/ });
-    await user.click(screen.getByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    expect((await findRow('Eva Smit')).textContent).toMatch(/No GitHub account/);
+    await pickAction(user, 'Eva Smit', 'Manage sign-in');
     screen.getByText(/no GitHub account is linked to it/);
     // What they may do stays, so there is nothing to choose.
     expect(screen.queryByRole('checkbox')).toBeNull();
@@ -201,16 +203,16 @@ describe('Sign-in of people in Hub', () => {
       MANAGER,
       () => (isBlocked ? [{ key: 'eva', blocked_at: EXPIRES }] : []),
     );
-    await user.click(await screen.findByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    await pickAction(user, 'Eva Smit', 'Manage sign-in');
     await user.click(screen.getByRole('button', { name: 'Block' }));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
     isBlocked = true;
     await user.click(screen.getByRole('button', { name: 'Block person' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(calls.some((call) => call.method === 'PUT' && call.path === '/v1/people/eva/block')).toBe(true);
-    await screen.findByRole('row', { name: /Eva Smit.*Blocked/ });
+    expect((await findRow('Eva Smit')).textContent).toMatch(/Blocked/);
 
-    await user.click(screen.getByRole('button', { name: 'Manage sign-in Eva Smit' }));
+    await pickAction(user, 'Eva Smit', 'Manage sign-in');
     isBlocked = false;
     await user.click(screen.getByRole('button', { name: 'Unblock' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

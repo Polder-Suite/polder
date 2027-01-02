@@ -1,4 +1,4 @@
-import { api, browser, Button, ErrorState, Loaded, PageHeader, StatusTag, useData, useSubmit } from '@polder/ui';
+import { api, browser, Button, ErrorState, Loaded, PageHeader, StatusTag, useData, useSubmit, Avatar, Row, Rows } from '@polder/ui';
 
 import { useProvider } from '../provider';
 
@@ -18,30 +18,28 @@ export function OrganisationsPage() {
   );
   return (
     <>
-      <PageHeader title="Organisations">
+      <PageHeader title="Organisations" list>
         The organisations you are in with your {provider?.name ?? 'sign-in'} account. A product stays in the old organisation until you log out
         there.
       </PageHeader>
       <Loaded data={organisations}>
         {(items) => (
-          <table className="pl-table">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">
-                  <span className="pl-hidden">Switch</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((organisation) => (
-                <tr key={organisation.name}>
-                  <th scope="row">{organisation.name}</th>
-                  <td>{organisation.current ? <StatusTag tone="success">You are here</StatusTag> : <Switch to={organisation.name} />}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Rows label="Organisations">
+            {items.map((organisation) => (
+              <Row
+                key={organisation.name}
+                lead={<Avatar name={organisation.name} kind="thing" size={36} decorative />}
+                title={organisation.name}
+                side={
+                  organisation.current ? (
+                    <StatusTag tone="success">You are here</StatusTag>
+                  ) : (
+                    <Switch to={organisation.name} />
+                  )
+                }
+              />
+            ))}
+          </Rows>
         )}
       </Loaded>
     </>

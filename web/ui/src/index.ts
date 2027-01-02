@@ -52,6 +52,8 @@ export {
 } from './components/display';
 export { ShownOnce } from './components/ShownOnce';
 export { Dialog, type DialogProps } from './components/Dialog';
+export { Rows, Row, type RowsProps, type RowProps } from './components/Rows';
+export type { RowAction, RowMenuProps } from './components/RowMenu';
 export { PageHeader, EmptyState, LoadingState, ErrorState, Loaded } from './components/states';
 export { AlertRow, type AlertRowProps } from './components/AlertRow';
 export { OnCallSchedule, type OnCallScheduleProps, type Shift } from './components/OnCallSchedule';

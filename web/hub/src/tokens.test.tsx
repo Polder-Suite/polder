@@ -67,6 +67,17 @@ describe('API tokens page', () => {
     screen.getByRole('row', { name: /old.*Expired/ });
   });
 
+  it('finds a token by its name and by who it acts as', async () => {
+    const user = userEvent.setup();
+    show(() => [token('script'), token('helper', { kind: 'agent' })], {}, MANAGER);
+    await user.type(await screen.findByLabelText('Find a token'), 'agent for');
+    screen.getByRole('rowheader', { name: 'helper' });
+    expect(screen.queryByRole('rowheader', { name: 'script' })).toBeNull();
+    await user.type(screen.getByLabelText('Find a token'), ' nobody');
+    screen.getByText('No token has that in its name or in who it acts as.');
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
   it('makes one token for several products, and shows it once', async () => {
     const user = userEvent.setup();
     let tokens: Token[] = [];

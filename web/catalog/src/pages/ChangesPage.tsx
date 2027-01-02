@@ -10,7 +10,8 @@ import {
   useSearch,
   inWorkspace,
   useWorkspaces,
-  } from '@polder/ui';
+  Rows,
+} from '@polder/ui';
 import { itemHref, useAllItems, usePaged, type Change } from '../data';
 import { ChangeItem, LoadMore } from '../parts';
 
@@ -57,7 +58,7 @@ export function ChangesPage() {
 
   return (
     <>
-      <PageHeader title="Changes">Releases and other changes across all items, newest first.</PageHeader>
+      <PageHeader title="Changes" list>Releases and other changes across all items, newest first.</PageHeader>
       <div className="cat-filters">
         <Select label="Item" value={service} onChange={(event) => setFilter('service', event.target.value)}>
           <option value="">All items</option>
@@ -98,9 +99,9 @@ export function ChangesPage() {
           ) : (
             <>
               {byDay(items).map(({ day, items: changes }) => (
-                <section key={day}>
+                <section key={day} className="pl-stack">
                   <h2 className="subheading">{day}</h2>
-                  <ul className="cat-changes">
+                  <Rows label={`Changes of ${day}`}>
                     {changes.map((change) => (
                       <ChangeItem key={change.id} change={change}>
                         <Link className="code cat-wrap" href={itemHref(change.service)}>
@@ -108,7 +109,7 @@ export function ChangesPage() {
                         </Link>
                       </ChangeItem>
                     ))}
-                  </ul>
+                  </Rows>
                 </section>
               ))}
               <LoadMore list={list} />

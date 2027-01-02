@@ -1,6 +1,6 @@
 /* Styles that only Catalog needs. Components from @polder/ui bring their own. */
 .cat-wrap { overflow-wrap: anywhere; min-width: 0; }
-.cat-plain, .cat-items, .cat-teams, .cat-changes, .cat-impact, .cat-map ul { list-style: none; margin: 0; padding: 0; }
+.cat-plain, .cat-tiles, .cat-map ul { list-style: none; margin: 0; padding: 0; }
 .cat-plain { display: flex; flex-direction: column; gap: var(--space-2); }
 
 .cat-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
@@ -9,15 +9,11 @@
 .cat-filters .cat-toggle { display: flex; flex: none; gap: var(--space-1); }
 .cat-toggle [aria-pressed="true"] { background: var(--action-subtle); color: var(--action-ink); border-color: var(--action); }
 
-.cat-items { border-top: 1px solid var(--border); }
-.cat-items li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.cat-items__main { flex: 1 1 240px; min-width: 0; }
-.cat-items__main a { font-weight: 700; color: var(--ink); }
-.cat-items__main p { font-size: 13px; }
-.cat-items__side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.cat-items--tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: var(--space-4); border-top: 0; }
-.cat-items--tiles li { flex-direction: column; align-items: flex-start; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-panel) var(--radius-panel) var(--radius-panel) 0; background: var(--surface-raised); }
-.cat-items--tiles .cat-items__main { flex: 1 0 auto; max-width: 100%; }
+.cat-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: var(--space-4); }
+.cat-tiles li { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-panel) var(--radius-panel) var(--radius-panel) 0; background: var(--surface-raised); overflow-wrap: anywhere; }
+.cat-tiles__main { flex: 1 0 auto; max-width: 100%; }
+.cat-tiles__main a { font-weight: 700; color: var(--ink); }
+.cat-tiles__main p { font-size: 13px; }
 
 .cat-steps { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding-left: var(--space-5); }
 .cat-steps li > * { margin-bottom: var(--space-2); }
@@ -54,16 +50,6 @@ aside.cat-sections { gap: var(--space-4); }
 .cat-property { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
 .cat-property > .pl-field { flex: 1 1 140px; min-width: 0; }
 
-.cat-impact li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr); gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.cat-impact li:last-child { border-bottom: 0; }
-
-.cat-change { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
-.cat-change:last-child { border-bottom: 0; }
-.cat-change__main { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-
-.cat-teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--space-4); }
-.cat-teams__actions { margin-top: auto; }
-
 .cat-picker { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .cat-picker legend { font-weight: 700; margin-bottom: var(--space-2); padding: 0; }
 .cat-picker__list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 240px; overflow-y: auto; padding: var(--space-1); overflow-wrap: anywhere; }
@@ -75,5 +61,4 @@ aside.cat-sections { gap: var(--space-4); }
   .cat-map__side { display: flex; flex-direction: column; gap: var(--space-2); }
   .cat-map__side > :last-child { align-self: stretch; }
   .cat-map__lines { display: none; }
-  .cat-impact li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }

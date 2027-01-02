@@ -10,7 +10,6 @@ import {
   ErrorState,
   Icon,
   KEY_PATTERN,
-  Link,
   Loaded,
   navigate,
   PageHeader,
@@ -19,14 +18,23 @@ import {
   useData,
   useSession,
   type Workspace,
+  Avatar,
+  Row,
+  Rows,
 } from '@polder/ui';
 
 export const WORKSPACES = '/v1/workspaces';
 export const workspacePath = (key: string) => `${WORKSPACES}/${encodeURIComponent(key)}`;
 export const PRIVATE_MEANS = 'Only its members and organisation admins see that it exists.';
 
-export function Lock({ workspace }: { workspace: Workspace }) {
-  return workspace.private ? <Icon name="lock" size={14} label="Private" /> : null;
+function PrivateTag({ workspace }: { workspace: Workspace }) {
+  if (!workspace.private) return null;
+  return (
+    <span className="pl-tag pl-tag--neutral">
+      <Icon name="lock" size={14} />
+      Private
+    </span>
+  );
 }
 
 export function WorkspacesPage() {
@@ -51,55 +59,40 @@ export function WorkspacesPage() {
     setBusy(undefined);
   }
 
-  const table = (workspaces: Workspace[], archived: boolean) => (
-    <div className="pl-scroll">
-      <table className="pl-table">
-        <thead>
-          <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Key</th>
-            {admin && (
-              <th scope="col">
-                <span className="pl-hidden">Change</span>
-              </th>
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {workspaces.map((workspace) => (
-            <tr key={workspace.key}>
-              <th scope="row">
-                <span className="pl-row">
-                  <Link href={`/workspaces/${encodeURIComponent(workspace.key)}`}>{workspace.name}</Link>
-                  <Lock workspace={workspace} />
-                </span>
-              </th>
-              <td className="pl-key">{workspace.key}</td>
-              {admin && (
-                <td>
-                  <div className="pl-table__actions">
-                    <Button
-                      variant="quiet"
-                      busy={busy === workspace.key}
-                      onClick={() => void setArchived(workspace, !archived)}
-                    >
-                      {archived ? 'Restore' : 'Archive'}
-                      <span className="pl-hidden"> {workspace.name}</span>
-                    </Button>
-                  </div>
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+  const rows = (workspaces: Workspace[], archived: boolean) => (
+    <Rows label={archived ? undefined : 'Workspaces'}>
+      {workspaces.map((workspace) => (
+        <Row
+          key={workspace.key}
+          lead={<Avatar name={workspace.name} kind="thing" size={36} decorative />}
+          title={workspace.name}
+          href={`/workspaces/${encodeURIComponent(workspace.key)}`}
+          about={<span className="pl-key">{workspace.key}</span>}
+          side={<PrivateTag workspace={workspace} />}
+          menu={
+            admin
+              ? {
+                  of: workspace.name,
+                  busy: busy === workspace.key,
+                  actions: [
+                    {
+                      label: archived ? 'Restore' : 'Archive',
+                      onSelect: () => void setArchived(workspace, !archived),
+                    },
+                  ],
+                }
+              : undefined
+          }
+        />
+      ))}
+    </Rows>
   );
 
   return (
     <>
       <PageHeader
         title="Workspaces"
+        list
         actions={
           admin && (
             <Button icon="plus" onClick={() => setMaking(true)}>
@@ -125,14 +118,14 @@ export function WorkspacesPage() {
           const archived = all.filter((workspace) => workspace.archived);
           return (
             <>
-              {table(all.filter((workspace) => !workspace.archived), false)}
+              {rows(all.filter((workspace) => !workspace.archived), false)}
               {archived.length > 0 && (
                 <section className="pl-stack" aria-labelledby="archived">
                   <div>
                     <h2 id="archived">Archived</h2>
                     <p className="pl-muted">What is in them stays and can be read. Nothing new goes in.</p>
                   </div>
-                  {table(archived, true)}
+                  {rows(archived, true)}
                 </section>
               )}
             </>

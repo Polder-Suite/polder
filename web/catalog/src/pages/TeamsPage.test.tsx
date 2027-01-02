@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { mockApi, TEST_SESSION, WithSession } from '@polder/ui/testing';
+import { mockApi, TEST_SESSION, WithSession, pickAction } from '@polder/ui/testing';
 import { ALL, list, writes } from '../testing';
 import { TeamsPage } from './TeamsPage';
 
@@ -21,7 +21,7 @@ describe('Teams page', () => {
   it('shows members and a way to the services of a team', async () => {
     mockApi({ 'GET /v1/teams': list(orders), 'GET /v1/people': people });
     show();
-    await screen.findByText('Noor Bakker');
+    await screen.findByText(/Noor Bakker/);
     expect(screen.getByRole('link', { name: 'See items of Orders' }).getAttribute('href')).toBe('/items?owner=orders');
   });
 
@@ -34,7 +34,7 @@ describe('Teams page', () => {
       'PUT /v1/teams/orders': { body: orders },
     });
     show();
-    await user.click(await screen.findByRole('button', { name: 'Edit Orders' }));
+    await pickAction(user, 'Orders', 'Edit');
     await user.click(screen.getByRole('checkbox', { name: 'Sam de Vries' }));
     // Someone else renamed the team and added a person in the meantime.
     teams = [{ key: 'orders', name: 'Order desk', members: ['noor', 'eva'] }];
@@ -65,7 +65,7 @@ describe('Teams page', () => {
   it('cannot change teams without the permission', async () => {
     mockApi({ 'GET /v1/teams': list(orders), 'GET /v1/people': people });
     show(['teams:read', 'people:read']);
-    await screen.findByText('Noor Bakker');
+    await screen.findByText(/Noor Bakker/);
     expect(screen.queryByRole('button')).toBeNull();
   });
 });

@@ -20,6 +20,8 @@ import {
   useOpenedWorkspace,
   ReadOnly,
   useWorkspaces,
+  Row,
+  Rows,
 } from '@polder/ui';
 import { NotMembers, Announce, useNames, useNow, when } from '../common';
 import { OverrideForm } from '../components/OverrideForm';
@@ -301,26 +303,36 @@ function WeekPlan({
       {planned.length === 0 ? (
         <p>Nobody is on call in this week.</p>
       ) : (
-        <ul className="oc-shifts" aria-label={`Shifts this week, in ${zone} time`}>
+        <Rows label={`Shifts this week, in ${zone} time`}>
           {planned.map((shift) => (
-            <li key={shift.from} className={shift.override_id ? 'oc-shift oc-shift--override' : 'oc-shift'}>
-              <span className="oc-shift__who">
-                <strong>{name(shift.person)}</strong>
-                {shift.override_id && <StatusTag tone="warning">Override</StatusTag>}
-                {isNow(shift) && <StatusTag tone="progress">Now</StatusTag>}
-              </span>
-              <span>
-                {Date.parse(shift.from) <= week.bounds[0]!.getTime() ? 'Before this week' : moment(shift.from)} to{' '}
-                {Date.parse(shift.until) >= week.bounds[7]!.getTime() ? 'after this week' : moment(shift.until)}
-              </span>
-              {shift.override_id && onRemove && (
-                <Button variant="quiet" onClick={() => onRemove(shift)}>
-                  Remove override<span className="pl-hidden"> of {name(shift.person)}</span>
-                </Button>
-              )}
-            </li>
+            <Row
+              key={shift.from}
+              lead={<Avatar name={name(shift.person)} size={36} decorative />}
+              title={name(shift.person)}
+              about={
+                <>
+                  {Date.parse(shift.from) <= week.bounds[0]!.getTime() ? 'Before this week' : moment(shift.from)} to{' '}
+                  {Date.parse(shift.until) >= week.bounds[7]!.getTime() ? 'after this week' : moment(shift.until)}
+                </>
+              }
+              side={
+                (isNow(shift) || shift.override_id) && (
+                  <>
+                    {shift.override_id && <StatusTag tone="warning">Override</StatusTag>}
+                    {isNow(shift) && <StatusTag tone="progress">Now</StatusTag>}
+                  </>
+                )
+              }
+              menu={{
+                of: `the shift of ${name(shift.person)}`,
+                actions:
+                  shift.override_id && onRemove
+                    ? [{ label: 'Remove override', danger: true, onSelect: () => onRemove(shift) }]
+                    : [],
+              }}
+            />
           ))}
-        </ul>
+        </Rows>
       )}
     </>
   );

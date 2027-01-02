@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { WithSession, choose } from '@polder/ui/testing';
+import { WithSession, choose, pickAction } from '@polder/ui/testing';
 import { CYCLE, item, list, mockWork, PAY, SESSION, writes } from '../testing';
 import { CyclesPage } from './CyclesPage';
 
@@ -70,7 +70,7 @@ describe('Cycles', () => {
       },
     });
     show();
-    await user.click(await screen.findByRole('button', { name: 'Change Sprint 24' }));
+    await pickAction(user, 'Sprint 24', 'Change');
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Mine');
     await user.click(screen.getByRole('button', { name: 'Save' }));

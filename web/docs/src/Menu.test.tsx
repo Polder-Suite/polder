@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { PolderApp } from '@polder/ui';
-import { type Reply } from '@polder/ui/testing';
+import { type Reply, pickAction } from '@polder/ui/testing';
 import { DocsHeader } from './Frame';
 import { DocsMenu } from './Menu';
 import { nav, routes, settings } from './routes';
@@ -148,7 +148,7 @@ describe('the menu of Docs', () => {
     });
     await user.type(await screen.findByLabelText('New collection'), 'Runbooks');
     await user.click(screen.getByRole('button', { name: 'Make collection' }));
-    await user.click(await screen.findByRole('button', { name: 'Delete Handbook' }));
+    await pickAction(user, 'Handbook', 'Delete');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await screen.findByText(/There are pages in this collection/);
     expect(writes(calls).map((call) => [call.method, call.path])).toEqual([

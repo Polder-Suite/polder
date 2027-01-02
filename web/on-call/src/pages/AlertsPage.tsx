@@ -22,6 +22,7 @@ import {
   useProductUrl,
   inWorkspace,
   type Person,
+  Rows,
 } from '@polder/ui';
 import { Announce, useNames, useSchedules } from '../common';
 import { ServiceKey } from '../components/ServiceKey';
@@ -67,7 +68,7 @@ export function AlertsPage() {
 
   return (
     <>
-      <PageHeader title="Alerts" actions={test}>
+      <PageHeader title="Alerts" actions={test} list>
         What needs someone now, and what happened before.
       </PageHeader>
       <ReadOnly />
@@ -209,35 +210,34 @@ function AlertList({ status, service }: { status: string; service: string }) {
             <Nothing status={status} service={service} />
           ) : (
             <>
-              <ul className="oc-alerts" aria-label="Alerts">
+              <Rows label="Alerts">
                 {[...items]
                   .sort((a, b) => RANK[a.status] - RANK[b.status])
                   .map((alert) => (
-                    <li key={alert.id}>
-                      <AlertRow
-                        severity={alert.severity}
-                        title={alert.title}
-                        service={
-                          <>
-                            <ServiceKey service={alert.service} />
-                          </>
-                        }
-                        time={formatDateTime(alert.triggered_at)}
-                        href={`/alerts/${alert.id}`}
-                        resolved={alert.status === 'resolved'}
-                        acknowledgedBy={alert.acknowledged_by ? name(alert.acknowledged_by) : undefined}
-                        onAcknowledge={
-                          session.can('alerts:write') &&
-                          alert.status === 'triggered' &&
-                          (canChange(alert.workspace) || paged.has(alert.id))
-                            ? () => void acknowledge(alert)
-                            : undefined
-                        }
-                        busy={taking === alert.id}
-                      />
-                    </li>
+                    <AlertRow
+                      key={alert.id}
+                      severity={alert.severity}
+                      title={alert.title}
+                      service={
+                        <>
+                          <ServiceKey service={alert.service} />
+                        </>
+                      }
+                      time={formatDateTime(alert.triggered_at)}
+                      href={`/alerts/${alert.id}`}
+                      resolved={alert.status === 'resolved'}
+                      acknowledgedBy={alert.acknowledged_by ? name(alert.acknowledged_by) : undefined}
+                      onAcknowledge={
+                        session.can('alerts:write') &&
+                        alert.status === 'triggered' &&
+                        (canChange(alert.workspace) || paged.has(alert.id))
+                          ? () => void acknowledge(alert)
+                          : undefined
+                      }
+                      busy={taking === alert.id}
+                    />
                   ))}
-              </ul>
+              </Rows>
               {hasMore && (
                 <div className="pl-row">
                   <Button variant="secondary" busy={loadingMore} onClick={() => void more()}>

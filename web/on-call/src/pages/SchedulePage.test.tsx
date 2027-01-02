@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { WithSession, mockApi, choose } from '@polder/ui/testing';
+import { WithSession, mockApi, choose, pickAction } from '@polder/ui/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { list, people, readOnly, session } from '../testing';
 import { SchedulePage } from './SchedulePage';
@@ -46,7 +46,7 @@ describe('Schedule page', () => {
     const calls = api({ 'DELETE /v1/schedules/payments/overrides/ovr_1': { status: 204 } });
     show();
     await screen.findByText('Eva Smit, override, now');
-    await userEvent.click(screen.getByRole('button', { name: 'Remove override of Eva Smit' }));
+    await pickAction(userEvent, 'the shift of Eva Smit', 'Remove override');
     await userEvent.click(screen.getByRole('button', { name: 'Remove override' }));
     await screen.findByText('The override is removed.');
     expect(calls.some((call) => call.method === 'DELETE')).toBe(true);
@@ -104,6 +104,6 @@ describe('Schedule page', () => {
     api();
     show(readOnly);
     await screen.findByText('Eva Smit, override, now');
-    expect(screen.queryByRole('button', { name: /Add override|Edit rotation|Remove override/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Add override|Edit rotation|Actions for/ })).toBeNull();
   });
 });
