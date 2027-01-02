@@ -1,4 +1,15 @@
-import { EmptyState, Loaded, LinkButton, PageHeader, StatusTag, useData, useSession, api } from '@polder/ui';
+import {
+  api,
+  EmptyState,
+  LinkButton,
+  Loaded,
+  PageHeader,
+  ProductIcon,
+  productIcon,
+  StatusTag,
+  useData,
+  useSession,
+} from '@polder/ui';
 
 /** One item of `GET /v1/limits`. */
 interface Limit {
@@ -11,6 +22,7 @@ interface Limit {
 }
 
 interface ProductLimits {
+  id: string;
   name: string;
   /** To open the product when it does not say what its limits are. */
   address: string;
@@ -31,16 +43,16 @@ const LIMITS = '/v1/limits';
  * about the session here. A product at another address does not get our cookie.
  */
 async function ask(product: Product, signal?: AbortSignal): Promise<ProductLimits> {
-  const { name, address } = product;
+  const { address } = product;
   const there = new URL(address, window.location.href);
-  if (there.origin !== window.location.origin) return { name, address };
+  if (there.origin !== window.location.origin) return product;
   try {
     const answer = await fetch(`${there.pathname.replace(/\/$/, '')}${LIMITS}`, { signal });
-    if (!answer.ok) return { name, address };
-    return { name, address, limits: ((await answer.json()) as { items: Limit[] }).items };
+    if (!answer.ok) return product;
+    return { ...product, limits: ((await answer.json()) as { items: Limit[] }).items };
   } catch (error) {
     if (signal?.aborted) throw error;
-    return { name, address };
+    return product;
   }
 }
 
@@ -52,7 +64,7 @@ async function load(signal?: AbortSignal): Promise<ProductLimits[]> {
   // All products of an installation have them or none has.
   if (own.length === 0) return [];
   const others = await Promise.all(products.map((product) => ask(product, signal)));
-  return [{ name: 'Polder Hub', address: '/', limits: own }, ...others];
+  return [{ id: 'hub', name: 'Polder Hub', address: '/', limits: own }, ...others];
 }
 
 const number = new Intl.NumberFormat('en');
@@ -78,12 +90,19 @@ function Limits() {
         products.length === 0 ? (
           <EmptyState title="No limits">This installation does not limit what you can keep.</EmptyState>
         ) : (
-          products.map((product) => (
-            <section key={product.name} aria-label={product.name}>
-              <h2>{product.name}</h2>
-              {product.limits ? <Table limits={product.limits} /> : <Unknown product={product} />}
-            </section>
-          ))
+          <div className="pl-usage">
+            {products.map((product) => (
+              <section key={product.id} className="pl-panel" aria-label={product.name}>
+                <header>
+                  <span aria-hidden="true">
+                    <ProductIcon product={productIcon(product.id)} size={24} />
+                  </span>
+                  <h2>{product.name}</h2>
+                </header>
+                {product.limits ? <Usage limits={product.limits} /> : <Unknown product={product} />}
+              </section>
+            ))}
+          </div>
         )
       }
     </Loaded>
@@ -92,40 +111,63 @@ function Limits() {
 
 function Unknown({ product }: { product: ProductLimits }) {
   return (
-    <p>
-      Open {product.name} once to see what you use there.{' '}
+    <div className="pl-row">
+      <p className="pl-muted">Open {product.name} once to see what you use there.</p>
       <LinkButton variant="secondary" href={`${product.address}/#sign-in`}>
         Open {product.name}
       </LinkButton>
-    </p>
+    </div>
   );
 }
 
-function Table({ limits }: { limits: Limit[] }) {
+/** A bar for each limit on the whole organisation, and the limits on one thing under them. */
+function Usage({ limits }: { limits: Limit[] }) {
+  const each = limits.filter((limit) => limit.used === null);
   return (
-    <div className="pl-scroll">
-      <table className="pl-table">
-        <thead>
-          <tr>
-            <th scope="col">Limit</th>
-            <th scope="col">You use</th>
-          </tr>
-        </thead>
-        <tbody>
-          {limits.map(({ resource, what, most, used }) => (
-            <tr key={resource}>
-              <th scope="row">
-                {number.format(most)} {what}
-              </th>
-              <td>
-                {used === null ? <span className="pl-muted">Counted for each</span> : number.format(used)}{' '}
-                {used !== null && used >= most && <StatusTag tone="danger">Full</StatusTag>}
-                {used !== null && used < most && used >= most * 0.8 && <StatusTag tone="warning">Almost full</StatusTag>}
-              </td>
-            </tr>
+    <>
+      <ul>
+        {limits.map(({ resource, what, most, used }) => {
+          if (used === null) return null;
+          const level = used >= most ? 'full' : used >= most * 0.8 ? 'almost' : 'fine';
+          const amount = `${number.format(used)} of ${number.format(most)}`;
+          return (
+            <li key={resource}>
+              <div className="pl-usage__label">
+                <span>{capitalised(what)}</span>
+                {level === 'full' && <StatusTag tone="danger">Full</StatusTag>}
+                {level === 'almost' && <StatusTag tone="warning">Almost full</StatusTag>}
+                <span className="pl-usage__amount">{amount}</span>
+              </div>
+              <div
+                className={`pl-usage__bar pl-usage__bar--${level}`}
+                role="meter"
+                aria-label={what}
+                aria-valuemin={0}
+                aria-valuemax={most}
+                aria-valuenow={Math.min(used, most)}
+                aria-valuetext={amount}
+              >
+                {used > 0 && <span style={{ width: `${Math.min(used / most, 1) * 100}%` }} />}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {each.length > 0 && (
+        <dl>
+          {each.map(({ resource, what, most }) => (
+            <div key={resource}>
+              <dt>{capitalised(what)}</dt>
+              <dd>at most {number.format(most)}</dd>
+            </div>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </dl>
+      )}
+    </>
   );
+}
+
+/** `what` comes after a number, so it starts without a capital. */
+function capitalised(what: string) {
+  return what.charAt(0).toUpperCase() + what.slice(1);
 }

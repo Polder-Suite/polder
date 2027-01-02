@@ -29,11 +29,16 @@ describe('Limits in Hub', () => {
       'GET /docs/v1/limits': { status: 401, body: { code: 'unauthorized', title: 'No', fix: 'Sign in' } },
     });
     show();
-    const row = async (product: string, name: RegExp) =>
-      within(await screen.findByRole('region', { name: product })).getByRole('row', { name });
-    within(await row('Polder Hub', /20 workspaces/)).getByText('Full');
-    within(await row('Polder Work', /20,000 items/)).getByText('Almost full');
-    within(await row('Polder Work', /500 comments on one item/)).getByText('Counted for each');
+    const hub = within(await screen.findByRole('region', { name: 'Polder Hub' }));
+    expect(hub.getByRole('meter', { name: 'workspaces' }).getAttribute('aria-valuetext')).toBe('20 of 20');
+    hub.getByText('Full');
+    const work = within(screen.getByRole('region', { name: 'Polder Work' }));
+    expect(work.getByRole('meter', { name: 'items' }).getAttribute('aria-valuetext')).toBe('17,000 of 20,000');
+    work.getByText('Almost full');
+    // A limit on one thing has no bar.
+    work.getByText('Comments on one item');
+    work.getByText('at most 500');
+    expect(work.getAllByRole('meter')).toHaveLength(1);
     screen.getByRole('link', { name: 'Open Polder Docs' });
     expect(screen.getByRole('link', { name: 'Open Polder Catalog' }).getAttribute('href')).toBe(
       'https://catalog.example/#sign-in',
