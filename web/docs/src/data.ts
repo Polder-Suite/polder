@@ -1,5 +1,5 @@
 /** The shapes of the Docs API and the loading that more than one page needs. */
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, ApiError, newIdempotencyKey, useData, inWorkspace, usePeople, useSession, useSharedData, type Page } from '@polder/ui';
 
 export type Kind = 'page' | 'runbook';
@@ -136,10 +136,26 @@ export function useTree(workspace: string | null | undefined) {
   return useSharedData(path, (signal) => api.get<{ items: TreeNode[] }>(path!, { signal }), { pollMs: 30_000 });
 }
 
+const MOVED = 'polder-docs:moved';
+
+/** Tells the page on screen that the menu moved it, which gave it a new revision. */
+export function pageMoved(id: string) {
+  window.dispatchEvent(new CustomEvent(MOVED, { detail: id }));
+}
+
 /** One page with the ETag that a change to it needs. */
 export function usePage(id: string, pollMs = 30_000) {
   const path = pagePath(id);
-  return useData(path, (signal) => api.getWithETag<FullPage>(path, { signal }), { pollMs });
+  const page = useData(path, (signal) => api.getWithETag<FullPage>(path, { signal }), { pollMs });
+  const { refetch } = page;
+  useEffect(() => {
+    const moved = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === id) void refetch();
+    };
+    window.addEventListener(MOVED, moved);
+    return () => window.removeEventListener(MOVED, moved);
+  }, [id, refetch]);
+  return page;
 }
 
 /** A list that grows with `more()`. A refresh goes back to the first page only when it changed. */

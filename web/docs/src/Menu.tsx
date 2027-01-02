@@ -6,8 +6,9 @@ import { Tree } from './components/Tree';
 import { useTree } from './data';
 
 export function DocsMenu() {
-  const allowed = useSession().can('pages:read');
-  const { open, many, current, name } = useWorkspaces();
+  const { can } = useSession();
+  const allowed = can('pages:read');
+  const { open, many, current, name, canChange } = useWorkspaces();
   const pages = useTree(current);
   const collection = useCollections().current;
   const path = usePath();
@@ -36,6 +37,9 @@ export function DocsMenu() {
         workspace={collection?.id ?? only}
         label={collection ? `Pages in ${collection.name}` : many && current !== null ? `Pages in ${name(current)}` : 'Pages'}
         current={page}
+        // Without a collection these can be pages of several, which have no order together.
+        canWrite={collection !== undefined && can('pages:write') && canChange(collection.workspace)}
+        reload={pages.refetch}
         items={collection ? pages.data?.items.filter((node) => node.collection === collection.id) : pages.data?.items}
       />
     </section>

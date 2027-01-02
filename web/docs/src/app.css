@@ -41,7 +41,24 @@ button.dc-tree__toggle { cursor: pointer; }
 button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-tree__toggle .pl-icon { transform: rotate(-90deg); }
 .dc-tree__toggle--open .pl-icon { transform: none; }
-.dc-tree .dc-tree__row a { flex: 1; display: block; min-height: 32px; padding: 6px 8px; overflow-wrap: anywhere; }
+.dc-tree .dc-tree__row a[data-page] { flex: 1; display: block; min-height: 32px; padding: 6px 8px; overflow-wrap: anywhere; }
+.dc-tree .dc-tree__row .dc-tree__add { flex: none; justify-content: center; width: 24px; min-height: 32px; padding: 0; color: var(--ink-muted); }
+/* A mouse shows it on the row it is over. Touch has nothing to hover with. */
+@media (hover: hover) {
+  .dc-tree__add { opacity: 0; }
+  .dc-tree__row:hover .dc-tree__add, .dc-tree__row:focus-within .dc-tree__add { opacity: 1; }
+}
+/* Dragging a page: a line where it goes, or a box around the page that it goes under. */
+.dc-tree li { position: relative; }
+.dc-tree--dragging, .dc-tree--dragging :is(a, button) { cursor: grabbing; user-select: none; }
+.dc-tree--dragging .dc-tree__row .dc-tree__add { opacity: 0; }
+.dc-tree__dragged { opacity: 0.45; }
+.dc-tree__drop-before::before, .dc-tree__drop-after::after { content: ""; position: absolute; z-index: 1; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--action); pointer-events: none; }
+.dc-tree__drop-before::before { top: -3px; }
+.dc-tree__drop-after::after { bottom: -3px; }
+.dc-tree__drop-under > .dc-tree__row { border-radius: var(--radius-control); background: var(--action-subtle); box-shadow: inset 0 0 0 2px var(--action); }
+.dc-tree__refused { display: flex; align-items: flex-start; gap: var(--space-1); padding: 0 0 var(--space-2) 10px; font-size: 13px; overflow-wrap: anywhere; }
+.dc-tree__refused p { flex: 1; min-width: 0; margin: 0; }
 .dc-tree__emoji { margin-right: 6px; }
 .dc-tree__none { padding: var(--space-1) 10px; color: var(--ink-muted); }
 .dc-menu { min-width: 0; }
@@ -217,7 +234,8 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
   .dc-switch__panel { left: var(--space-4); right: var(--space-4); width: auto; top: 100%; }
   .pl-top > .dc-search { display: none; }
   .dc-search-link.pl-btn { display: inline-flex; }
-  .dc-tree .dc-tree__row a { min-height: 40px; padding-block: 10px; }
+  .dc-tree .dc-tree__row .dc-tree__add { width: 40px; min-height: 40px; }
+  .dc-tree .dc-tree__row a[data-page] { min-height: 40px; padding-block: 10px; }
   .dc-tree__toggle { width: 32px; height: 40px; }
   .dc-tree ul ul { margin-left: 15px; }
   .dc-filters > .pl-field { flex-basis: 100%; max-width: none; }

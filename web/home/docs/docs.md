@@ -4,7 +4,7 @@ Docs holds the pages and runbooks of your team.
 
 ## Collections and pages
 
-A workspace has **collections**, and every page is in one of them. Pages can be under other pages. Choose a collection in the menu to see its pages, and use **Manage collections** to make or rename one.
+A workspace has **collections**, and every page is in one of them. Pages can be under other pages. Choose a collection in the menu to see its pages, and use **Manage collections** to make or rename one. The plus next to a page in the menu makes a page under it. Drag a page in the menu to change its order, or onto another page to put it under that one. Without a mouse, use **Move** in the menu of the page.
 
 A page is edited as it is shown, and is stored as Markdown. Every change is kept: the history of a page shows who changed what, and you can restore an earlier version. Pages are archived, not deleted.
 

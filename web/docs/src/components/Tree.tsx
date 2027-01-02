@@ -1,7 +1,13 @@
-/** Pages under each other. Arrow keys move through it, right and left open and close. */
+/**
+ * Pages under each other. Arrow keys move through it, right and left open and close.
+ * Who can write drags a page to another place, and has a plus to make a page under one.
+ */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Icon, Link } from '@polder/ui';
+import { Button, Icon, Link } from '@polder/ui';
 import { pageHref, store, type TreeNode } from '../data';
+import { placeOf } from './drop';
+import { useMoves } from './useMoves';
+import { useTreeDrag } from './useTreeDrag';
 
 /** The pages from the top down to this one, or nothing. */
 export function pathTo(nodes: TreeNode[], id: string): TreeNode[] | null {
@@ -38,9 +44,16 @@ interface Props {
   current?: string;
   /** Not there while they load. */
   items: TreeNode[] | undefined;
+  /** Whether you can make and move pages here. */
+  canWrite?: boolean;
+  /** Loads the pages again. */
+  reload?: () => Promise<void>;
 }
 
-export function Tree({ workspace, label, current, items }: Props) {
+const nothing = () => Promise.resolve();
+
+export function Tree({ workspace, label, current, items: loaded, canWrite = false, reload = nothing }: Props) {
+  const { items, move, refused, dismiss } = useMoves(loaded, reload);
   const [closed, setClosed] = useState(() => readClosed(workspace));
   const list = useRef<HTMLDivElement>(null);
 
@@ -58,6 +71,19 @@ export function Tree({ workspace, label, current, items }: Props) {
       return next;
     });
   }
+
+  const { dragging, start } = useTreeDrag({
+    list,
+    items: items ?? [],
+    onDrop(id, spot) {
+      const node = items && pathTo(items, id)?.at(-1);
+      const place = items && placeOf(items, id, spot);
+      if (!node || !place) return;
+      // So that the page does not vanish into a closed branch.
+      if (place.parent !== null) set(place.parent, true);
+      move(node, place);
+    },
+  });
 
   function onKeyDown(event: KeyboardEvent) {
     const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[data-page]');
@@ -83,6 +109,11 @@ export function Tree({ workspace, label, current, items }: Props) {
     next?.focus();
   }
 
+  function itemClass(id: string) {
+    if (dragging?.id === id) return 'dc-tree__dragged';
+    return dragging?.spot?.id === id ? `dc-tree__drop-${dragging.spot.where}` : undefined;
+  }
+
   function branch(nodes: TreeNode[]) {
     return (
       <ul>
@@ -90,8 +121,8 @@ export function Tree({ workspace, label, current, items }: Props) {
           const has = node.children.length > 0;
           const open = has && !closed.includes(node.id);
           return (
-            <li key={node.id}>
-              <div className="dc-tree__row">
+            <li key={node.id} className={itemClass(node.id)}>
+              <div className="dc-tree__row" data-row={node.id}>
                 {has ? (
                   <button
                     type="button"
@@ -109,6 +140,9 @@ export function Tree({ workspace, label, current, items }: Props) {
                   href={pageHref(node.id)}
                   data-page={node.id}
                   data-branch={has}
+                  // The browser would drag the address.
+                  draggable={false}
+                  onPointerDown={canWrite ? (event) => start(event, node.id) : undefined}
                   aria-current={node.id === current ? 'page' : undefined}
                 >
                   {/* Inside one element, because a link in the menu puts space between them. */}
@@ -121,6 +155,17 @@ export function Tree({ workspace, label, current, items }: Props) {
                     {node.title}
                   </span>
                 </Link>
+                {canWrite && (
+                  <Link
+                    href={`/new?parent=${encodeURIComponent(node.id)}`}
+                    className="dc-tree__add"
+                    aria-label={`New page under ${node.title}`}
+                    title="New page under this one"
+                    draggable={false}
+                  >
+                    <Icon name="plus" size={16} />
+                  </Link>
+                )}
               </div>
               {open && branch(node.children)}
             </li>
@@ -131,7 +176,13 @@ export function Tree({ workspace, label, current, items }: Props) {
   }
 
   return (
-    <nav className="dc-tree" aria-label={label}>
+    <nav className={dragging ? 'dc-tree dc-tree--dragging' : 'dc-tree'} aria-label={label}>
+      {refused && (
+        <div className="dc-tree__refused" role="alert">
+          <p>{refused}</p>
+          <Button variant="quiet" icon="close" label="Dismiss" onClick={dismiss} />
+        </div>
+      )}
       <div ref={list} onKeyDown={onKeyDown}>
         {items && (items.length === 0 ? <p className="dc-tree__none">No pages yet.</p> : branch(items))}
       </div>

@@ -56,8 +56,9 @@ describe('the menu of Docs', () => {
     const calls = show('/', { 'GET /v1/workspaces': list(PAYMENTS) });
     const tree = await within(await menu()).findByRole('navigation', { name: 'Pages in Handbook' });
     await within(tree).findByRole('link', { name: 'Card payments failing' });
-    // Only the collection and its pages.
-    expect(within(await menu()).getAllByRole('link').map((link) => link.textContent)).toEqual(['Handbook', 'Card payments failing']);
+    // Only the collection, its pages and a plus for each.
+    expect(within(await menu()).getAllByRole('link').map((link) => link.textContent)).toEqual(['Handbook', 'Card payments failing', '']);
+    expect(within(tree).getByRole('link', { name: 'New page under Card payments failing' }).getAttribute('href')).toBe('/new?parent=pag_1');
     await screen.findByRole('heading', { level: 1, name: 'Handbook' });
     expect(screen.queryByRole('button', { name: /switch workspace/ })).toBeNull();
     expect(screen.queryByText('Payments')).toBeNull();
