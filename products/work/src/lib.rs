@@ -1,19 +1,16 @@
 //! Polder Work.
 
-mod board;
-mod comments;
-mod cycles;
+mod domain;
 mod erasure;
-mod history;
-mod items;
+mod features;
 mod limits;
-mod projects;
 mod shared;
 mod tools;
 
 use std::sync::Arc;
 
 use axum::Router;
+use features::{board, comments, cycles, history, items, projects};
 use polder_core::{
     server::{self, Product},
     sign_in::SignIn,
