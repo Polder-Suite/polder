@@ -201,7 +201,7 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
               </h1>
               <div className="dc-title__actions">
                 {canWrite && !archived && <LinkButton href={`${pageHref(page.id)}/edit`}>Edit</LinkButton>}
-                <Button variant="quiet" icon={width.wide ? 'narrow' : 'widen'} label={width.label} title={width.label} onClick={width.toggle} />
+                <Button variant="quiet" className="dc-widthtoggle" icon={width.wide ? 'narrow' : 'widen'} label={width.label} title={width.label} onClick={width.toggle} />
                 <MoreMenu>
                   <LinkButton variant="quiet" href={`${pageHref(page.id)}/history`}>
                     History

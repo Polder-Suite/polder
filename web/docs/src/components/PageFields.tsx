@@ -63,7 +63,7 @@ export function PageFields({ draft, tree, page, note, onNote, focus, actions, me
               <Button variant="quiet" onClick={() => setSource(!source)}>
                 {source ? 'Edit as shown' : 'Edit as Markdown'}
               </Button>
-              <Button variant="quiet" onClick={width.toggle}>
+              <Button variant="quiet" className="dc-widthtoggle" onClick={width.toggle}>
                 {width.label}
               </Button>
               {menu}

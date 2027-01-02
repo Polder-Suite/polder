@@ -75,14 +75,15 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 
 .dc-crumbs ol { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; color: var(--ink-muted); }
 .dc-crumbs li { overflow-wrap: anywhere; min-width: 0; }
-.dc-crumbs li + li::before { content: "/"; padding: 0 var(--space-2); }
+/* After each part, so that a line does not start with one. */
+.dc-crumbs li:not(:last-child)::after { content: "/"; padding: 0 var(--space-2); }
 .dc-copied { font-size: 13px; color: var(--ink-muted); }
 .dc-page__head > [role="status"]:empty { display: none; }
 
 /* Where a page is, what it is called and what can be done with it, in little height. */
 .dc-pagetop { display: flex; flex-direction: column; gap: var(--space-2); }
 .dc-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.dc-title h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dc-title h1 { flex: 1; min-width: 0; line-height: 1.2; overflow-wrap: anywhere; }
 .dc-emoji { flex: none; }
 .dc-emoji__button { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; font-size: 28px; line-height: 1; cursor: pointer; }
 .dc-emoji__button:hover { background: var(--neutral-subtle); }
@@ -185,7 +186,7 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 .dc-toolbar .pl-field .dc-style:hover { background: var(--neutral-subtle); }
 
 /* The title, typed where it is read. */
-.dc-titlefield { display: block; font: inherit; font-size: 2em; font-weight: 700; width: 100%; padding: 0; border: 0; outline: none; resize: none; overflow: hidden; background: none; color: var(--ink); overflow-wrap: anywhere; }
+.dc-titlefield { display: block; font: inherit; font-size: 2em; line-height: 1.2; font-weight: 700; width: 100%; padding: 0; border: 0; outline: none; resize: none; overflow: hidden; background: none; color: var(--ink); overflow-wrap: anywhere; }
 .dc-titlefield::placeholder { color: var(--ink-muted); }
 
 .dc-source textarea { font: 500 13px/20px var(--font-mono); }
@@ -250,3 +251,15 @@ button.dc-tree__toggle:hover { background: var(--neutral-subtle); }
 }
 @media (max-width: 720px) { .dc-bar > .dc-toolbar { scrollbar-width: none; } }
 @media (max-width: 380px) { .pl-top:has(> .dc-switch) .pl-beta { display: none; } }
+@media (max-width: 720px) {
+  /* The title has the whole line, and what can be done with the page is under it. */
+  .dc-title { flex-wrap: wrap; gap: var(--space-2); }
+  .dc-title h1, .dc-titlefield { font-size: 26px; }
+  .dc-title__actions { flex-basis: 100%; }
+  .dc-title__actions .dc-more { left: 0; right: auto; }
+  /* A page is as wide as the screen either way. */
+  .dc-widthtoggle.pl-btn { display: none; }
+  /* The title says where you are. */
+  .dc-crumbs li:has(> [aria-current="page"]) { display: none; }
+  .dc-crumbs li:has(+ li > [aria-current="page"])::after { content: none; }
+}
