@@ -32,6 +32,8 @@ The [API design](docs/api-design.md) describes the calls and the choices behind 
 
 ## Install it
 
+The [documentation](https://poldersuite.com/docs/) explains each product and how to host it yourself.
+
 | Where | How |
 | --- | --- |
 | Railway | [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/polder-suite) There is nothing to fill in, and it brings its own Postgres. |
