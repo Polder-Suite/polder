@@ -1,0 +1,23 @@
+# Its own workspace, so the server builds and images do not pull in Tauri.
+[workspace]
+
+[package]
+name = "polder-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[dependencies]
+tauri = "2"
+url = "2"
+
+[build-dependencies]
+tauri-build = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
