@@ -1,0 +1,6 @@
+{
+  "identifier": "rail",
+  "description": "The rail may ask to rename or remove a server.",
+  "webviews": ["rail"],
+  "permissions": ["allow-open-dialog"]
+}

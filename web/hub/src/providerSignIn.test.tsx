@@ -254,6 +254,23 @@ describe('your organisations', () => {
     await waitFor(() => expect(go).toHaveBeenCalledWith('/'));
     expect(calls.at(-1)!.body).toEqual({ organisation: 'Globex' });
   });
+
+  it('lets an admin rename the organisation they are in', async () => {
+    const user = userEvent.setup();
+    const items = [{ name: 'Acme', current: true }];
+    const { calls } = show('/organisations', {
+      'GET /v1/session': { body: { ...TEST_SESSION, permissions: ['accounts:write'] } },
+      'GET /v1/session/organisations': { body: { items, next_cursor: null } },
+      'PUT /v1/organisation': { body: { name: 'Polder Suite' } },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Rename Acme' }));
+    const field = screen.getByLabelText('Organisation name');
+    await user.clear(field);
+    await user.type(field, 'Polder Suite');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/organisations'));
+    expect(calls.at(-1)!.body).toEqual({ name: 'Polder Suite' });
+  });
 });
 
 describe('someone new who comes back from GitHub', () => {

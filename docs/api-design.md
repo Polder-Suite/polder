@@ -93,6 +93,7 @@ Calls on Polder Hub:
 | `POST /v1/login/organisation` | Takes that `state`, the `organisation` name and `accept_terms`, makes the organisation and signs in, answering like the call above. Only in the same browser, within 15 minutes. `name_taken` keeps the `state` for another name. |
 | `GET /v1/session/organisations` | The organisations of your account at the provider, with `name` and `current`. Needs a browser session. |
 | `PUT /v1/session/organisation` | Ends this session and starts one in the organisation with the name in `organisation`. Needs a browser session. |
+| `PUT /v1/organisation` | Renames your organisation to `name`, 1 to 100 characters. For admins, in a browser session. `name_taken` when another organisation has it, whatever its capitals. The products follow at their next copy from Hub, with a number behind it when a name is taken there |
 | `PUT /v1/people/{key}/sign-in-link` | Invites a person who has no linked account at the provider, and returns the secret of the link once. `role` is `member` (when left out) or `admin`. `workspaces` are the keys of those they become a member of; left out with one workspace that is not archived, it is that one. `has_account` for someone who has one. An account that exists keeps its role and workspaces, and both fields are ignored. |
 | `GET /v1/people/unlinked` | Lists who has an account and no linked account at the provider, and so cannot log in |
 | `DELETE /v1/people/{key}/sign-in-link` | Withdraws the open invitation |

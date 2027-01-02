@@ -170,7 +170,7 @@ export function Layout({ product, productName, header: Header, nav, menu: Menu, 
               <WorkspaceMenu onChoose={choose} />
             ) : (
               <div className="pl-side__head">
-                <Avatar name={organisation.name} kind="thing" size={32} decorative />
+                <Avatar name={organisation.name} kind="organisation" size={32} decorative />
                 <div>
                   {organisation.name}
                   <small>{productName}</small>

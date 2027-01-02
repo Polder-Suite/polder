@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Server</title>
+  <link rel="stylesheet" href="theme/tokens.css">
+  <link rel="stylesheet" href="start.css">
+</head>
+<body class="body">
+  <main role="dialog" aria-modal="true" aria-labelledby="heading">
+    <h1 class="title" id="heading"></h1>
+    <p class="muted" id="text"></p>
+    <form>
+      <label class="body-strong" for="name">Name</label>
+      <input id="name" maxlength="100" spellcheck="false" autocomplete="off">
+      <p id="error" role="alert"></p>
+      <button class="primary" id="confirm"></button>
+      <button class="secondary" type="button" id="cancel">Cancel</button>
+    </form>
+  </main>
+  <script src="dialog.js"></script>
+</body>
+</html>

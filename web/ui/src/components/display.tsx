@@ -22,24 +22,23 @@ export function StatusTag({ tone = 'neutral', children }: { tone?: Tone; childre
 
 export interface AvatarProps {
   name: string;
-  /** A thing is a service, team or organisation. */
-  kind?: 'person' | 'thing';
+  /** A thing is a service or team. An organisation of one word shows two of its letters. */
+  kind?: 'person' | 'thing' | 'organisation';
   size?: 24 | 28 | 32 | 36 | 56 | 64;
   /** Set when the name is written next to it, so that it is not read twice. */
   decorative?: boolean;
 }
 
 export function Avatar({ name, kind = 'person', size = 28, decorative }: AvatarProps) {
-  const initials = name
-    .split(/[\s-]+/)
-    .filter(Boolean)
-    .map((word) => Array.from(word)[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+  const words = name.split(/[\s-]+/).filter(Boolean);
+  const letters =
+    kind === 'organisation' && words.length === 1
+      ? Array.from(words[0]!).slice(0, 2)
+      : words.slice(0, 2).map((word) => Array.from(word)[0]);
+  const initials = letters.join('').toUpperCase();
   return (
     <span
-      className={`pl-avatar pl-avatar--${size}${kind === 'thing' ? ' pl-avatar--thing' : ''}`}
+      className={`pl-avatar pl-avatar--${size}${kind === 'person' ? '' : ' pl-avatar--thing'}`}
       title={name}
       {...(decorative ? { 'aria-hidden': true } : { role: 'img', 'aria-label': name })}
     >

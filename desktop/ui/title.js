@@ -3,8 +3,9 @@ const appWindow = window.__TAURI__.window.getCurrentWindow();
 
 // Called by the app too, after the open server changed.
 async function draw() {
-  const { current } = await invoke('list_servers');
-  document.getElementById('server').textContent = current ? new URL(current).host : '';
+  const { all, current } = await invoke('list_servers');
+  const open = all.find(({ address }) => address === current);
+  document.getElementById('server').textContent = open ? open.label : '';
 }
 
 document.getElementById('minimize').addEventListener('click', () => appWindow.minimize());

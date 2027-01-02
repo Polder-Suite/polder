@@ -16,4 +16,5 @@ pub(crate) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/session/organisations", get(http::list))
         .route("/session/organisation", put(http::switch))
+        .route("/organisation", put(http::rename))
 }

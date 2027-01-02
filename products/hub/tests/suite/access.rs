@@ -1,5 +1,6 @@
 //! Who from Hub gets in to a product, as whom, and with which role.
 
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -161,4 +162,38 @@ async fn naming_an_organisation_needs_to_have_come_back_from_github(pool: PgPool
     let body = json!({ "state": "made-up", "organisation": "Globex" });
     let answer = eva.send(&hub, "POST", "/v1/login/organisation", body).await;
     assert_code(&answer, "invalid_request");
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_an_admin_renames_the_organisation_and_the_products_follow(pool: PgPool) {
+    let (hub, work, noor, eva) = world(&pool).await;
+    let new = json!({ "name": "Polder Suite" });
+    let refused = eva.send(&hub, "PUT", "/v1/organisation", new.clone()).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+    let empty = noor
+        .send(&hub, "PUT", "/v1/organisation", json!({ "name": "  " }))
+        .await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{}", empty.body);
+
+    let before = noor.get(&work, "/v1/session").await;
+    noor.ok(&hub, "PUT", "/v1/organisation", new).await;
+    let session = noor.get(&hub, "/v1/session").await;
+    assert_eq!(session["organisation"]["name"], "Polder Suite");
+    assert_ne!(before["organisation"], session["organisation"]);
+
+    eva.sign_in(&work, &hub).await;
+    let session = noor.get(&work, "/v1/session").await;
+    assert_eq!(session["organisation"]["name"], "Polder Suite");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_cannot_take_the_name_of_another(pool: PgPool) {
+    let (mut hub, _, noor, _) = world(&pool).await;
+    hub.open_sign_up().await;
+    let bo = Browser::default();
+    bo.sign_up(&hub, "Globex").await;
+    let taken = json!({ "name": "globex" });
+    let answer = noor.send(&hub, "PUT", "/v1/organisation", taken).await;
+    assert_code(&answer, "name_taken");
 }

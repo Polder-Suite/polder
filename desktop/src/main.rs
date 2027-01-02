@@ -1,8 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! One window with three webviews: our own title bar, a rail to switch between
-//! installations, and the installation itself. The screens and the sign-in of an installation are its
-//! own, and its pages cannot call into the app.
+//! One window with four webviews: our own title bar, a rail to switch between
+//! installations, the installation itself, and a dialog of ours that is hidden until it is
+//! needed. The screens and the sign-in of an installation are its own, and its pages cannot
+//! call into the app.
 
 mod list;
 mod server;
@@ -11,8 +12,8 @@ use std::{fs, io::ErrorKind, path::PathBuf};
 
 use list::Servers;
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl, Window,
-    WindowEvent, window::WindowBuilder,
+    AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl,
+    Window, WindowEvent, webview::PageLoadEvent, window::WindowBuilder,
 };
 
 const TITLE_HEIGHT: f64 = 40.0;
@@ -68,15 +69,82 @@ fn show_start(app: &AppHandle) -> Result<(), String> {
     show(app, Url::parse(START).map_err(|e| e.to_string())?)
 }
 
+/// Asks the open page which organisation it is signed in to. The answer is the origin of
+/// the page and the name, or null when there is nobody to ask.
+const ORGANISATION: &str = r#"(() => {
+  try {
+    const base = document.querySelector('meta[name="polder-base"]')?.content.replace(/\/+$/, '') ?? '';
+    const request = new XMLHttpRequest();
+    request.open('GET', base + '/v1/session', false);
+    request.send();
+    if (request.status !== 200) return null;
+    return [location.origin, String(JSON.parse(request.responseText).organisation.name)];
+  } catch {
+    return null;
+  }
+})()"#;
+
+/// Keeps the name of the organisation when a page of the open server says it. A server
+/// can only name itself: a page from anywhere else is not listened to.
+fn learn(app: &AppHandle, answer: &str) -> Result<(), String> {
+    let Ok(Some((origin, organisation))) = serde_json::from_str::<Option<(String, String)>>(answer)
+    else {
+        return Ok(());
+    };
+    let mut servers = load(app);
+    let Some(current) = servers.current.clone() else {
+        return Ok(());
+    };
+    let expected = Url::parse(&current).map_err(|e| e.to_string())?;
+    if expected.origin().ascii_serialization() != origin
+        || !servers.set_organisation(&current, &organisation)
+    {
+        return Ok(());
+    }
+    save(app, &servers)?;
+    redraw(app)
+}
+
+fn ask_organisation(webview: &Webview) {
+    let app = webview.app_handle().clone();
+    let asked = webview.eval_with_callback(ORGANISATION, move |answer| {
+        if let Err(error) = learn(&app, &answer) {
+            eprintln!("could not keep the name of the organisation: {error}");
+        }
+    });
+    if let Err(error) = asked {
+        eprintln!("could not ask for the name of the organisation: {error}");
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Entry {
+    address: String,
+    label: String,
+    initials: String,
+    organisation: Option<String>,
+    name: Option<String>,
+}
+
 #[derive(Clone, serde::Serialize)]
 struct List {
-    all: Vec<String>,
+    all: Vec<Entry>,
     current: Option<String>,
 }
 
 #[tauri::command]
 fn list_servers(app: AppHandle) -> List {
     let Servers { all, current } = load(&app);
+    let all = all
+        .into_iter()
+        .map(|server| Entry {
+            label: server.label(),
+            initials: server.initials(),
+            address: server.address,
+            organisation: server.organisation,
+            name: server.name,
+        })
+        .collect();
     List { all, current }
 }
 
@@ -110,6 +178,37 @@ fn remove_server(app: AppHandle, address: String) -> Result<(), String> {
     redraw(&app)
 }
 
+#[tauri::command]
+fn rename_server(app: AppHandle, address: String, name: String) -> Result<(), String> {
+    let mut servers = load(&app);
+    servers.rename(&address, &name);
+    save(&app, &servers)?;
+    redraw(&app)
+}
+
+/// Opens the dialog to rename or remove a server, over the rail and the server.
+#[tauri::command]
+fn open_dialog(app: AppHandle, action: String, address: String) -> Result<(), String> {
+    let dialog = app.get_webview("dialog").ok_or("There is no dialog")?;
+    let json = |value: &str| serde_json::to_string(value).map_err(|e| e.to_string());
+    dialog
+        .eval(format!("ask({}, {})", json(&action)?, json(&address)?))
+        .map_err(|e| e.to_string())?;
+    dialog.show().map_err(|e| e.to_string())?;
+    dialog.set_focus().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn close_dialog(app: AppHandle) -> Result<(), String> {
+    if let Some(dialog) = app.get_webview("dialog") {
+        dialog.hide().map_err(|e| e.to_string())?;
+    }
+    if let Some(content) = app.get_webview("content") {
+        content.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Keeps the title bar and the rail at their size and gives the server the rest.
 fn layout(window: &Window) -> tauri::Result<()> {
     let size = window
@@ -120,6 +219,7 @@ fn layout(window: &Window) -> tauri::Result<()> {
         let (x, y, width, height) = match webview.label() {
             "title" => (0.0, 0.0, size.width, TITLE_HEIGHT),
             "rail" => (0.0, TITLE_HEIGHT, RAIL_WIDTH, below),
+            "dialog" => (0.0, TITLE_HEIGHT, size.width, below),
             _ => (
                 RAIL_WIDTH,
                 TITLE_HEIGHT,
@@ -139,7 +239,10 @@ fn main() -> tauri::Result<()> {
             list_servers,
             open_server,
             add_server,
-            remove_server
+            rename_server,
+            remove_server,
+            open_dialog,
+            close_dialog
         ])
         .setup(|app| {
             let window = WindowBuilder::new(app, "main")
@@ -167,10 +270,21 @@ fn main() -> tauri::Result<()> {
                 LogicalSize::new(RAIL_WIDTH, 800.0),
             )?;
             window.add_child(
-                WebviewBuilder::new("content", first),
+                WebviewBuilder::new("content", first).on_page_load(|webview, page| {
+                    if page.event() == PageLoadEvent::Finished {
+                        ask_organisation(&webview);
+                    }
+                }),
                 LogicalPosition::new(RAIL_WIDTH, 0.0),
                 LogicalSize::new(1200.0 - RAIL_WIDTH, 800.0),
             )?;
+            // Added last, so that it is over the others when it is shown.
+            let dialog = window.add_child(
+                WebviewBuilder::new("dialog", WebviewUrl::App("dialog.html".into())),
+                LogicalPosition::new(0.0, TITLE_HEIGHT),
+                LogicalSize::new(1200.0, 800.0 - TITLE_HEIGHT),
+            )?;
+            dialog.hide()?;
             layout(&window)?;
             Ok(())
         })

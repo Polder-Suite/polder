@@ -14,7 +14,7 @@ const hosted = document.getElementById('hosted');
 
 // Offered only to someone who removed it.
 invoke('list_servers').then(({ all }) => {
-  hosted.hidden = all.includes('https://app.poldersuite.com/');
+  hosted.hidden = all.some(({ address }) => address === 'https://app.poldersuite.com/');
 });
 
 hosted.addEventListener('click', () => {

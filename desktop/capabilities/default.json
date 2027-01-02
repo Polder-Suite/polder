@@ -1,11 +1,6 @@
 {
   "identifier": "default",
-  "description": "The bundled pages may list, open and remove servers.",
-  "webviews": ["title", "rail", "content"],
-  "permissions": [
-    "allow-list-servers",
-    "allow-open-server",
-    "allow-add-server",
-    "allow-remove-server"
-  ]
+  "description": "The bundled pages may list, open and add servers.",
+  "webviews": ["title", "rail", "content", "dialog"],
+  "permissions": ["allow-list-servers", "allow-open-server", "allow-add-server"]
 }

@@ -1,0 +1,6 @@
+{
+  "identifier": "dialog",
+  "description": "The dialog renames and removes servers.",
+  "webviews": ["dialog"],
+  "permissions": ["allow-rename-server", "allow-remove-server", "allow-close-dialog"]
+}

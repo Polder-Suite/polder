@@ -8,6 +8,8 @@ button:hover { background: var(--action-subtle); color: var(--action-ink); }
 button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 button[aria-current="true"] { background: var(--action); border-color: var(--action); color: var(--on-action); }
 #add { flex: none; border-style: dashed; background: transparent; font-size: 20px; font-weight: 500; }
-.remove { position: absolute; top: -6px; right: -8px; width: 18px; height: 18px; border-radius: 50%; font-size: 12px; line-height: 1; opacity: 0; }
-li:hover .remove, .remove:focus-visible { opacity: 1; }
+.rename, .remove { position: absolute; right: -8px; width: 18px; height: 18px; border-radius: 50%; font-size: 12px; line-height: 1; opacity: 0; }
+.remove { top: -6px; }
+.rename { bottom: -6px; }
+li:hover .rename, li:hover .remove, .rename:focus-visible, .remove:focus-visible { opacity: 1; }
 .remove:hover { background: var(--danger-subtle); color: var(--danger-ink); }

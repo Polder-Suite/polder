@@ -257,10 +257,13 @@ pub struct Member {
     pub role: String,
 }
 
-/// Who the admins of an organisation in Hub are.
+/// What an organisation in Hub is called, and who its admins are.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Admins {
     pub id: String,
+    /// A Hub that cannot rename organisations leaves it out.
+    #[serde(default)]
+    pub name: Option<String>,
     pub admins: Vec<String>,
 }
 
@@ -309,7 +312,7 @@ pub async fn all_for_products(pool: &PgPool) -> Result<Answer, sqlx::Error> {
                 ) ORDER BY w.created_at, w.id), '[]')
                 FROM workspaces w),
             'organisations', (SELECT coalesce(json_agg(json_build_object(
-                    'id', o.id,
+                    'id', o.id, 'name', o.name,
                     'admins', (SELECT coalesce(json_agg(p.id ORDER BY p.id), '[]')
                         FROM people p JOIN local_accounts a ON a.person_id = p.id
                         WHERE p.organisation_id = o.id
@@ -390,6 +393,9 @@ async fn copy_roles(
         };
         // So that nobody changes a token or an account on what no longer holds.
         accounts::lock(connection, &here).await?;
+        if let Some(name) = &organisation.name {
+            rename_organisation(connection, &here, name.trim()).await?;
+        }
         sqlx::query("DELETE FROM organisation_admins WHERE organisation_id = $1")
             .bind(&here)
             .execute(&mut *connection)
@@ -451,6 +457,35 @@ async fn copy_roles(
         .bind(&roles)
         .execute(&mut *connection)
         .await?;
+    }
+    Ok(())
+}
+
+/// Follows a new name in Hub, with a number after it when another organisation here has
+/// that name.
+async fn rename_organisation(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    // Room for the number within the longest name.
+    let start: String = name.chars().take(110).collect();
+    for number in 1..10_000 {
+        let candidate = match number {
+            1 => name.to_owned(),
+            _ => format!("{start} {number}"),
+        };
+        let renamed = sqlx::query(
+            "UPDATE organisations SET name = $2 WHERE id = $1 AND NOT EXISTS
+                (SELECT 1 FROM organisations WHERE id <> $1 AND name = $2)",
+        )
+        .bind(organisation_id)
+        .bind(candidate)
+        .execute(&mut *connection)
+        .await?;
+        if renamed.rows_affected() == 1 {
+            break;
+        }
     }
     Ok(())
 }
@@ -731,6 +766,7 @@ mod tests {
             workspaces: vec![web],
             organisations: vec![Admins {
                 id: "hub_a".to_owned(),
+                name: None,
                 admins: vec![admin.to_owned()],
             }],
             revision: Some(revision),

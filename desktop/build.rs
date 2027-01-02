@@ -31,7 +31,10 @@ fn main() {
             "list_servers",
             "open_server",
             "add_server",
+            "rename_server",
             "remove_server",
+            "open_dialog",
+            "close_dialog",
         ]),
     ))
     .expect("failed to run the Tauri build script");

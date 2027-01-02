@@ -11,4 +11,6 @@ input { background: var(--canvas); color: var(--ink); font-weight: 400; cursor: 
 .primary:hover { background: var(--action-hover); border-color: var(--action-hover); }
 .secondary { background: transparent; border-color: var(--border); color: var(--action-ink); }
 .secondary:hover { background: var(--action-subtle); }
+.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+[hidden] { display: none; }
 #error { color: var(--danger); min-height: 20px; }

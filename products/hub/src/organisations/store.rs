@@ -3,6 +3,7 @@
 use polder_core::{
     accounts::{self, Permissions},
     auth::Actor,
+    domain::Name,
     error::ApiError,
     sign_in::{self, Account, SignIn},
 };
@@ -131,6 +132,27 @@ pub(super) async fn list(
     .bind(actor.person()?)
     .fetch_all(connection)
     .await?)
+}
+
+/// Returns false when another organisation has the name, whatever its capitals.
+pub(super) async fn rename(
+    connection: &mut PgConnection,
+    organisation_id: &str,
+    name: &Name,
+) -> Result<bool, sqlx::Error> {
+    // As at sign-up: of two who want one name, the second waits here.
+    sqlx::query("LOCK TABLE organisations IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *connection)
+        .await?;
+    let renamed = sqlx::query(
+        "UPDATE organisations SET name = $2 WHERE id = $1 AND NOT EXISTS
+            (SELECT 1 FROM organisations WHERE id <> $1 AND lower(btrim(name)) = lower($2))",
+    )
+    .bind(organisation_id)
+    .bind(name)
+    .execute(connection)
+    .await?;
+    Ok(renamed.rows_affected() == 1)
 }
 
 pub(super) async fn end_session(
