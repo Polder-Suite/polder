@@ -32,67 +32,17 @@ The [API design](docs/api-design.md) describes the calls and the choices behind 
 
 ## Install it
 
-The [documentation](https://poldersuite.com/docs/) explains each product and how to host it yourself.
-
 | Where | How |
 | --- | --- |
-| Railway | [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/polder-suite) There is nothing to fill in, and it brings its own Postgres. |
-| Kubernetes | The [Helm chart](charts/polder-suite/README.md). Bring your own Postgres. |
-| A server with Docker | [One container](#run-everything-in-one-container) next to a Postgres. |
+| Railway | [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/polder-suite) [Guide](https://poldersuite.com/docs/railway.html) |
+| A server with Docker | [Docker Compose guide](https://poldersuite.com/docs/docker-compose.html) |
+| Kubernetes | [Helm guide](https://poldersuite.com/docs/helm.html) |
 
-Each one starts without a way to log in. Open its address: it asks how people log in, and shows what to set.
+The [documentation](https://poldersuite.com/docs/) explains each product, the settings, how to log in, and backups and updates. Its source is in [web/home/docs](web/home/docs).
 
 ## Run everything in one container
 
-The image `ghcr.io/polder-suite/polder-suite:edge` runs every product under one address: Polder Hub at the root, and the others at `/on-call`, `/catalog`, `/work` and `/docs`. People log in with [your own OpenID Connect provider](#openid-connect-sign-in) or with [GitHub](#github-sign-in), so first make a client or OAuth app there. This example uses a provider, with the redirect URL `http://localhost:4100/oidc`. Save it as `compose.yaml`, set the three `OIDC_` values in your environment and run `docker compose up`:
-
-```yaml
-services:
-  polder:
-    image: ghcr.io/polder-suite/polder-suite:edge
-    environment:
-      DATABASE_URL: postgres://polder:polder@postgres:5432/polder
-      PUBLIC_URL: http://localhost:4100
-      OIDC_ISSUER: ${OIDC_ISSUER}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
-    ports:
-      - "127.0.0.1:4100:4100"
-    restart: unless-stopped
-  postgres:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: polder
-      POSTGRES_PASSWORD: polder
-    volumes:
-      - postgres:/var/lib/postgresql/data
-
-volumes:
-  postgres:
-```
-
-Without a sign-in provider it starts too. It then asks how people log in, with GitHub, Google, Microsoft, GitLab or your own provider, and shows step by step what to set. The log shows the setup code for the first account. For others than yourself, put it behind https, set `PUBLIC_URL` to that address and use your own database password.
-
-| Setting | Meaning |
-| --- | --- |
-| `DATABASE_URL` | Required. The Postgres server and how to log in. Add `?sslmode=require` to refuse a connection without encryption. Every product gets its own database there: `polder_hub`, `polder_on_call`, `polder_catalog`, `polder_work` and `polder_docs`. They are created when missing, if the user may do that. |
-| `PUBLIC_URL` | Required. The address in the browser: a scheme and a host, without a path. |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | To log in with an OpenID Connect provider. |
-| `OIDC_NAME` | What the button calls that provider, such as `Acme login`. |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | To log in with GitHub instead. Set these or the `OIDC_` ones, not both. |
-| `OPEN_SIGN_UP` | `true` lets anybody make an organisation. |
-| `TERMS_URL`, `PRIVACY_URL` | Your terms of service and privacy statement, if you run this for others. With both set, a new account needs them accepted. |
-| `LISTEN_ADDR` | The image uses `0.0.0.0:4100`. |
-| `HUB_DATABASE_URL`, `ON_CALL_DATABASE_URL`, `CATALOG_DATABASE_URL`, `WORK_DATABASE_URL`, `DOCS_DATABASE_URL` | Use this database for that product instead. |
-
-It needs no `SUITE_SECRET` and no addresses of products. The API of a product is under its path, such as `/on-call/v1/events`. `/health` answers 200 when every product reaches its database. A product whose database does not work does not stop the others. The command line takes the product first:
-
-```
-docker compose exec polder polder on-call token acme person noor all
-docker compose exec polder polder hub sign-in noor
-```
-
-All products share one program and one address in the browser: a mistake in the screens of one could reach the data of the others, and running out of memory stops them all. To keep them apart, run each product on its own.
+One image runs every product under one address, next to a Postgres. The [Docker Compose guide](https://poldersuite.com/docs/docker-compose.html) has the file to start from, and [Settings](https://poldersuite.com/docs/settings.html) lists what you can set.
 
 ## Get started
 
@@ -151,40 +101,17 @@ To let anybody make an organisation, set `OPEN_SIGN_UP=true` on Hub (`HUB_OPEN_S
 
 ### OpenID Connect sign-in
 
-Hub works with a provider that has OpenID Connect discovery, such as Keycloak, Authentik, Google, GitLab or Microsoft Entra ID. Make a client (also called an application) there:
-
-- Type: web application with a client secret, using the authorization code flow
-- Redirect URL: `{PUBLIC_URL}/oidc`, such as `https://hub.acme.example/oidc`
-- Scopes: `openid` and `profile`
-
-Give Hub the issuer of the provider in `OIDC_ISSUER`, written exactly as the provider writes it, and the client in `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. The issuer must be an https address, or on the same computer. In `.env` these have the `HUB_` prefix.
-
-Who may log in at your provider is not who gets in: people still need an invitation, unless `OPEN_SIGN_UP` is on. With a provider that anybody can make an account at, such as Google, keep it off.
-
-An installation has one provider. After a change, people log in again with an invitation to link their new account, and keep what they had.
+[Sign-in](https://poldersuite.com/docs/sign-in.html#openid-connect) says what to make at your provider. In development, the redirect URL is `http://{HUB_LISTEN_ADDR}/oidc`, and the settings in `.env` are `HUB_OIDC_ISSUER`, `HUB_OIDC_CLIENT_ID` and `HUB_OIDC_CLIENT_SECRET`.
 
 ### GitHub sign-in
 
-To log in with GitHub, make an OAuth app. Hub does not start without a sign-in provider. Make one at GitHub under Settings, Developer settings, OAuth Apps, New OAuth App:
-
-- Homepage URL: the address of Hub, such as `https://hub.acme.example`
-- Authorization callback URL: `{PUBLIC_URL}/github`, such as `https://hub.acme.example/github`
-
-Give Hub the client ID in `GITHUB_CLIENT_ID` and a client secret in `GITHUB_CLIENT_SECRET`, and set `PUBLIC_URL` to the same address. In development these are `HUB_GITHUB_CLIENT_ID` and `HUB_GITHUB_CLIENT_SECRET` in `.env`, and the callback URL is `http://{HUB_LISTEN_ADDR}/github`. Unless `HUB_OIDC_ISSUER` is set, `just setup` writes fake values there, so that Hub starts; GitHub refuses them until you replace them. Remove them when you use another provider.
+[Sign-in](https://poldersuite.com/docs/sign-in.html#github) says how to make the OAuth app. In development, the callback URL is `http://{HUB_LISTEN_ADDR}/github`, and the settings in `.env` are `HUB_GITHUB_CLIENT_ID` and `HUB_GITHUB_CLIENT_SECRET`. Unless `HUB_OIDC_ISSUER` is set, `just setup` writes fake values there, so that Hub starts; GitHub refuses them until you replace them. Remove them when you use another provider.
 
 To link to Hub from your own pages, use `/sign-in` and `/sign-up`. These always show the button, also to someone who is signed in already.
 
 In `.env`, Hub uses variables with the `HUB_` prefix (`HUB_DATABASE_URL`, `HUB_LISTEN_ADDR`, `HUB_PUBLIC_URL`). Running Hub directly or as an image, use `DATABASE_URL`, `LISTEN_ADDR` and `PUBLIC_URL`.
 
-Updating from a version with passwords: accounts stay, but passwords are gone, and an account without a linked account cannot log in until it accepts an invitation. An administrator who is still logged in can make one for the others on the People page. For the first one, run this on the server of Hub, open the link that it prints within 10 minutes and log in at the provider:
-
-```
-polder-hub sign-in noor
-```
-
-In development that is `just run hub sign-in noor`. Add the name of the organisation after the key when several have someone with it. What the person may do stays the same.
-
-If Hub is lost, whoever runs a server can print a link that signs in to a product someone with all permissions once:
+When nobody can log in, [Backups and updates](https://poldersuite.com/docs/operations.html#nobody-can-log-in) says how to get back in. In development that starts with `just run hub sign-in noor`. If Hub itself is lost, whoever runs a server can print a link that signs in to a product someone with all permissions once:
 
 ```
 just run on-call sign-in noor
@@ -230,16 +157,6 @@ just run on-call token acme service monitoring events:write --workspace general
 Without `--workspace`, a token for a service is of the oldest workspace.
 
 Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp`.
-
-In Hub, a token like this is also the way back in when nobody can log in anymore, for example because the only administrator lost their account at the provider. Make one for a person with all permissions, and invite a new person with it:
-
-```
-just run hub token acme person noor all
-curl -X PUT http://{hub-address}/v1/people/noor-new -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{\"name\": \"Noor\"}"
-curl -X PUT http://{hub-address}/v1/people/noor-new/sign-in-link -H "Authorization: Bearer {token}" -H "Content-Type: application/json" -d "{\"role\": \"admin\"}"
-```
-
-Then open `http://{hub-address}/invitation#{secret}` with the secret from the answer, and revoke the token.
 
 ### Without Docker
 

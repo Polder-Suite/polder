@@ -20,15 +20,18 @@ test('every link on the page goes to a part that exists', () => {
 test('GitHub links stay hidden without an address', () => {
   showGitHubLinks('');
   expect(screen.queryByRole('link', { name: 'GitHub' })).toBeNull();
-  expect(screen.queryByRole('link', { name: 'Install with Docker' })).toBeNull();
 });
 
-test('GitHub links appear with an address, and the ways to install go to their own part', () => {
+test('GitHub links appear with an address', () => {
   showGitHubLinks('https://git.example/polder');
   const address = (name: string) => screen.getAllByRole('link', { name }).map((link) => link.getAttribute('href'));
   expect(address('GitHub')).toEqual(Array(2).fill('https://git.example/polder'));
-  expect(address('Install with Docker')).toEqual(['https://git.example/polder#run-everything-in-one-container']);
-  expect(address('Install on Kubernetes')).toEqual(['https://git.example/polder/tree/main/charts/polder-suite#readme']);
+});
+
+test('the ways to install go to their guides', () => {
+  const address = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+  expect(address('Install with Docker')).toBe('./docs/docker-compose.html');
+  expect(address('Install on Kubernetes')).toBe('./docs/helm.html');
 });
 
 test('the header, the bar and the top of the page all lead to getting started', () => {

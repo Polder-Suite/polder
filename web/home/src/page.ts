@@ -5,11 +5,11 @@ export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return found as T;
 }
 
-/** The GitHub links are hidden until there is an address. `data-path` is a place within the repository. */
+/** The GitHub links are hidden until there is an address. */
 export function showGitHubLinks(address: string) {
   if (!address) return;
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a.gh')) {
-    link.href = address + (link.dataset.path ?? '');
+    link.href = address;
     link.hidden = false;
   }
 }
