@@ -1,6 +1,6 @@
 /**
  * A page that is being written, laid out as a page that is read: the bar with
- * the buttons, then the title and the text where they will be. What is set less
+ * the buttons, then the sheet with the title and the text where they will be. What is set less
  * often is behind Page settings. For a new page and for changing one.
  */
 import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -34,7 +34,7 @@ export function PageFields({ draft, tree, page, note, onNote, focus, actions, me
   actions: ReactNode;
   /** More actions, behind one button. */
   menu?: ReactNode;
-  /** Above the title, such as where the page is and what went wrong. */
+  /** Above the sheet, such as where the page is and what went wrong. */
   above?: ReactNode;
 }) {
   const [source, setSource] = useState(false);
@@ -70,20 +70,22 @@ export function PageFields({ draft, tree, page, note, onNote, focus, actions, me
             </MoreMenu>
           </>
         }
+        above={
+          <div className="dc-pagetop">
+            {above}
+            <div className="dc-meta">
+              <KindTag kind={draft.value('kind') === 'runbook' ? 'runbook' : 'page'} />
+              {services.length > 0 && <span>Services: {services.join(', ')}</span>}
+              <Button variant="quiet" icon="settings" onClick={() => setSettings(true)}>
+                Page settings
+              </Button>
+            </div>
+          </div>
+        }
       >
-        <div className="dc-pagetop">
-          {above}
-          <div className="dc-name">
-            <EmojiPicker value={draft.value('emoji')} onChange={(emoji) => draft.set('emoji', emoji)} />
-            <Title value={draft.value('title')} onChange={(title) => draft.set('title', title)} autoFocus={focus === 'title'} />
-          </div>
-          <div className="dc-meta">
-            <KindTag kind={draft.value('kind') === 'runbook' ? 'runbook' : 'page'} />
-            {services.length > 0 && <span>Services: {services.join(', ')}</span>}
-            <Button variant="quiet" icon="settings" onClick={() => setSettings(true)}>
-              Page settings
-            </Button>
-          </div>
+        <div className="dc-name">
+          <EmojiPicker value={draft.value('emoji')} onChange={(emoji) => draft.set('emoji', emoji)} />
+          <Title value={draft.value('title')} onChange={(title) => draft.set('title', title)} autoFocus={focus === 'title'} />
         </div>
       </MarkdownEditor>
       <Dialog open={settings} title="Page settings" onClose={() => setSettings(false)}>

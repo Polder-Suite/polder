@@ -106,13 +106,15 @@ interface Slash {
   left: number;
 }
 
-export function RichText({ label, value, onChange, actions, children, autoFocus }: {
+export function RichText({ label, value, onChange, actions, above, children, autoFocus }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   /** At the end of the bar, such as Save. */
   actions?: ReactNode;
-  /** Between the bar and the text, such as the title. */
+  /** Between the bar and the sheet, such as where the page is. */
+  above?: ReactNode;
+  /** On the sheet, above the text, such as the title. */
   children?: ReactNode;
   autoFocus?: boolean;
 }) {
@@ -377,26 +379,29 @@ export function RichText({ label, value, onChange, actions, children, autoFocus 
           </div>
         )}
       </div>
-      {children}
-      <div className="dc-rich">
-        <div className="dc-rich__text" ref={mount} />
-        {slash && (
-          <ul className="dc-slash" id={menuId} role="listbox" aria-label="Insert" style={{ top: slash.top, left: slash.left }}>
-            {slash.blocks.map((block, index) => (
-              <li
-                key={block.name}
-                id={`${menuId}-${index}`}
-                role="option"
-                aria-selected={index === slash.active}
-                // The focus stays in the text.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => insert(block)}
-              >
-                {block.name}
-              </li>
-            ))}
-          </ul>
-        )}
+      {above}
+      <div className="dc-sheet">
+        {children}
+        <div className="dc-rich">
+          <div className="dc-rich__text" ref={mount} />
+          {slash && (
+            <ul className="dc-slash" id={menuId} role="listbox" aria-label="Insert" style={{ top: slash.top, left: slash.left }}>
+              {slash.blocks.map((block, index) => (
+                <li
+                  key={block.name}
+                  id={`${menuId}-${index}`}
+                  role="option"
+                  aria-selected={index === slash.active}
+                  // The focus stays in the text.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => insert(block)}
+                >
+                  {block.name}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
       <Dialog open={link !== undefined} title="Link" onClose={() => setLink(undefined)}>
         {link && (

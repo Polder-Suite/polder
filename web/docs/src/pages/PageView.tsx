@@ -192,13 +192,8 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
       <div className="dc-page__layout">
         <div className="dc-page__head pl-stack">
           <header className="dc-pagetop">
-            <Breadcrumb page={page} />
-            <div className="dc-title">
-              {canWrite && !archived && <EmojiPicker value={page.emoji ?? ''} busy={busy} onChange={(emoji) => void decorate(emoji)} />}
-              <h1>
-                {!(canWrite && !archived) && page.emoji && `${page.emoji} `}
-                {page.title}
-              </h1>
+            <div className="dc-where">
+              <Breadcrumb page={page} />
               <div className="dc-title__actions">
                 {canWrite && !archived && <LinkButton href={`${pageHref(page.id)}/edit`}>Edit</LinkButton>}
                 <Button variant="quiet" className="dc-widthtoggle" icon={width.wide ? 'narrow' : 'widen'} label={width.label} title={width.label} onClick={width.toggle} />
@@ -303,7 +298,14 @@ function Found({ page, etag, reload }: { page: FullPage; etag: string | null; re
             </ul>
           </nav>
         )}
-        <div className="dc-page__text">
+        <div className="dc-page__text dc-sheet">
+          <div className="dc-title">
+            {canWrite && !archived && <EmojiPicker value={page.emoji ?? ''} busy={busy} onChange={(emoji) => void decorate(emoji)} />}
+            <h1>
+              {!(canWrite && !archived) && page.emoji && `${page.emoji} `}
+              {page.title}
+            </h1>
+          </div>
           {page.body.trim() ? (
             <Markdown
               text={page.body}
