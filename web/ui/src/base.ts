@@ -6,6 +6,21 @@
  * are app paths: they never have the path of the product in them.
  */
 
+/**
+ * The origin of the server, such as `https://polder.example.com`. It is where the
+ * screens came from, unless they are told otherwise in the `polder-server` meta
+ * tag, as when they are built into an app.
+ */
+export function serverOrigin(): string {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="polder-server"]');
+  return meta?.content ? new URL(meta.content).origin : window.location.origin;
+}
+
+/** The whole address of an app path, to copy or to give to someone else. */
+export function serverUrl(path: string): string {
+  return serverOrigin() + withBase(path);
+}
+
 /** Empty at the root, otherwise such as `/on-call`, without a slash at the end. */
 export function basePath(): string {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="polder-base"]');

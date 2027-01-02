@@ -9,6 +9,7 @@ import {
   StatusTag,
   useData,
   useSession,
+  serverOrigin,
 } from '@polder/ui';
 
 /** One item of `GET /v1/limits`. */
@@ -44,8 +45,8 @@ const LIMITS = '/v1/limits';
  */
 async function ask(product: Product, signal?: AbortSignal): Promise<ProductLimits> {
   const { address } = product;
-  const there = new URL(address, window.location.href);
-  if (there.origin !== window.location.origin) return product;
+  const there = new URL(address, serverOrigin());
+  if (there.origin !== serverOrigin()) return product;
   try {
     const answer = await fetch(`${there.pathname.replace(/\/$/, '')}${LIMITS}`, { signal });
     if (!answer.ok) return product;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { api, ApiError, onUnauthorized } from '../api';
+import { serverOrigin } from '../base';
 import { ErrorState, LoadingState } from '../components/states';
 import { browser, removeSignInHash, SIGN_IN_HASH, SIGN_IN_LINK_PATH, SIGNED_IN_PATH } from '../hub';
 import { matchPath, navigate, usePath, type Route } from '../router';
@@ -92,7 +93,7 @@ export function PolderApp({ door: Door = ProductDoor, entrances = PRODUCT_ENTRAN
    */
   async function signOut(session: Session) {
     const hub = session.products.find((found) => found.key === 'hub')?.url;
-    const isNear = hub != null && new URL(hub).origin === window.location.origin;
+    const isNear = hub != null && new URL(hub).origin === serverOrigin();
     if (isNear) await endSession(`${hub}/v1/session`);
     await api.delete('/v1/session');
     if (isNear) forget();

@@ -19,13 +19,13 @@ import {
   TextArea,
   TextField,
   useSearch,
-  withBase,
   useSession,
   inWorkspace,
   useWorkspaces,
   ReadOnly,
   Row,
   Rows,
+  serverUrl,
 } from '@polder/ui';
 import {
   itemHref,
@@ -225,7 +225,7 @@ export function ItemsPage() {
 function syncExample() {
   return `# Needs a token for a service with sources:write. Make one on the API tokens page
 # of Polder Hub, for Catalog.
-curl -X PUT ${window.location.origin}${withBase('/v1/sources/aws/items')} \\
+curl -X PUT ${serverUrl('/v1/sources/aws/items')} \\
   -H "Authorization: Bearer <token>" \\
   -H "Content-Type: application/json" \\
   -d '{"items":[{"key":"checkout-api","relations":[{"type":"runs_on","item":"cluster-1"}]},

@@ -7,7 +7,7 @@
  */
 import MarkdownIt from 'markdown-it';
 import { createElement, Fragment, memo, useMemo, type ReactNode } from 'react';
-import { appPath, Icon, Link } from '@polder/ui';
+import { appPath, Icon, Link, serverOrigin } from '@polder/ui';
 import type { Section } from './data';
 
 type Token = ReturnType<InstanceType<typeof MarkdownIt>['parse']>[number];
@@ -56,14 +56,14 @@ export function target(href: string): Target | null {
   if (trimmed.startsWith('#')) return { kind: 'anchor', anchor: trimmed.slice(1) };
   let url: URL;
   try {
-    url = new URL(trimmed, window.location.origin);
+    url = new URL(trimmed, serverOrigin());
   } catch {
     return null;
   }
   if (url.protocol === 'mailto:') return { kind: 'out', href: url.href };
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   const absolute = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
-  if (url.origin !== window.location.origin) return { kind: 'out', href: url.href };
+  if (url.origin !== serverOrigin()) return { kind: 'out', href: url.href };
   // Without a scheme, only a path from the root has a meaning.
   if (!absolute && !trimmed.startsWith('/')) return null;
   const path = `${url.pathname}${url.search}${url.hash}`;

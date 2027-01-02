@@ -1,8 +1,8 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
-import { appPath, basePath, isAppLink, withBase } from './base';
+import { appPath, basePath, isAppLink, serverOrigin, serverUrl, withBase } from './base';
 import { browser } from './hub';
 import { Link, navigate, usePath } from './router';
 import { PolderApp } from './shell/PolderApp';
@@ -21,6 +21,27 @@ const go = vi.fn();
 beforeEach(() => {
   go.mockReset();
   browser.go = go;
+});
+
+describe('the address of the server', () => {
+  afterEach(() => document.head.querySelector('meta[name="polder-server"]')?.remove());
+
+  const tell = (content: string) => {
+    const meta = document.createElement('meta');
+    meta.name = 'polder-server';
+    meta.content = content;
+    document.head.append(meta);
+  };
+
+  it('is where the screens came from', () => {
+    expect(serverOrigin()).toBe(window.location.origin);
+    expect(serverUrl('/schedules')).toBe(`${window.location.origin}/schedules`);
+  });
+
+  it('can be told to screens that are not served by the server', () => {
+    tell('https://polder.example.com/');
+    expect(serverUrl('/schedules')).toBe('https://polder.example.com/schedules');
+  });
 });
 
 describe.each(['', '/on-call'])('an app served under "%s"', (base) => {

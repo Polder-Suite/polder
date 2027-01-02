@@ -15,6 +15,7 @@ import {
   withBase,
   type Person,
   type Workspace,
+  serverUrl,
 } from '@polder/ui';
 import { ROLE_MEANS, ROLE_OPTIONS, type Role } from '../roles';
 import { useProvider } from '../provider';
@@ -27,7 +28,7 @@ interface NewLink {
 }
 
 function invitationLink(secret: string): string {
-  return `${window.location.origin}${withBase(INVITATION_PATH)}#${secret}`;
+  return `${serverUrl(INVITATION_PATH)}#${secret}`;
 }
 
 /** Invites someone to Hub, changes their role, or blocks or unblocks them. */
