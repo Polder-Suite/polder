@@ -34,7 +34,7 @@ export function SearchPage() {
 
   return (
     <>
-      <PageHeader title="Search" list />
+      <PageHeader title="Search" column />
       {!allowed ? (
         <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
       ) : (

@@ -35,7 +35,7 @@ export function TeamsPage() {
 
   return (
     <>
-      <PageHeader title="Teams" actions={add} list>
+      <PageHeader title="Teams" actions={add} column>
         Who owns your services and other items.
       </PageHeader>
       {!allowed ? (

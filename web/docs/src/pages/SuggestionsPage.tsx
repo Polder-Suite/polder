@@ -62,7 +62,7 @@ export function SuggestionsPage() {
 
   return (
     <>
-      <PageHeader title="Suggestions">Changes that someone proposed. A person accepts or rejects them.</PageHeader>
+      <PageHeader title="Suggestions" column>Changes that someone proposed. A person accepts or rejects them.</PageHeader>
       <ReadOnly />
       {!allowed ? (
         <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>

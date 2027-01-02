@@ -58,7 +58,7 @@ export function ChangesPage() {
 
   return (
     <>
-      <PageHeader title="Changes" list>Releases and other changes across all items, newest first.</PageHeader>
+      <PageHeader title="Changes" column>Releases and other changes across all items, newest first.</PageHeader>
       <div className="cat-filters">
         <Select label="Item" value={service} onChange={(event) => setFilter('service', event.target.value)}>
           <option value="">All items</option>

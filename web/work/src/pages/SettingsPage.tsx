@@ -110,6 +110,7 @@ export function SettingsPage({ project: first }: { project: Project }) {
     <>
       <PageHeader
         title="Project settings"
+        column
       >
         The key <span className="pl-key">{project.key}</span> cannot be changed.
         {!allowed && ' You can look, but not change these.'}
@@ -126,7 +127,7 @@ export function SettingsPage({ project: first }: { project: Project }) {
           }))}
         />
       </div>
-      <form className="pl-stack wk-settings" onSubmit={save}>
+      <form className="pl-stack" onSubmit={save}>
         {done && <Banner tone="success">Saved.</Banner>}
         {outdated ? (
           <Banner tone="warning" title="Someone else changed these settings.">

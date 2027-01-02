@@ -30,7 +30,7 @@ export function HomePage() {
   const list = usePaged<Summary>(path);
   return (
     <>
-      <PageHeader title={collection?.name ?? (many && current !== null ? name(current) : 'Pages')} list />
+      <PageHeader title={collection?.name ?? (many && current !== null ? name(current) : 'Pages')} column />
       <ReadOnly />
       {!can('pages:read') ? (
         <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>

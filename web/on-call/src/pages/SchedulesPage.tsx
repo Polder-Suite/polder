@@ -31,7 +31,7 @@ export function SchedulesPage() {
 
   return (
     <>
-      <PageHeader title="Schedules" actions={add} list>
+      <PageHeader title="Schedules" actions={add} column>
         Who takes turns, and who is on call now.
       </PageHeader>
       <ReadOnly />

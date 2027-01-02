@@ -34,7 +34,7 @@ export function PeopleElsewhere() {
   const { carry } = useWorkspaces();
   return (
     <>
-      <PageHeader title="People">
+      <PageHeader title="People" column>
         People are managed in {HUB}: who is in the organisation, what role they have and which workspaces they are in.
       </PageHeader>
       {hub && can('accounts:write') && (

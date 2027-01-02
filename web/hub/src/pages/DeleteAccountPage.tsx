@@ -33,7 +33,7 @@ export function DeleteAccountPage() {
   );
   return (
     <>
-      <PageHeader title="Delete account">
+      <PageHeader title="Delete account" column>
         Deletes your account and the link with your {provider?.name ?? 'sign-in'} account, signs you out everywhere and revokes your tokens.
         This cannot be undone.
       </PageHeader>

@@ -73,7 +73,7 @@ export function TokensPage() {
 
   return (
     <>
-      <PageHeader title="API tokens" actions={make}>
+      <PageHeader title="API tokens" actions={make} column="wide">
         {can('accounts:write')
           ? 'For scripts, agents and services. One token can work on several products. You see those of everyone.'
           : 'For your scripts, and for agents that act for you. One token can work on several products.'}

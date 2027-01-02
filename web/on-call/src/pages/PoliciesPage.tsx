@@ -40,7 +40,7 @@ export function PoliciesPage() {
 
   return (
     <>
-      <PageHeader title={creating ? 'New policy' : 'Who gets paged, and when'} actions={add}>
+      <PageHeader title={creating ? 'New policy' : 'Who gets paged, and when'} actions={add} column>
         An escalation policy pages one step after the other, until someone acknowledges.
       </PageHeader>
       <ReadOnly />

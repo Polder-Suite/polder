@@ -27,7 +27,7 @@ export function CollectionsPage() {
   const [dialog, setDialog] = useState<{ what: 'rename' | 'delete'; collection: Collection }>();
   return (
     <>
-      <PageHeader title="Collections" list>
+      <PageHeader title="Collections" column>
         {many && current !== null ? `What the pages of ${name(current)} are kept in.` : 'What your pages are kept in.'}
       </PageHeader>
       <ReadOnly />

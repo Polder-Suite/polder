@@ -92,7 +92,7 @@ export function WorkspacesPage() {
     <>
       <PageHeader
         title="Workspaces"
-        list
+        column
         actions={
           admin && (
             <Button icon="plus" onClick={() => setMaking(true)}>

@@ -21,7 +21,7 @@ export function SettingsPage() {
   const key = current ?? open[0]?.key;
   return (
     <>
-      <PageHeader title="Agent settings">What agents may do with the pages in Docs.</PageHeader>
+      <PageHeader title="Agent settings" column>What agents may do with the pages in Docs.</PageHeader>
       {key === undefined ? (
         <EmptyState title="These settings cannot be shown">The workspaces could not be loaded.</EmptyState>
       ) : (

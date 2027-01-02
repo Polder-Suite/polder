@@ -89,7 +89,7 @@ export function BacklogPage({ project }: { project: Project }) {
 
   return (
     <>
-      <PageHeader title="Backlog" list>Items that are not in a cycle, newest first.</PageHeader>
+      <PageHeader title="Backlog" column>Items that are not in a cycle, newest first.</PageHeader>
       <ReadOnly workspace={project.workspace} />
       {moved && <Banner tone="success">{moved}</Banner>}
       {isConflict(error) ? (

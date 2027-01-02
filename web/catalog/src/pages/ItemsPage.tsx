@@ -114,7 +114,7 @@ export function ItemsPage() {
 
   return (
     <>
-      <PageHeader title="Items" actions={add} list={view === 'list'}>
+      <PageHeader title="Items" actions={add} column={view === 'list'}>
         What you run and use, who owns it and what depends on it.
       </PageHeader>
       <ReadOnly />

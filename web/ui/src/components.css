@@ -24,6 +24,9 @@ a.pl-key { color: var(--action-ink); }
 .pl-pagehead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
 .pl-pagehead > div:first-child { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
 .pl-pagehead p { color: var(--ink-muted); margin-top: var(--space-1); }
+/* A page in a column in the middle, see PageHeader. */
+.pl-main:has(.pl-pagehead--column) > :not(.pl-hidden) { width: 100%; max-width: 960px; margin-inline: auto; }
+.pl-main:has(.pl-pagehead--wide) > :not(.pl-hidden) { max-width: 1280px; }
 /* The position keeps hidden text inside, which would otherwise make the page wider. */
 .pl-scroll { position: relative; overflow-x: auto; }
 .pl-table { width: 100%; border-collapse: separate; border-spacing: 0; }
@@ -39,11 +42,9 @@ a.pl-key { color: var(--action-ink); }
 .pl-compact .pl-table tbody tr:hover { background: var(--surface-raised); }
 .pl-compact .pl-tokens tbody td:last-child { padding-block: 2px; text-align: right; }
 
-.pl-find { max-width: 320px; }
+.pl-find > * { max-width: 320px; }
 
 /* A list in a panel, see Rows.tsx. The panel does not clip, because a menu hangs out of it. */
-.pl-pagehead--list { width: 100%; }
-.pl-main:has(.pl-pagehead--list) > *, .pl-rows { max-width: 960px; }
 .pl-rows { width: 100%; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
 .pl-rows__row { position: relative; display: flex; align-items: center; gap: var(--space-3); min-height: 60px; padding: 10px 14px; }
 .pl-rows__row + .pl-rows__row { border-top: 1px solid var(--border); }
@@ -167,8 +168,8 @@ a.pl-key { color: var(--action-ink); }
 .pl-product__stop { stop-color: var(--p-fold); }
 
 /* Products as tiles, each one a link in the colour of its product. */
-.pl-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); max-width: 760px; margin: 0; padding: 0; list-style: none; }
-.pl-tiles li { display: flex; min-width: 0; }
+.pl-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.pl-tiles li { display: flex; min-width: 0; max-width: 320px; }
 .pl-tile { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-5) var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: 18px; background: var(--surface-raised); background-image: linear-gradient(160deg, color-mix(in srgb, var(--p, var(--fold-blue)) 22%, transparent), transparent 65%); color: var(--ink); text-align: center; text-decoration: none; transition: transform 120ms ease, border-color 120ms ease; }
 .pl-tile:hover { color: var(--ink); border-color: var(--p, var(--fold-blue)); transform: translateY(-2px); }
 .pl-tile:active { transform: scale(0.98); }
@@ -177,7 +178,7 @@ a.pl-key { color: var(--action-ink); }
 @media (prefers-reduced-motion: reduce) { .pl-tile { transition: none; } .pl-tile:hover, .pl-tile:active { transform: none; } }
 
 /* What is used of each limit, a panel for each product. */
-.pl-usage { display: flex; flex-direction: column; gap: var(--space-4); max-width: 760px; }
+.pl-usage { display: flex; flex-direction: column; gap: var(--space-4); }
 .pl-usage header { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
 .pl-usage h2 { font-size: 16px; line-height: 22px; }
 .pl-usage ul { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }

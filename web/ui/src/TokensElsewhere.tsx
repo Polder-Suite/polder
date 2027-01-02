@@ -11,7 +11,7 @@ export function TokensElsewhere() {
   const hub = useProductUrl('hub');
   return (
     <>
-      <PageHeader title="API tokens">
+      <PageHeader title="API tokens" column>
         API tokens are made and revoked in {HUB}. One token can work on several products.
       </PageHeader>
       {hub && (

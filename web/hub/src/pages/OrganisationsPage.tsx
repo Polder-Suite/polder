@@ -18,7 +18,7 @@ export function OrganisationsPage() {
   );
   return (
     <>
-      <PageHeader title="Organisations" list>
+      <PageHeader title="Organisations" column>
         The organisations you are in with your {provider?.name ?? 'sign-in'} account. A product stays in the old organisation until you log out
         there.
       </PageHeader>

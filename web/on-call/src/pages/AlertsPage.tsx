@@ -68,7 +68,7 @@ export function AlertsPage() {
 
   return (
     <>
-      <PageHeader title="Alerts" actions={test} list>
+      <PageHeader title="Alerts" actions={test} column>
         What needs someone now, and what happened before.
       </PageHeader>
       <ReadOnly />

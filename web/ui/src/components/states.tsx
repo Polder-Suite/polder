@@ -8,20 +8,25 @@ export function PageHeader({
   title,
   children,
   actions,
-  list,
+  column,
 }: {
   title: string;
   /** A short description under the title. */
   children?: ReactNode;
   actions?: ReactNode;
-  /** For a page that is one list. Keeps everything on it as wide as its rows. */
-  list?: boolean;
+  /**
+   * Puts the page in a column in the middle, for lists and forms. `wide` is for a table with many
+   * columns. Leave out for what uses the whole width, such as a board.
+   */
+  column?: boolean | 'wide';
 }) {
   useEffect(() => {
     document.title = title;
   }, [title]);
   return (
-    <div className={list ? 'pl-pagehead pl-pagehead--list' : 'pl-pagehead'}>
+    <div
+      className={`pl-pagehead${column ? ' pl-pagehead--column' : ''}${column === 'wide' ? ' pl-pagehead--wide' : ''}`}
+    >
       <div>
         <h1 className="pl-title">{title}</h1>
         {children && <p>{children}</p>}

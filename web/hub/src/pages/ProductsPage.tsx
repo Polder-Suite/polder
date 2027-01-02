@@ -26,7 +26,7 @@ export function ProductsPage() {
   const products = useData('/v1/products', (signal) => api.all<Product>('/v1/products', { signal }));
   return (
     <>
-      <PageHeader title="Products">Where you can sign in with Polder Hub.</PageHeader>
+      <PageHeader title="Products" column>Where you can sign in with Polder Hub.</PageHeader>
       {can('people:write') && (
         <p>
           <LinkButton variant="secondary" href="/people">

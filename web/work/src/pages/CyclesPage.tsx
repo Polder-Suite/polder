@@ -46,7 +46,7 @@ export function CyclesPage({ project }: { project: Project }) {
 
   return (
     <>
-      <PageHeader title="Cycles" actions={add} list>
+      <PageHeader title="Cycles" actions={add} column>
         A cycle is a planned stretch of work. One can be active at a time.
       </PageHeader>
       <ReadOnly workspace={project.workspace} />

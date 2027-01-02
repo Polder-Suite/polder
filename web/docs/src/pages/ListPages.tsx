@@ -36,7 +36,7 @@ export function RunbooksPage() {
 
   return (
     <>
-      <PageHeader title="Runbooks" list>Pages for when something breaks.</PageHeader>
+      <PageHeader title="Runbooks" column>Pages for when something breaks.</PageHeader>
       {!allowed ? (
         <EmptyState title="You cannot read pages">Ask an admin of your organisation.</EmptyState>
       ) : (
@@ -106,7 +106,7 @@ export function ArchivedPage() {
 
   return (
     <>
-      <PageHeader title="Archived pages" list>Nothing here is lost.</PageHeader>
+      <PageHeader title="Archived pages" column>Nothing here is lost.</PageHeader>
       <ReadOnly />
       <p role="status" className="pl-muted">
         {done && `“${done}” is back in the tree.`}

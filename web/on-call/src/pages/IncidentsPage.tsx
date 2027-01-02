@@ -36,7 +36,7 @@ export function IncidentsPage() {
     <>
       <PageHeader
         title="Incidents"
-        list
+        column
         actions={
           canDeclare && <Button onClick={() => setDeclaring(true)}>Declare incident</Button>
         }

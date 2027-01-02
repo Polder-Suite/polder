@@ -59,7 +59,7 @@ export function PeopleList({
 
   return (
     <>
-      <PageHeader title="People" actions={actions} list>
+      <PageHeader title="People" actions={actions} column>
         {children}
       </PageHeader>
       <Loaded data={people}>

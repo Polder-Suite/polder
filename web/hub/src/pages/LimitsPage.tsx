@@ -75,7 +75,7 @@ export function LimitsPage() {
   const admin = useSession().can('accounts:write');
   return (
     <>
-      <PageHeader title="Limits">
+      <PageHeader title="Limits" column>
         What your organisation can keep, and how much of it you use. At a limit, everything that is there keeps working.
       </PageHeader>
       {admin ? <Limits /> : <EmptyState title="Only for admins">Ask an admin of your organisation.</EmptyState>}

@@ -64,7 +64,7 @@ export function WorkspacePage({ workspaceKey }: { workspaceKey: string }) {
   if (!found.data) {
     return (
       <>
-        <PageHeader title="Workspace" list />
+        <PageHeader title="Workspace" column />
         <Loaded data={found}>{() => null}</Loaded>
       </>
     );
@@ -76,7 +76,7 @@ export function WorkspacePage({ workspaceKey }: { workspaceKey: string }) {
         <Link href="/workspaces">All workspaces</Link>
       </p>
       {found.error !== undefined && <ErrorState error={found.error} onRetry={() => void found.refetch()} />}
-      <PageHeader title={workspace!.name} list>
+      <PageHeader title={workspace!.name} column>
         {workspace!.private && <Icon name="lock" size={14} />}{' '}
         {workspace!.private ? `Private. ${PRIVATE_MEANS}` : 'Open. Everybody in the organisation can read it.'} Members
         change what is in it.{workspace!.archived && ' It is archived.'}
