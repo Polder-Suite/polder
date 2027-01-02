@@ -28,7 +28,40 @@ const CHOICES = {
   some: 'Choose from a list',
 };
 type Choice = keyof typeof CHOICES;
-const EXPIRIES = { '7': '7 days', '30': '30 days', '90': '90 days', '365': '1 year', never: 'Never' };
+export const EXPIRIES = { '7': '7 days', '30': '30 days', '90': '90 days', '365': '1 year', never: 'Never' };
+
+export function ExpirySelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <Select
+      label="Stops working after"
+      hint={value === 'never' ? 'If it leaks, it works until someone revokes it.' : undefined}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      options={Object.entries(EXPIRIES).map(([value, label]) => ({ value, label }))}
+    />
+  );
+}
+
+/** What `expires_in_days` takes for a choice of `EXPIRIES`. */
+export const expiresInDays = (choice: string) => (choice === 'never' ? 'never' : Number(choice));
+
+/** The only time that the secret of a token is shown. */
+export function SecretDialog({ made, onClose }: { made: { secret: string; token: Token }; onClose: () => void }) {
+  const { expires_at } = made.token;
+  return (
+    <Dialog key="made" open title={`Token ${made.token.name}`} onClose={onClose}>
+      <ShownOnce
+        label="Token"
+        value={made.secret}
+        hint={`${expires_at ? `Works until ${formatDateTime(expires_at)}.` : 'Never expires.'} You cannot see it again after this.`}
+        onDone={onClose}
+      >
+        Copy it now and keep it secret. Send it as <span className="pl-key">Authorization: Bearer</span> followed by the
+        token. A product can take two minutes to accept it.
+      </ShownOnce>
+    </Dialog>
+  );
+}
 
 /** Makes a token and shows its secret once. */
 export function NewTokenDialog({
@@ -80,7 +113,7 @@ export function NewTokenDialog({
           name: name.trim(),
           kind,
           products: Object.fromEntries(products.map((product) => [product.id, permissionsOf(product)])),
-          expires_in_days: expiry === 'never' ? 'never' : Number(expiry),
+          expires_in_days: expiresInDays(expiry),
           ...(inWorkspace ? { workspace } : {}),
         }),
       );
@@ -90,22 +123,7 @@ export function NewTokenDialog({
     }
   });
 
-  if (made) {
-    const { expires_at } = made.token;
-    return (
-      <Dialog key="made" open title={`Token ${made.token.name}`} onClose={onClose}>
-        <ShownOnce
-          label="Token"
-          value={made.secret}
-          hint={`${expires_at ? `Works until ${formatDateTime(expires_at)}.` : 'Never expires.'} You cannot see it again after this.`}
-          onDone={onClose}
-        >
-          Copy it now and keep it secret. Send it as <span className="pl-key">Authorization: Bearer</span>{' '}
-          followed by the token. A product can take two minutes to accept it.
-        </ShownOnce>
-      </Dialog>
-    );
-  }
+  if (made) return <SecretDialog made={made} onClose={onClose} />;
 
   const toggle = (list: string[], value: string, isOn: boolean) =>
     isOn ? [...list, value] : list.filter((other) => other !== value);
@@ -188,13 +206,7 @@ export function NewTokenDialog({
               ))}
             </fieldset>
           ))}
-        <Select
-          label="Stops working after"
-          hint={expiry === 'never' ? 'If it leaks, it works until someone revokes it.' : undefined}
-          value={expiry}
-          onChange={(event) => setExpiry(event.target.value)}
-          options={Object.entries(EXPIRIES).map(([value, label]) => ({ value, label }))}
-        />
+        <ExpirySelect value={expiry} onChange={setExpiry} />
         {!ready && (
           <p className="pl-muted" role="status">
             {products.length === 0

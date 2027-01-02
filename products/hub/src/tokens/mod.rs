@@ -1,4 +1,4 @@
-//! API tokens: who has which, making one and revoking it. One token can work on several
+//! API tokens: who has which, making, renaming, regenerating and revoking them. One token can work on several
 //! products. The products copy those that are for them.
 //!
 //! Someone who is signed in manages the tokens that act as themselves. Nobody makes
@@ -12,14 +12,15 @@ mod store;
 
 use axum::{
     Router,
-    routing::{delete, get, put},
+    routing::{get, patch, put},
 };
 use sqlx::PgPool;
 
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/tokens", get(http::list).put(http::make))
-        .route("/tokens/{id}", delete(http::revoke))
+        .route("/tokens/{id}", patch(http::rename).delete(http::revoke))
+        .route("/tokens/{id}/secret", put(http::regenerate))
 }
 
 /// The servers of the products call these. Each checks the secret itself.

@@ -16,7 +16,7 @@ In the [one container](self-hosting.md), the API of a product is under its path:
 
 ## Tokens
 
-Make a token on the **API tokens** page of Hub and choose the products it works on, with the permissions in each. One token can work on several products. You see it once, and can revoke it there. A product can take two minutes to learn of a new or revoked token.
+Make a token on the **API tokens** page of Hub and choose the products it works on, with the permissions in each. One token can work on several products. You see it once. There you can also rename a token, regenerate it, which gives it a new secret and ends the old one, and revoke it. Revoked tokens stay listed for 30 days. A product can take two minutes to learn of a change.
 
 | Who uses it | What it can do |
 | --- | --- |

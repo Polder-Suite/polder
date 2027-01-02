@@ -8,6 +8,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use chrono::Utc;
 use polder_core::{
     accounts::{self, Manager},
     audit,
@@ -16,6 +17,7 @@ use polder_core::{
     error::ApiError,
     http::Body,
     hub::{SharedTokens, Used},
+    limits,
     sign_in::SignIn,
     suite::permissions,
     workspaces,
@@ -82,7 +84,8 @@ pub(super) async fn list(
     } else {
         Vec::new()
     };
-    let tokens = store::list(&mut connection, &actor, sees_all, &managed).await?;
+    let tokens = store::list(&mut connection, &actor, sees_all, &managed, false).await?;
+    let revoked = store::list(&mut connection, &actor, sees_all, &managed, true).await?;
     // For the screens: what they can ask for, and where a service can be.
     let everywhere = actor.is_session && actor.require(MANAGE).is_ok();
     let service_workspaces: Vec<String> = workspaces::list(&mut connection, &actor)
@@ -94,6 +97,7 @@ pub(super) async fn list(
     Ok(Json(json!({
         "items": tokens,
         "next_cursor": null,
+        "revoked": revoked,
         "products": available(&sign_in, &actor),
         "service_workspaces": service_workspaces,
     })))
@@ -222,14 +226,11 @@ pub(super) async fn make(
         person_key,
         name,
         workspace_id,
+        None,
     )
     .await?
     {
-        return Err(ApiError::conflict(
-            "name_taken",
-            format!("There is already a token named {name:?}"),
-            "Choose another name, or revoke that one first",
-        ));
+        return Err(name_taken(name));
     }
     let token = NewToken {
         organisation_id: &actor.organisation_id,
@@ -254,6 +255,14 @@ pub(super) async fn make(
     transaction.commit().await?;
     let answer = json!({ "secret": secret, "token": token });
     Ok((StatusCode::CREATED, Json(answer)))
+}
+
+fn name_taken(name: &str) -> ApiError {
+    ApiError::conflict(
+        "name_taken",
+        format!("There is already a token named {name:?}"),
+        "Choose another name, or revoke that one first",
+    )
 }
 
 async fn find(
@@ -333,22 +342,7 @@ pub(super) async fn revoke(
     } else if actor.is_session {
         let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
         let token = find(&mut transaction, &actor.organisation_id, &id).await?;
-        if token.person != actor.person_key {
-            let is_service = token.kind == ActorKind::Service;
-            let mine = is_service
-                && store::administers(&mut transaction, &actor)
-                    .await?
-                    .iter()
-                    .any(|managed| Some(managed) == token.workspace_id.as_ref());
-            if !mine {
-                // A token of a service of another workspace is not there for them.
-                if is_service && manager.require_manage().is_err() {
-                    return Err(unknown(&id));
-                }
-                manager.require_manage()?;
-            }
-            manager.require_covers(&Some(token.permissions.clone()))?;
-        }
+        check_may_change(&mut transaction, &actor, &manager, &token).await?;
         (transaction, token)
     } else {
         let (mut transaction, manager) =
@@ -362,6 +356,138 @@ pub(super) async fn revoke(
     audit::record(&mut transaction, &actor, "token.revoked", &id, details).await?;
     transaction.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// For someone who is signed in: their own, and those that they manage.
+async fn check_may_change(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    manager: &Manager,
+    token: &store::Token,
+) -> Result<(), ApiError> {
+    if token.person == actor.person_key {
+        return Ok(());
+    }
+    let is_service = token.kind == ActorKind::Service;
+    let mine = is_service
+        && store::administers(connection, actor)
+            .await?
+            .iter()
+            .any(|managed| Some(managed) == token.workspace_id.as_ref());
+    if !mine {
+        // A token of a service of another workspace is not there for them.
+        if is_service && manager.require_manage().is_err() {
+            return Err(unknown(&token.id));
+        }
+        manager.require_manage()?;
+    }
+    manager.require_covers(&Some(token.permissions.clone()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Renamed {
+    name: String,
+}
+
+pub(super) async fn rename(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    actor: Actor,
+    Path(id): Path<String>,
+    Body(renamed): Body<Renamed>,
+) -> Result<Json<store::Token>, ApiError> {
+    actor.require_session("Only a person who is signed in can rename a token")?;
+    let name = Name::parse("name", &renamed.name)?;
+    let name = name.as_str();
+    let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
+    let token = find(&mut transaction, &actor.organisation_id, &id).await?;
+    check_may_change(&mut transaction, &actor, &manager, &token).await?;
+    if store::is_name_taken(
+        &mut transaction,
+        &actor.organisation_id,
+        token.person.as_deref(),
+        name,
+        token.workspace_id.as_deref(),
+        Some(&id),
+    )
+    .await?
+    {
+        return Err(name_taken(name));
+    }
+    store::rename(&mut transaction, &id, name).await?;
+    let details = json!({ "name": name, "was": token.name, "person": token.person });
+    audit::record(&mut transaction, &actor, "token.renamed", &id, details).await?;
+    let token = find(&mut transaction, &actor.organisation_id, &id).await?;
+    transaction.commit().await?;
+    Ok(Json(token))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Regenerated {
+    /// As when a token is made.
+    expires_in_days: Option<Expiry>,
+}
+
+/// A new secret for a token, with a new end. Not a `POST`, because the answer to one is
+/// kept for retries and the secret must not be.
+pub(super) async fn regenerate(
+    State(pool): State<PgPool>,
+    Extension(sign_in): Extension<Arc<SignIn>>,
+    actor: Actor,
+    Path(id): Path<String>,
+    Body(new): Body<Regenerated>,
+) -> Result<Json<Value>, ApiError> {
+    // Otherwise a stolen token could get a secret that nobody else knows.
+    actor.require_session("Only a person who is signed in can regenerate a token")?;
+    let days = days(new.expires_in_days)?;
+    let (mut transaction, manager) = accounts::begin(&pool, &actor, sign_in.product).await?;
+    let token = find(&mut transaction, &actor.organisation_id, &id).await?;
+    check_may_change(&mut transaction, &actor, &manager, &token).await?;
+    if token.kind == ActorKind::Service {
+        if token.works_here {
+            manager.require_manage()?;
+        }
+        if let Some(key) = &token.workspace {
+            let workspace = workspaces::find(&mut transaction, &actor, key).await?;
+            workspaces::check_open(&workspace)?;
+        }
+    } else if token.person != actor.person_key {
+        // Whoever has the secret can act as that person.
+        return Err(ApiError::forbidden(
+            "not_your_token",
+            "Only the person that this token acts as can regenerate it",
+            "Ask them, or revoke the token",
+        ));
+    }
+    // An expired token gave up its name and its place in the limit.
+    if store::is_name_taken(
+        &mut transaction,
+        &actor.organisation_id,
+        token.person.as_deref(),
+        &token.name,
+        token.workspace_id.as_deref(),
+        Some(&id),
+    )
+    .await?
+    {
+        return Err(name_taken(&token.name));
+    }
+    let had_expired = token.expires_at.is_some_and(|at| at <= Utc::now());
+    let secret = auth::replace_secret(&mut transaction, &id, days).await?;
+    if had_expired {
+        limits::refuse_over(&mut transaction, &limits::TOKENS, &[&actor.organisation_id]).await?;
+    }
+    let token = find(&mut transaction, &actor.organisation_id, &id).await?;
+    let details = json!({
+        "name": token.name,
+        "person": token.person,
+        "expires_at": token.expires_at,
+    });
+    audit::record(&mut transaction, &actor, "token.regenerated", &id, details).await?;
+    transaction.commit().await?;
+    Ok(Json(json!({ "secret": secret, "token": token })))
 }
 
 /// For the server of a product, which keeps a copy of them.

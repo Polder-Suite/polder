@@ -105,8 +105,10 @@ Calls on Polder Hub:
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
 | `GET /v1/account/deletion` | What deleting your account would do: `{ "organisations": [{ "name", "deleted", "needs_admin" }] }`. Needs a browser session. |
 | `POST /v1/account/delete` | Deletes your account. `{ "delete_organisations": [names] }` names those that the call above says are `deleted`; otherwise `deletion_changed`. `last_account` when one needs an admin first. Answers 204 and ends the session. Needs a browser session. |
-| `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets, with the `products` you can make one for and your `service_workspaces` |
+| `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets, with those `revoked` in the last 30 days, the `products` you can make one for and your `service_workspaces` |
 | `PUT /v1/tokens` | Makes a token and returns its secret once. Takes `name`, `kind`, `products` (an id with its permissions for each, `hub` included), `expires_in_days` and for a service `workspace`. Works only in a browser session |
+| `PATCH /v1/tokens/{id}` | Renames a token to `name`. For whoever can revoke it, in a browser session. The products follow at their next copy |
+| `PUT /v1/tokens/{id}/secret` | Gives a token a new secret, returned once, and ends the old one: at once in Hub and in the products at their next copy. Takes `expires_in_days`, counted from now. Only for the person that it acts as (`not_your_token` otherwise), and for a token of a service for whoever can make it. Works only in a browser session |
 | `DELETE /v1/tokens/{id}` | Revokes a token, at once in Hub and in the products at their next copy |
 | `GET /v1/suite/tokens/{product}` | For products, with `SUITE_SECRET`: the tokens that work on that product, with their hashes and never their secrets |
 | `PUT /v1/suite/tokens/{product}/used` | For products, with `SUITE_SECRET`: when their copies were last used |

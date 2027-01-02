@@ -315,3 +315,101 @@ async fn full_limits_still_take_tokens_away(pool: PgPool) {
     let refused = noor.send(&hub, "PUT", "/v1/tokens", body("three")).await;
     assert_code(&refused, "limit_reached");
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_new_secret_and_name_replace_the_old_ones_everywhere(pool: PgPool) {
+    let World {
+        hub,
+        work,
+        noor,
+        eva,
+        ..
+    } = world(&pool).await;
+    let body = |name: &str| json!({ "name": name, "kind": "person", "products": { "work": ["people:read"] } });
+    let (old, token) = make(&eva, &hub, body("script")).await;
+    make(&eva, &hub, body("other")).await;
+    copy(&work, &WORK, &hub).await;
+    let path = format!("/v1/tokens/{}", token["id"].as_str().unwrap());
+    let secret_path = format!("{path}/secret");
+
+    let refused = eva
+        .send(&hub, "PATCH", &path, json!({ "name": "other" }))
+        .await;
+    assert_code(&refused, "name_taken");
+    let renamed = eva
+        .ok(&hub, "PATCH", &path, json!({ "name": "deploy" }))
+        .await;
+    assert_eq!(renamed["name"], "deploy");
+
+    // An admin can rename it, but must not get a secret that acts as someone else.
+    noor.ok(&hub, "PATCH", &path, json!({ "name": "deploy script" }))
+        .await;
+    let refused = noor.send(&hub, "PUT", &secret_path, json!({})).await;
+    assert_code(&refused, "not_your_token");
+
+    let made = eva
+        .ok(&hub, "PUT", &secret_path, json!({ "expires_in_days": 7 }))
+        .await;
+    let new = made["secret"].as_str().unwrap();
+    assert_ne!(new, old);
+    assert_eq!(made["token"]["id"], token["id"]);
+    assert_ne!(made["token"]["expires_at"], token["expires_at"]);
+    copy(&work, &WORK, &hub).await;
+    assert!(!works(&work, &old).await);
+    assert!(works(&work, new).await);
+    assert_eq!(
+        work.text("SELECT name FROM tokens WHERE from_hub AND name LIKE 'deploy%'")
+            .await,
+        "deploy script"
+    );
+
+    // A token cannot do either, whatever it may do.
+    let all = json!({ "name": "all", "kind": "person",
+        "products": { "hub": ["accounts:write"] } });
+    let (at_hub, _) = make(&noor, &hub, all).await;
+    let answer = hub.call("PUT", &secret_path, &at_hub, json!({})).await;
+    assert_code(&answer, "session_required");
+    let renaming = json!({ "name": "mine" });
+    let answer = hub.call("PATCH", &path, &at_hub, renaming).await;
+    assert_code(&answer, "session_required");
+
+    // An expired one comes back only when it fits in the limit.
+    hub.sql("UPDATE tokens SET expires_at = now() - interval '1 day' WHERE name = 'deploy script'")
+        .await;
+    polder_testing::limit(&hub.pool, &polder_hub::PRODUCT, "tokens", 1).await;
+    let refused = eva.send(&hub, "PUT", &secret_path, json!({})).await;
+    assert_code(&refused, "limit_reached");
+}
+
+#[sqlx::test(migrations = false)]
+async fn revoked_tokens_are_listed_for_30_days(pool: PgPool) {
+    let World { hub, noor, eva, .. } = world(&pool).await;
+    let body = json!({ "name": "script", "kind": "person",
+        "products": { "work": ["people:read"] } });
+    let (_, token) = make(&noor, &hub, body).await;
+    revoke(&noor, &hub, &token).await;
+    let listed = noor.get(&hub, "/v1/tokens").await;
+    assert_eq!(listed["items"], json!([]));
+    assert_eq!(listed["revoked"][0]["name"], "script");
+    assert_eq!(
+        listed["revoked"][0]["products"]["work"],
+        json!(["people:read"])
+    );
+    assert!(listed["revoked"][0]["revoked_at"].is_string(), "{listed}");
+    // Nobody sees more of the revoked ones than of the others.
+    assert_eq!(eva.get(&hub, "/v1/tokens").await["revoked"], json!([]));
+    // It cannot come back.
+    let path = format!("/v1/tokens/{}", token["id"].as_str().unwrap());
+    let refused = noor
+        .send(&hub, "PATCH", &path, json!({ "name": "again" }))
+        .await;
+    assert_code(&refused, "not_found");
+    let refused = noor
+        .send(&hub, "PUT", &format!("{path}/secret"), json!({}))
+        .await;
+    assert_code(&refused, "not_found");
+
+    hub.sql("UPDATE tokens SET revoked_at = now() - interval '31 days' WHERE name = 'script'")
+        .await;
+    assert_eq!(noor.get(&hub, "/v1/tokens").await["revoked"], json!([]));
+}

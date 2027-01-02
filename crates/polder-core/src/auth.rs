@@ -279,6 +279,26 @@ pub async fn create_api_token(
     insert(connection, new, false, days, Some(made_by)).await
 }
 
+/// A new secret for a token, which keeps its id. The old one stops working. Without `days`
+/// it never expires.
+pub async fn replace_secret(
+    connection: &mut PgConnection,
+    id: &str,
+    days: Option<i32>,
+) -> Result<String, sqlx::Error> {
+    let token = new_secret()?;
+    sqlx::query(
+        "UPDATE tokens SET hash = $2, expires_at = now() + make_interval(days => $3)
+         WHERE id = $1 AND NOT is_session AND revoked_at IS NULL",
+    )
+    .bind(id)
+    .bind(hash(&token))
+    .bind(days)
+    .execute(connection)
+    .await?;
+    Ok(token)
+}
+
 /// Returns the id and the secret for the cookie.
 pub(crate) async fn create_session(
     connection: &mut PgConnection,

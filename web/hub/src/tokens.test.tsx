@@ -24,8 +24,8 @@ const token = (name: string, more: Partial<Token> = {}): Token => ({
   workspace: null,
   ...more,
 });
-const listed = (items: Token[], workspaces: string[] = []) => ({
-  body: { items, next_cursor: null, products: PRODUCTS, service_workspaces: workspaces },
+const listed = (items: Token[], workspaces: string[] = [], revoked: Token[] = []) => ({
+  body: { items, revoked, next_cursor: null, products: PRODUCTS, service_workspaces: workspaces },
 });
 
 function show(
@@ -178,5 +178,56 @@ describe('API tokens page', () => {
     await user.click(screen.getByRole('button', { name: 'Revoke token' }));
     await screen.findByText('There are no tokens yet');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('renames a token', async () => {
+    const user = userEvent.setup();
+    let tokens = [token('script')];
+    const calls = show(() => tokens, {
+      'PATCH /v1/tokens/tok_script': () => {
+        tokens = [token('deploy', { id: 'tok_script' })];
+        return { body: tokens[0] };
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Rename script' }));
+    await user.clear(screen.getByLabelText('Name'));
+    await user.type(screen.getByLabelText('Name'), 'deploy{Enter}');
+    await screen.findByRole('rowheader', { name: 'deploy' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.find((call) => call.method === 'PATCH')!.body).toEqual({ name: 'deploy' });
+  });
+
+  it('regenerates your own token, and shows the new secret once', async () => {
+    const user = userEvent.setup();
+    const mine = token('script', { person: TEST_SESSION.person.key });
+    const calls = show(() => [mine, token('theirs', { person: 'someone-else' })], {
+      'PUT /v1/tokens/tok_script/secret': { body: { secret: 'polder_new', token: mine } },
+    });
+    await screen.findByRole('button', { name: 'Regenerate script' });
+    // A new secret would act as someone else.
+    expect(screen.queryByRole('button', { name: 'Regenerate theirs' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Regenerate script' }));
+    expect(calls.some((call) => call.method === 'PUT')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Regenerate token' }));
+    expect((await screen.findByLabelText<HTMLInputElement>('Token')).value).toBe('polder_new');
+    expect(calls.find((call) => call.method === 'PUT')!.body).toEqual({ expires_in_days: 90 });
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByDisplayValue('polder_new')).toBeNull();
+  });
+
+  it('lists revoked tokens apart, without actions', async () => {
+    mockApi({
+      'GET /v1/workspaces': { body: { items: [], next_cursor: null } },
+      'GET /v1/tokens': listed([], [], [token('old', { revoked_at: '2026-02-08T12:00:00Z' })]),
+    });
+    render(
+      <WithWorkspaces session={TEST_SESSION}>
+        <TokensPage />
+      </WithWorkspaces>,
+    );
+    await screen.findByRole('table', { name: 'Revoked' });
+    screen.getByRole('rowheader', { name: 'old' });
+    screen.getByText('There are no active tokens');
+    expect(screen.queryByRole('button', { name: /old/ })).toBeNull();
   });
 });

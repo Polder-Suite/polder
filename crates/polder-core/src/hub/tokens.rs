@@ -200,8 +200,8 @@ async fn copy_one(
             is_session, expires_at, created_at, workspace_id, from_hub)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9, $10, true)
          ON CONFLICT (id) DO UPDATE
-         SET permissions = excluded.permissions, expires_at = excluded.expires_at,
-             revoked_at = NULL
+         SET name = excluded.name, hash = excluded.hash, permissions = excluded.permissions,
+             expires_at = excluded.expires_at, revoked_at = NULL
          RETURNING xmax = 0",
     )
     .bind(&token.id)

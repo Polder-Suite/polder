@@ -15,6 +15,7 @@ import {
 } from '@polder/ui';
 import { useEffect, useRef, useState } from 'react';
 import { NewTokenDialog } from './NewTokenDialog';
+import { RegenerateDialog, RenameDialog } from './TokenDialogs';
 
 export interface Token {
   id: string;
@@ -30,6 +31,8 @@ export interface Token {
   created_at: string;
   expires_at: string | null;
   last_used_at: string | null;
+  /** Only in `revoked`. */
+  revoked_at?: string | null;
   /** The key of the only workspace of a token of a service. */
   workspace: string | null;
 }
@@ -44,21 +47,25 @@ export interface Available {
 
 export interface Tokens {
   items: Token[];
+  /** Those revoked in the last 30 days. */
+  revoked: Token[];
   products: Available[];
   /** The keys of the workspaces that you can make a token of a service for. */
   service_workspaces: string[];
 }
 
-function actsAs(token: Token, workspaceName: (key: string) => string): string {
+export function actsAs(token: Token, workspaceName: (key: string) => string): string {
   if (token.kind === 'service') return token.workspace ? `Service in ${workspaceName(token.workspace)}` : 'Service';
   return token.kind === 'agent' ? `Agent for ${token.person_name}` : (token.person_name ?? '');
 }
 
 export function TokensPage() {
-  const { can } = useSession();
+  const { can, person } = useSession();
   const tokens = useData('/v1/tokens', (signal) => api.get<Tokens>('/v1/tokens', { signal }));
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<Token | null>(null);
+  const [renaming, setRenaming] = useState<Token | null>(null);
+  const [regenerating, setRegenerating] = useState<Token | null>(null);
   const revoked = useRef(false);
   // The button that opened the dialog is gone with its row, and the focus with it.
   useEffect(() => {
@@ -79,18 +86,39 @@ export function TokensPage() {
           : 'For your scripts, and for agents that act for you. One token can work on several products.'}
       </PageHeader>
       <Loaded data={tokens}>
-        {({ items, products }) =>
-          items.length === 0 ? (
-            <EmptyState title="There are no tokens yet">
-              A token lets a script or an agent use the API and MCP without signing in.
-            </EmptyState>
-          ) : (
-            <TokenTable tokens={items} products={products} onRevoke={setRevoking} />
-          )
-        }
+        {({ items, revoked: gone, products }) => (
+          <>
+            {items.length === 0 ? (
+              <EmptyState title={gone.length === 0 ? 'There are no tokens yet' : 'There are no active tokens'}>
+                A token lets a script or an agent use the API and MCP without signing in.
+              </EmptyState>
+            ) : (
+              <TokenTable
+                tokens={items}
+                products={products}
+                // Whoever has the secret can act as the person, so only they get a new one.
+                mayRegenerate={(token) => token.kind === 'service' || token.person === person.key}
+                onRename={setRenaming}
+                onRegenerate={setRegenerating}
+                onRevoke={setRevoking}
+              />
+            )}
+            {gone.length > 0 && <RevokedTable tokens={gone} products={products} />}
+          </>
+        )}
       </Loaded>
       {making && tokens.data && (
         <NewTokenDialog found={tokens.data} onClose={() => setMaking(false)} onChanged={() => void tokens.refetch()} />
+      )}
+      {renaming && (
+        <RenameDialog token={renaming} onClose={() => setRenaming(null)} onChanged={() => void tokens.refetch()} />
+      )}
+      {regenerating && (
+        <RegenerateDialog
+          token={regenerating}
+          onClose={() => setRegenerating(null)}
+          onChanged={() => void tokens.refetch()}
+        />
       )}
       {revoking && (
         <RevokeDialog
@@ -110,10 +138,16 @@ export function TokensPage() {
 function TokenTable({
   tokens,
   products,
+  mayRegenerate,
+  onRename,
+  onRegenerate,
   onRevoke,
 }: {
   tokens: Token[];
   products: Available[];
+  mayRegenerate: (token: Token) => boolean;
+  onRename: (token: Token) => void;
+  onRegenerate: (token: Token) => void;
   onRevoke: (token: Token) => void;
 }) {
   const { name } = useWorkspaces();
@@ -172,6 +206,14 @@ function TokenTable({
                     <Expiry at={token.expires_at} />
                   </td>
                   <td>
+                    <Button variant="quiet" onClick={() => onRename(token)}>
+                      Rename<span className="pl-hidden"> {token.name}</span>
+                    </Button>
+                    {mayRegenerate(token) && (
+                      <Button variant="quiet" onClick={() => onRegenerate(token)}>
+                        Regenerate<span className="pl-hidden"> {token.name}</span>
+                      </Button>
+                    )}
                     <Button variant="quiet" onClick={() => onRevoke(token)}>
                       Revoke<span className="pl-hidden"> {token.name}</span>
                     </Button>
@@ -183,6 +225,48 @@ function TokenTable({
         </div>
       )}
     </>
+  );
+}
+
+function RevokedTable({ tokens, products }: { tokens: Token[]; products: Available[] }) {
+  const { name } = useWorkspaces();
+  return (
+    <section aria-labelledby="revoked-tokens">
+      <h2 id="revoked-tokens">Revoked</h2>
+      <p className="pl-muted">These do not work anymore. Each is listed for 30 days.</p>
+      <div className="pl-scroll pl-compact">
+        <table className="pl-table pl-tokens" aria-labelledby="revoked-tokens">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Acts as</th>
+              <th scope="col">Works on</th>
+              <th scope="col">Last used</th>
+              <th scope="col">Revoked</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tokens.map((token) => (
+              <tr key={token.id}>
+                <th scope="row">{token.name}</th>
+                <td>{actsAs(token, name)}</td>
+                <td>
+                  <WorksOn token={token} products={products} />
+                </td>
+                <td>
+                  {token.last_used_at ? (
+                    <Time value={token.last_used_at} />
+                  ) : (
+                    <span className="pl-muted">Never used</span>
+                  )}
+                </td>
+                <td>{token.revoked_at && <Time value={token.revoked_at} />}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

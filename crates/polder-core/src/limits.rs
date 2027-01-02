@@ -89,11 +89,14 @@ impl Limit {
     }
 }
 
+/// Public, because Hub can bring an expired token back, which no trigger sees.
+pub const TOKENS: Limit = Limit::new("tokens", 100, "active tokens", "tokens")
+    .only("NOT t.is_session AND t.revoked_at IS NULL AND coalesce(t.expires_at > now(), true)");
+
 /// What every product has.
 const COMMON: &[Limit] = &[
     Limit::new("people", 200, "people on the list", "people").only("t.deleted_at IS NULL"),
-    Limit::new("tokens", 100, "active tokens", "tokens")
-        .only("NOT t.is_session AND t.revoked_at IS NULL AND coalesce(t.expires_at > now(), true)"),
+    TOKENS,
     // Signing in, and taking access away, always work.
     Limit::new("changes", 20_000, "changes a day", "audit_log")
         .only(

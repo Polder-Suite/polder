@@ -36,6 +36,8 @@ pub(super) struct Token {
     pub expires_at: Option<DateTime<Utc>>,
     /// In any product. Up to an hour too early.
     pub last_used_at: Option<DateTime<Utc>>,
+    /// Empty for a token that was not revoked.
+    pub revoked_at: Option<DateTime<Utc>>,
     /// The key of the only workspace of a token of a service.
     pub workspace: Option<String>,
     #[serde(skip)]
@@ -45,25 +47,29 @@ pub(super) struct Token {
 macro_rules! select_tokens {
     () => {
         "SELECT id, name, kind, person_key AS person, person_name, permissions, works_here,
-            made_by, created_at, expires_at, last_used_at, workspace_id,
-            (SELECT key FROM workspaces w WHERE w.id = api_tokens.workspace_id) AS workspace
-         FROM api_tokens"
+            made_by, created_at, expires_at, last_used_at, revoked_at, workspace_id,
+            (SELECT key FROM workspaces w WHERE w.id = t.workspace_id) AS workspace
+         FROM all_api_tokens t"
     };
 }
 
 /// Those that `actor` may see: all with `sees_all`, and else their own and those of the
-/// services of the workspaces in `managed`.
+/// services of the workspaces in `managed`. With `revoked`, those that were revoked in the
+/// last 30 days, and else those that were not.
 pub(super) async fn list(
     connection: &mut PgConnection,
     actor: &Actor,
     sees_all: bool,
     managed: &[String],
+    revoked: bool,
 ) -> Result<Vec<Token>, sqlx::Error> {
     let mut tokens: Vec<Token> = sqlx::query_as(concat!(
         select_tokens!(),
         " WHERE organisation_id = $1 AND ($2 OR id = $3 OR ($4 AND person_key = $5)
             OR (kind = 'service' AND workspace_id = ANY ($6)))
-         ORDER BY created_at DESC, id DESC"
+           AND CASE WHEN $7 THEN revoked_at > now() - interval '30 days'
+                    ELSE revoked_at IS NULL END
+         ORDER BY revoked_at DESC, created_at DESC, id DESC"
     ))
     .bind(&actor.organisation_id)
     .bind(sees_all)
@@ -71,6 +77,7 @@ pub(super) async fn list(
     .bind(actor.is_session)
     .bind(&actor.person_key)
     .bind(managed)
+    .bind(revoked)
     .fetch_all(&mut *connection)
     .await?;
     add_products(connection, &mut tokens).await?;
@@ -84,7 +91,7 @@ pub(super) async fn find(
 ) -> Result<Option<Token>, sqlx::Error> {
     let token: Option<Token> = sqlx::query_as(concat!(
         select_tokens!(),
-        " WHERE organisation_id = $1 AND id = $2"
+        " WHERE organisation_id = $1 AND id = $2 AND revoked_at IS NULL"
     ))
     .bind(organisation_id)
     .bind(id)
@@ -161,23 +168,26 @@ pub(super) async fn administers(
     .await
 }
 
+/// `except` is the id of the token that gets the name.
 pub(super) async fn is_name_taken(
     connection: &mut PgConnection,
     organisation_id: &str,
     person_key: Option<&str>,
     name: &str,
     workspace_id: Option<&str>,
+    except: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM api_tokens
          WHERE organisation_id = $1 AND person_key IS NOT DISTINCT FROM $2 AND name = $3
-           AND workspace_id IS NOT DISTINCT FROM $4
+           AND workspace_id IS NOT DISTINCT FROM $4 AND id IS DISTINCT FROM $5
            AND (expires_at IS NULL OR expires_at > now()))",
     )
     .bind(organisation_id)
     .bind(person_key)
     .bind(name)
     .bind(workspace_id)
+    .bind(except)
     .fetch_one(connection)
     .await
 }
@@ -204,6 +214,19 @@ pub(super) async fn save_products(
         .execute(&mut *connection)
         .await?;
     }
+    Ok(())
+}
+
+pub(super) async fn rename(
+    connection: &mut PgConnection,
+    id: &str,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tokens SET name = $2 WHERE id = $1 AND revoked_at IS NULL")
+        .bind(id)
+        .bind(name)
+        .execute(connection)
+        .await?;
     Ok(())
 }
 
