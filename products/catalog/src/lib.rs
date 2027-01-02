@@ -1,19 +1,16 @@
 //! Polder Catalog.
 
-mod changes;
+mod domain;
 mod erasure;
-mod items;
+mod features;
 mod limits;
-mod page;
-mod relations;
-mod services;
-mod sources;
-mod teams;
+mod shared;
 mod tools;
 
 use std::sync::Arc;
 
 use axum::Router;
+use features::{changes, items, relations, services, sources, teams};
 use polder_core::{
     server::{self, Product},
     sign_in::SignIn,

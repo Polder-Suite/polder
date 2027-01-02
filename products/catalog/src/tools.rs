@@ -1,4 +1,4 @@
-//! The MCP tools of all features. They use the same functions and permissions as the API.
+//! The MCP tools of every feature together. Each one is in the file of its use case.
 
 use polder_core::{
     auth::Actor,
@@ -6,29 +6,19 @@ use polder_core::{
     mcp::{Tool, ToolServer},
     workspaces,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 
-use crate::{changes, items, relations, services};
+use crate::features::{
+    changes::list_changes,
+    items::{list_items, save_item},
+    relations::get_impact,
+    services::{list_services, save_service},
+};
 
 #[derive(Clone)]
-pub struct Tools {
+pub(crate) struct Tools {
     pub pool: PgPool,
-}
-
-/// An argument that is text.
-pub fn text(description: &str) -> Value {
-    json!({ "type": "string", "description": description })
-}
-
-/// The argument `workspace` of a tool that finds something.
-pub fn in_workspace() -> Value {
-    text("The key of a workspace. Leave it out for all of them.")
-}
-
-/// The argument `workspace` of a tool that saves something.
-pub fn new_in_workspace() -> Value {
-    text("The key of a workspace. Needed for something new when there is more than one.")
 }
 
 impl ToolServer for Tools {
@@ -45,12 +35,12 @@ impl ToolServer for Tools {
 
     fn tools(&self) -> Vec<Tool> {
         vec![
-            services::tools::find_service(),
-            relations::tools::what_breaks_if(),
-            changes::tools::recent_changes(),
-            services::tools::register_service(),
-            items::tools::find_item(),
-            items::tools::register_item(),
+            list_services::tool(),
+            get_impact::tool(),
+            list_changes::tool(),
+            save_service::tool(),
+            list_items::tool(),
+            save_item::tool(),
             workspaces::tool(),
         ]
     }
@@ -58,12 +48,12 @@ impl ToolServer for Tools {
     async fn call(&self, actor: &Actor, tool: &str, arguments: Value) -> Result<Value, ApiError> {
         let pool = &self.pool;
         match tool {
-            "find_service" => services::tools::find(pool, actor, arguments).await,
-            "what_breaks_if" => relations::tools::impact(pool, actor, arguments).await,
-            "recent_changes" => changes::tools::find(pool, actor, arguments).await,
-            "register_service" => services::tools::register(pool, actor, arguments).await,
-            "find_item" => items::tools::find(pool, actor, arguments).await,
-            "register_item" => items::tools::register(pool, actor, arguments).await,
+            "find_service" => list_services::call(pool, actor, arguments).await,
+            "what_breaks_if" => get_impact::call(pool, actor, arguments).await,
+            "recent_changes" => list_changes::call(pool, actor, arguments).await,
+            "register_service" => save_service::call(pool, actor, arguments).await,
+            "find_item" => list_items::call(pool, actor, arguments).await,
+            "register_item" => save_item::call(pool, actor, arguments).await,
             "list_workspaces" => workspaces::tool_answer(pool, actor).await,
             _ => Err(ApiError::not_found("Unknown tool", "Use tools/list")),
         }
