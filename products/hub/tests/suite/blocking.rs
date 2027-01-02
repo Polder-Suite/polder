@@ -229,3 +229,38 @@ async fn blocking_someone_ends_the_links_that_they_made(pool: PgPool) {
     let answer = Browser::default().join(&hub, &other, "tom").await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_very_long_list_still_blocks_someone(pool: PgPool) {
+    let (_hub, work, _, eva) = world(&pool).await;
+    let subject = work
+        .text("SELECT l.subject FROM linked_people l JOIN people p ON p.id = l.person_id WHERE p.key = 'eva'")
+        .await;
+    let person = |subject: &str, blocked: bool| {
+        json!({
+            "subject": subject, "key": subject, "name": "n".repeat(100),
+            "organisation_id": "org_other", "blocked": blocked,
+        })
+    };
+    let mut people: Vec<Value> = (0..30_000)
+        .map(|number| person(&format!("per_{number}"), false))
+        .collect();
+    people.push(person(&subject, true));
+    let list = json!({ "people": people });
+    assert!(list.to_string().len() > 5 * 1024 * 1024);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stub_url = format!("http://{}", listener.local_addr().unwrap());
+    let stub = axum::Router::new().route(
+        "/v1/suite/people",
+        axum::routing::get(|| async { axum::Json(list) }),
+    );
+    let task = tokio::spawn(async move {
+        axum::serve(listener, stub).await.unwrap();
+    });
+    assert!(eva.is_in(&work).await);
+    let blocked = hub::check_people(&work.pool, &WORK, &stub_url, &secret()).await;
+    task.abort();
+    assert_eq!(blocked.unwrap(), 1);
+    assert!(!eva.is_in(&work).await);
+}

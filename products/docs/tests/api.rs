@@ -807,7 +807,15 @@ async fn runbooks_are_found_by_service(pool: PgPool) {
     assert_eq!(all(&rest, "title"), ["One"]);
     let none = api.get("/v1/runbooks?service=unknown").await.body;
     assert_eq!(none["items"], json!([]));
-    for path in ["/v1/runbooks", "/v1/runbooks?service=Not%20A%20Key"] {
+    let pages = api.get("/v1/pages?service=checkout-api").await.body;
+    assert_eq!(all(&pages, "title"), ["Four", "Two", "One"]);
+    for path in [
+        "/v1/runbooks",
+        "/v1/runbooks?service=Not%20A%20Key",
+        "/v1/pages?service=Not%20A%20Key",
+        "/v1/pages?service=a%00b",
+        "/v1/pages?service=",
+    ] {
         assert_eq!(api.get(path).await.status, StatusCode::BAD_REQUEST);
     }
 }

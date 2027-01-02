@@ -236,7 +236,7 @@ GET /v1/workspaces
 ```
 
 - **A workspace has a `key`** like that of a service, which is unique in the organisation and never changes, and a `name`. The list is in order of name, with the archived ones in it.
-- **Organisation admins make, archive and restore workspaces,** and whoever makes one is its admin. They and the admins of a workspace rename it, manage its members and make it private or open; a workspace admin only in a browser session. Agents and services can do none of this. The last one that is not archived cannot be archived: `last_workspace`.
+- **Organisation admins make, archive and restore workspaces,** and whoever makes one is its admin. They and the admins of a workspace rename it, manage its members and make it private or open; a workspace admin only in a browser session. Agents and services can do none of this. The last one that is not archived cannot be archived: `last_workspace`. An organisation has at most 500, with the archived ones: `too_many_workspaces`.
 - **A product keeps a copy** and never waits for Hub. It copies when someone signs in through Hub, every two minutes, and on `POST /v1/hub/refresh`, which only works with the session of a person (`session_required` otherwise). The answer is `{ "refreshed": true }`, or `false` when Hub did not answer within 3 seconds, with the `theme` of the person when they chose one. A copy that is still running goes on. A failed or empty answer changes nothing.
 - **Workspaces are matched by their id in Hub,** never by key or name. Before a product heard from Hub, an organisation has a local `general`, which becomes the oldest workspace of Hub with all that is in it. A local workspace that is in the way of a key of Hub gets `-2` behind its key.
 

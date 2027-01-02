@@ -120,6 +120,28 @@ async fn only_hub_makes_and_changes_workspaces(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn an_organisation_has_a_limited_number_of_workspaces(pool: PgPool) {
+    let (hub, _work, noor) = world(&pool).await;
+    // With the one that is there, one fewer than the most.
+    sqlx::query(
+        "INSERT INTO workspaces (id, organisation_id, key, name)
+         SELECT 'wsk_' || n, w.organisation_id, 'w-' || n, 'W' || n
+         FROM workspaces w, generate_series(1, 498) AS n",
+    )
+    .execute(&hub.pool)
+    .await
+    .unwrap();
+    save(&noor, &hub, "last", "Last").await;
+    let body = json!({ "name": "More" });
+    let refused = noor.send(&hub, "PUT", "/v1/workspaces/more", body).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_code(&refused, "too_many_workspaces");
+    // Those that are there can still change.
+    let renamed = save(&noor, &hub, "last", "Renamed").await;
+    assert_eq!(renamed["name"], "Renamed");
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_product_copies_them_and_never_waits_for_hub(pool: PgPool) {
     let (mut hub, work, noor) = world(&pool).await;
     // Signing in copied it, and what was here is now the one of Hub.

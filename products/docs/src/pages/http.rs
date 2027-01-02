@@ -386,6 +386,8 @@ pub(super) struct Filter {
 async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<List<Summary>, ApiError> {
     actor.require("pages:read")?;
     let limit = limit_of(filter.limit);
+    let service = filter.service.as_deref();
+    let service = service.map(|key| Key::parse("service", key)).transpose()?;
     let mut connection = pool.acquire().await?;
     let asked = filter.workspace.as_deref();
     let workspace_id = workspaces::filter(&mut connection, actor, asked).await?;
@@ -396,7 +398,7 @@ async fn find(pool: &PgPool, actor: &Actor, filter: Filter) -> Result<List<Summa
         workspace_id,
         collection: filter.collection,
         kind: filter.kind,
-        service: filter.service,
+        service: service.map(Key::into_string),
         archived: filter.archived.unwrap_or(false),
         before: cursor(filter.cursor.as_deref())?,
         limit: limit + 1,
@@ -428,10 +430,9 @@ pub(super) async fn find_runbooks(
     query: RunbookQuery,
 ) -> Result<List<Summary>, ApiError> {
     actor.require("pages:read")?;
-    let service = Key::parse("service", &query.service)?;
     let filter = Filter {
         kind: Some(Kind::Runbook),
-        service: Some(service.into_string()),
+        service: Some(query.service),
         workspace: query.workspace,
         limit: query.limit,
         cursor: query.cursor,

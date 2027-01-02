@@ -19,8 +19,11 @@ use super::NAME;
 use crate::error::ApiError;
 
 const TIMEOUT: Duration = Duration::from_secs(8);
-/// Enough for a list of tens of thousands of people.
+/// More than any provider needs.
 const MOST_BYTES: usize = 4 * 1024 * 1024;
+/// Enough for hundreds of thousands of people. When Hub says more than this, nobody who is
+/// blocked there loses access here, so it is far more than an installation has.
+const MOST_BYTES_OF_HUB: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Failure {
@@ -113,12 +116,24 @@ impl Caller {
     }
 
     async fn send(&self, request: Request<Vec<u8>>) -> Result<Response<Vec<u8>>, Failure> {
+        self.send_for(request, MOST_BYTES).await
+    }
+
+    /// The answer has at most `most_bytes`.
+    async fn send_for(
+        &self,
+        request: Request<Vec<u8>>,
+        most_bytes: usize,
+    ) -> Result<Response<Vec<u8>>, Failure> {
         let url = Url::parse(&request.uri().to_string()).map_err(Failure::unexpected)?;
         self.check(&url)?;
         if let Some(local) = &self.local {
-            return tokio::time::timeout(TIMEOUT, hand_over(local.clone(), url, request))
-                .await
-                .map_err(|_| Failure::unexpected("it does not answer in time"))?;
+            return tokio::time::timeout(
+                TIMEOUT,
+                hand_over(local.clone(), url, request, most_bytes),
+            )
+            .await
+            .map_err(|_| Failure::unexpected("it does not answer in time"))?;
         }
         let (parts, body) = request.into_parts();
         let mut answer = client()?
@@ -133,7 +148,7 @@ impl Caller {
         *response.headers_mut() = answer.headers().clone();
         while let Some(chunk) = answer.chunk().await.map_err(Failure::Unreachable)? {
             let body = response.body_mut();
-            if body.len() + chunk.len() > MOST_BYTES {
+            if body.len() + chunk.len() > most_bytes {
                 return Err(Failure::unexpected("the answer is too long"));
             }
             body.extend_from_slice(&chunk);
@@ -184,7 +199,7 @@ impl Caller {
             .header(header::CONTENT_TYPE, "application/json")
             .body(body)
             .map_err(Failure::unexpected)?;
-        let answer = self.send(request).await?;
+        let answer = self.send_for(request, MOST_BYTES_OF_HUB).await?;
         match answer.status() {
             status if status.is_success() => Ok(answer),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Failure::Refused),
@@ -198,6 +213,7 @@ async fn hand_over(
     router: Router,
     url: Url,
     request: Request<Vec<u8>>,
+    most_bytes: usize,
 ) -> Result<Response<Vec<u8>>, Failure> {
     let (mut parts, body) = request.into_parts();
     let path =
@@ -206,7 +222,7 @@ async fn hand_over(
     let request = Request::from_parts(parts, Body::from(body));
     let Ok(answer) = router.oneshot(request).await;
     let (parts, body) = answer.into_parts();
-    let body = to_bytes(body, MOST_BYTES)
+    let body = to_bytes(body, most_bytes)
         .await
         .map_err(|_| Failure::unexpected("the answer is too long"))?;
     Ok(Response::from_parts(parts, body.into()))

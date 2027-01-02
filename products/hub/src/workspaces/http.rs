@@ -18,6 +18,10 @@ use sqlx::{PgConnection, PgPool};
 use super::{domain::Details, manage, store};
 use crate::roles::Role;
 
+/// In one organisation, with the archived ones. Every product copies all workspaces of all
+/// organisations, so one organisation must not be able to make that too much.
+const MOST_WORKSPACES: i64 = 500;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NewWorkspace {
@@ -36,6 +40,13 @@ pub(super) async fn save(
     let key = Key::parse("workspace", &key)?;
     let details = Details::parse(&new.name, new.private)?;
     let (mut transaction, workspace) = manage::begin_saving(&pool, &sign_in, &actor, &key).await?;
+    if store::is_one_too_many(&mut transaction, &workspace, MOST_WORKSPACES).await? {
+        return Err(ApiError::conflict(
+            "too_many_workspaces",
+            format!("An organisation has at most {MOST_WORKSPACES} workspaces"),
+            "Use one that is there, or restore an archived one",
+        ));
+    }
     if store::save(&mut transaction, &workspace, &details).await? {
         // Whoever makes a workspace is its admin.
         store::add_first_admin(&mut transaction, &workspace, actor.person()?).await?;

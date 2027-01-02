@@ -936,6 +936,36 @@ async fn an_event_of_a_service_goes_to_the_workspace_of_its_token(pool: PgPool) 
     assert_eq!(workspace_of(&api, &kept).await, "ops");
 }
 
+/// Different letters of four bytes each, which Postgres cannot make smaller.
+fn long_text(length: usize, mut seed: u32) -> String {
+    (0..length)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            char::from_u32(0x20000 + (seed >> 16) % 0xA000).unwrap()
+        })
+        .collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_event_with_the_longest_service_and_key_is_an_alert(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let sent = json!({ "service": long_text(200, 1), "dedup_key": long_text(500, 2) });
+    let first = send_event(&api, &api.service, sent.clone()).await;
+    assert_eq!(first["result"], "created", "{first}");
+    let again = send_event(&api, &api.service, sent.clone()).await;
+    assert_eq!(again["result"], "merged", "{again}");
+    assert_eq!(again["alert_id"], first["alert_id"]);
+    let mut other = sent.clone();
+    other["dedup_key"] = json!(long_text(500, 3));
+    let other = send_event(&api, &api.service, other).await;
+    assert_eq!(other["result"], "created", "{other}");
+    let mut resolve = sent;
+    resolve["action"] = json!("resolve");
+    let resolved = send_event(&api, &api.service, resolve).await;
+    assert_eq!(resolved["result"], "resolved", "{resolved}");
+    assert_eq!(resolved["alert_id"], first["alert_id"]);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_person_says_which_workspace_an_event_is_for(pool: PgPool) {
     let api = two_workspaces(pool).await;

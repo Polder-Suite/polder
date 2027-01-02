@@ -29,6 +29,23 @@ pub(super) async fn is_workspace_admin(
     .await
 }
 
+/// Whether this workspace is new, while the organisation already has `most` of them.
+pub(super) async fn is_one_too_many(
+    connection: &mut PgConnection,
+    workspace: &Saveable<'_>,
+    most: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) >= $3 AND count(*) FILTER (WHERE key = $2) = 0
+         FROM workspaces WHERE organisation_id = $1",
+    )
+    .bind(workspace.organisation_id())
+    .bind(workspace.key())
+    .bind(most)
+    .fetch_one(connection)
+    .await
+}
+
 /// Makes a workspace, or changes one. Returns whether it is new.
 pub(super) async fn save(
     connection: &mut PgConnection,

@@ -334,8 +334,10 @@ pub(crate) async fn open_with_key(
     key: &DedupKey,
 ) -> Result<Option<HeldAlert>, sqlx::Error> {
     let found: Option<String> = sqlx::query_scalar(
+        // The index has the hash of the key.
         "SELECT id FROM alerts WHERE organisation_id = $1 AND workspace_id = $2
-           AND service = $3 AND dedup_key = $4 AND status <> 'resolved'
+           AND service = $3 AND md5(dedup_key) = md5($4) AND dedup_key = $4
+           AND status <> 'resolved'
          FOR UPDATE",
     )
     .bind(&actor.organisation_id)
