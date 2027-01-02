@@ -164,6 +164,18 @@ a {
 .nav a.btn.main {
   color: var(--onact);
 }
+.nav .gh {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  margin-inline: -10px;
+}
+.nav .gh svg {
+  width: 24px;
+}
 /* The headline, the products and the screens coming up from below, with room around each. */
 .hero {
   display: flex;
@@ -294,20 +306,37 @@ a {
   .nav {
     gap: 18px;
   }
-  .nav .opt {
+  /* Only the logo and the ways in fit. */
+  .nav a:not(.logo, .in, .btn) {
     display: none;
   }
-  /* With sign-up, only the logo and the two ways in fit. */
-  .nav:has(.btn:not([hidden])) {
+  .nav {
     flex-wrap: wrap;
   }
-  .nav:has(.btn:not([hidden])) a:not(.logo, [data-hub]) {
-    display: none;
+  .nav a {
+    white-space: nowrap;
   }
   .nav a.btn {
     min-height: 44px;
     padding-inline: 12px;
     font-size: 15px;
+  }
+}
+
+/* The text below says that it is a beta too. */
+@media (max-width: 480px) {
+  .nav {
+    gap: 12px;
+  }
+  .nav .beta {
+    display: none;
+  }
+  .nav .logo {
+    gap: 8px;
+    font-size: 20px;
+  }
+  .nav .logo svg {
+    width: 32px;
   }
 }
 
@@ -363,6 +392,13 @@ a {
 .bar svg {
   width: 28px;
 }
+.bar .start,
+.bar .start:hover,
+.bar .start[aria-current] {
+  margin-left: 6px;
+  background: var(--act);
+  color: var(--onact);
+}
 .bar .home {
   position: relative;
   margin-right: 9px;
@@ -380,8 +416,8 @@ a {
     min-width: 44px;
     padding: 0 8px;
   }
-  .bar .page {
-    display: none;
+  .bar .start {
+    padding: 0 12px;
   }
   /* Only the name of where you are fits. The others keep theirs for screen readers. */
   .bar a:not([aria-current]) span {
@@ -392,11 +428,8 @@ a {
     clip-path: inset(50%);
   }
 }
-@media (max-width: 385px) {
-  .bar a {
-    min-width: 40px;
-    padding: 0 5px;
-  }
+/* On a phone there is room for the icons and the button, and no names. */
+@media (max-width: 520px) {
   .bar a[aria-current] span {
     position: absolute;
     width: 1px;
@@ -404,14 +437,33 @@ a {
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .bar a[aria-current] {
-    padding: 0 8px;
+}
+@media (max-width: 420px) {
+  .bar .home {
+    display: none;
+  }
+  .bar a:not(.start) {
+    min-width: 40px;
+    padding: 0 5px;
+  }
+  .bar .start {
+    padding: 0 10px;
+    font-size: 15px;
+  }
+}
+@media (max-width: 340px) {
+  .bar {
+    gap: 0;
+  }
+  .bar a:not(.start) {
+    min-width: 36px;
+    padding: 0 4px;
   }
 }
 /* Leaves room for the bar. */
 .pr,
 .pr article,
-#hosting,
+#get-started,
 #questions {
   scroll-margin-top: 28px;
 }
@@ -733,8 +785,15 @@ a {
   }
 }
 
+.intro {
+  padding-bottom: clamp(28px, 4vw, 48px);
+}
+.intro p {
+  margin-top: 16px;
+  font-size: 20px;
+  color: var(--mute);
+}
 .host {
-  padding: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
 }
@@ -744,16 +803,28 @@ a {
   gap: 18px;
   align-content: start;
 }
-.host .l {
+.host h3 {
+  font-size: clamp(24px, 2.6vw, 32px);
+  line-height: 1.15;
+}
+.host .hosted {
   padding-left: max(5vw, 16px, calc((100vw - 1240px) / 2));
   padding-right: clamp(16px, 4vw, 64px);
-  background: var(--soft);
-}
-.host .r {
-  padding-right: max(5vw, 16px, calc((100vw - 1240px) / 2));
-  padding-left: clamp(16px, 4vw, 64px);
   background: #0863eb;
   color: #fff;
+}
+.host .hosted .btn {
+  background: #fff;
+  border-color: #fff;
+  color: #0b0b45;
+}
+.host .own {
+  padding-right: max(5vw, 16px, calc((100vw - 1240px) / 2));
+  padding-left: clamp(16px, 4vw, 64px);
+  background: var(--soft);
+}
+.host .go {
+  justify-content: flex-start;
 }
 .host strong.p {
   font-size: clamp(44px, 6vw, 76px);
@@ -768,10 +839,7 @@ a {
 .host .fine {
   font-size: 15px;
 }
-.host .btn + .fine {
-  margin-top: 12px;
-}
-.host .r :focus-visible {
+.host .hosted :focus-visible {
   outline-color: #fff;
 }
 .big {
@@ -804,8 +872,8 @@ a {
   .host {
     grid-template-columns: minmax(0, 1fr);
   }
-  .host .l,
-  .host .r {
+  .host .hosted,
+  .host .own {
     padding-inline: max(5vw, 16px);
   }
 }

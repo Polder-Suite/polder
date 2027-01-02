@@ -102,11 +102,16 @@
         <span class="beta">Free beta</span>
       </a>
       <a href="#products">Products</a>
-      <a href="#hosting">Pricing</a>
-      <a class="opt" href="#questions">Questions</a>
-      <a class="gh" hidden>GitHub</a>
-      <a data-hub="/sign-in" hidden>Sign in</a>
-      <a class="btn main" data-hub="/sign-up" hidden>Sign up</a>
+      <a href="#get-started">Pricing</a>
+      <a class="gh" aria-label="GitHub" title="GitHub" hidden>
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path
+            d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+          />
+        </svg>
+      </a>
+      <a class="in" data-hub="/sign-in" hidden>Sign in</a>
+      <a class="btn main" href="#get-started">Get started</a>
     </header>
     <nav class="bar" id="bar" aria-label="On this page" inert>
       <a class="home" href="#top" aria-label="Polder Suite, back to the top">
@@ -136,8 +141,7 @@
         <svg viewBox="0 0 264 224" aria-hidden="true"><use href="#icon-docs" /></svg>
         <span>Docs</span>
       </a>
-      <a class="page" href="#hosting">Pricing</a>
-      <a class="page" href="#questions">Questions</a>
+      <a class="start" href="#get-started">Get started</a>
     </nav>
     <main id="top">
       <section class="band hero">
@@ -148,10 +152,8 @@
             or let us host it for you.
           </p>
           <div class="go">
-            <a class="btn main" data-hub="/sign-up" hidden>Sign up</a>
-            <a class="btn main" data-second href="#products">See what you get</a>
-            <a class="btn gh" hidden>Get it on GitHub</a>
-            <a class="btn alt" href="#hosting">See the prices</a>
+            <a class="btn main" href="#get-started">Get started</a>
+            <a class="btn" href="#products">See what you get</a>
           </div>
         </div>
         <nav class="ring" aria-label="Products">
@@ -550,37 +552,50 @@
         </div>
       </section>
 
-      <section class="host" id="hosting">
-        <div class="l">
-          <h2>Run it yourself</h2>
-          <strong class="p">Free</strong>
-          <ul>
-            <li>On-call, Catalog, Work and Docs, with every feature</li>
-            <li>As many people as you like</li>
-            <li>Your servers and your data</li>
-            <li>Open source, so you can read and change everything</li>
-          </ul>
-          <div id="railway" hidden>
-            <a class="btn">Deploy on Railway</a>
-            <p class="fine">Starts your own copy, with a database, in your Railway account. Railway charges you for what it uses.</p>
-          </div>
+      <section id="get-started">
+        <div class="band intro">
+          <h2>Get started</h2>
+          <p>Use the version we host, or run Polder yourself. It is the same software, and both are free.</p>
         </div>
-        <div class="r">
-          <h2>We host it for you</h2>
-          <strong class="p">
-            Free
-            <small>during the beta</small>
-          </strong>
-          <ul>
-            <li>On-call, Catalog, Work and Docs included</li>
-            <li>We handle updates</li>
-            <li>Hosted in Europe</li>
-            <li>Move to your own servers whenever you like</li>
-          </ul>
-          <p class="fine">
-            An early version: things can change or break, and we do not make backups yet. If we start charging, we tell you at least 30 days
-            before.
-          </p>
+        <div class="host">
+          <div class="hosted">
+            <h3>We host it for you</h3>
+            <strong class="p">
+              Free
+              <small>during the beta</small>
+            </strong>
+            <p>Sign up, name your organisation and invite your team. There is nothing to install.</p>
+            <div class="go">
+              <a class="btn" data-hub="/sign-up" hidden>Sign up for the free beta</a>
+            </div>
+            <ul>
+              <li>On-call, Catalog, Work and Docs included</li>
+              <li>We handle updates</li>
+              <li>Hosted in Europe</li>
+              <li>Move to your own servers whenever you like</li>
+            </ul>
+            <p class="fine">
+              An early version: things can change or break, and we do not make backups yet. If we start charging, we tell you at least 30
+              days before.
+            </p>
+          </div>
+          <div class="own">
+            <h3>Run it yourself</h3>
+            <strong class="p">Free</strong>
+            <p>Start one container next to a PostgreSQL database. Open its address, and it shows how to set up logging in.</p>
+            <div class="go">
+              <a class="btn main gh" data-path="#run-everything-in-one-container" hidden>Install with Docker</a>
+              <a class="btn gh" data-path="/tree/main/charts/polder-suite#readme" hidden>Install on Kubernetes</a>
+              <a class="btn" id="railway" hidden>Deploy on Railway</a>
+            </div>
+            <ul>
+              <li>On-call, Catalog, Work and Docs, with every feature</li>
+              <li>As many people as you like</li>
+              <li>Your servers and your data</li>
+              <li>Open source, so you can read and change everything</li>
+            </ul>
+            <p class="fine">Railway runs your own copy, with a database, in your account there, and charges you for what it uses.</p>
+          </div>
         </div>
       </section>
       <section class="big band">
@@ -641,9 +656,8 @@
           </p>
           <p>Good open source works the same way. Come and pick your field.</p>
           <div class="go" style="margin-top: 28px">
-            <a class="btn main" data-hub="/sign-up" hidden>Sign up</a>
-            <a class="btn main" data-second href="#products">Look at the products</a>
-            <a class="btn" href="#hosting">See the prices</a>
+            <a class="btn main" href="#get-started">Get started</a>
+            <a class="btn" href="#products">Look at the products</a>
           </div>
         </div>
       </section>
@@ -664,7 +678,7 @@
     <footer class="band">
       <b>Polder Suite</b>
       <a href="#products">Products</a>
-      <a href="#hosting">Pricing</a>
+      <a href="#get-started">Pricing</a>
       <a href="#questions">Questions</a>
       <a class="gh" hidden>GitHub</a>
       <a href="./privacy.html">Privacy</a>

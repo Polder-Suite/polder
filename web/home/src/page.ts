@@ -5,22 +5,21 @@ export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return found as T;
 }
 
-/** The GitHub links are hidden until there is an address. The first one takes the place of "See the prices". */
+/** The GitHub links are hidden until there is an address. `data-path` is a place within the repository. */
 export function showGitHubLinks(address: string) {
   if (!address) return;
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a.gh')) {
-    link.href = address;
+    link.href = address + (link.dataset.path ?? '');
     link.hidden = false;
   }
-  document.querySelector('.btn.alt')?.remove();
 }
 
 /** The button that starts your own copy is hidden until there is a template. */
 export function showRailwayLink(address: string) {
   if (!address) return;
-  const part = element('railway');
-  part.querySelector('a')?.setAttribute('href', address);
-  part.hidden = false;
+  const link = element<HTMLAnchorElement>('railway');
+  link.href = address;
+  link.hidden = false;
 }
 
 /** Sign-up and sign-in are hidden until there is an address of a Polder Hub. */
@@ -31,6 +30,4 @@ export function showHubLinks(address: string) {
     link.href = hub + link.dataset.hub;
     link.hidden = false;
   }
-  // Creating an organisation takes over as the first button.
-  for (const button of document.querySelectorAll('[data-second]')) button.classList.remove('main');
 }

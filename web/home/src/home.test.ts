@@ -19,15 +19,23 @@ test('every link on the page goes to a part that exists', () => {
 
 test('GitHub links stay hidden without an address', () => {
   showGitHubLinks('');
-  expect(screen.queryByRole('link', { name: /GitHub/ })).toBeNull();
-  expect(screen.getAllByRole('link', { name: 'See the prices' }).length).toBe(2);
+  expect(screen.queryByRole('link', { name: 'GitHub' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Install with Docker' })).toBeNull();
 });
 
-test('GitHub links appear with an address', () => {
+test('GitHub links appear with an address, and the ways to install go to their own part', () => {
   showGitHubLinks('https://git.example/polder');
-  const links = screen.getAllByRole('link', { name: /GitHub/ });
-  expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(3).fill('https://git.example/polder'));
-  expect(screen.getAllByRole('link', { name: 'See the prices' }).length).toBe(1);
+  const address = (name: string) => screen.getAllByRole('link', { name }).map((link) => link.getAttribute('href'));
+  expect(address('GitHub')).toEqual(Array(2).fill('https://git.example/polder'));
+  expect(address('Install with Docker')).toEqual(['https://git.example/polder#run-everything-in-one-container']);
+  expect(address('Install on Kubernetes')).toEqual(['https://git.example/polder/tree/main/charts/polder-suite#readme']);
+});
+
+test('the header, the bar and the top of the page all lead to getting started', () => {
+  for (const place of ['.nav', '#bar', '.hero']) {
+    const link = within(document.querySelector<HTMLElement>(place)!).getByText('Get started');
+    expect(link.getAttribute('href'), place).toBe('#get-started');
+  }
 });
 
 test('the Railway button shows only with a template', () => {
@@ -40,17 +48,14 @@ test('the Railway button shows only with a template', () => {
 
 test('sign-up stays hidden without a Hub', () => {
   showHubLinks('');
-  expect(screen.queryByRole('link', { name: 'Sign up' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Sign up/ })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();
-  expect(screen.getByRole('link', { name: 'See what you get' }).classList.contains('main')).toBe(true);
 });
 
 test('sign-up and sign-in go to the Hub', () => {
   showHubLinks('https://hub.example/');
-  const links = screen.getAllByRole('link', { name: 'Sign up' });
-  expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(3).fill('https://hub.example/sign-up'));
+  expect(screen.getByRole('link', { name: 'Sign up for the free beta' }).getAttribute('href')).toBe('https://hub.example/sign-up');
   expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('https://hub.example/sign-in');
-  expect(screen.getByRole('link', { name: 'See what you get' }).classList.contains('main')).toBe(false);
 });
 
 test('the products at the top are links to their own part of the page', () => {
@@ -110,8 +115,8 @@ test('the bar shows where you are, and hides at the top', async () => {
   expect(bar?.hasAttribute('inert')).toBe(false);
   scrollToPart('oncall');
   await vi.waitFor(() => expect(current()).toBe('On-call'));
-  scrollToPart('hosting');
-  await vi.waitFor(() => expect(current()).toBe('Pricing'));
+  scrollToPart('get-started');
+  await vi.waitFor(() => expect(current()).toBe('Get started'));
   scrollToPart('connect');
   await vi.waitFor(() => expect(current()).toBeUndefined());
 });
