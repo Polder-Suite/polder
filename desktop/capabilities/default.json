@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The bundled start page may read and set the server address.",
+  "windows": ["main"],
+  "permissions": ["allow-saved-server", "allow-open-server"]
+}
