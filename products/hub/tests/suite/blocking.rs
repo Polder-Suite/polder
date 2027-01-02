@@ -26,15 +26,21 @@ fn secret() -> SuiteSecret {
     SuiteSecret::new(SECRET).unwrap()
 }
 
+/// A token for the product `id`, which runs at `server`.
 pub(crate) async fn make_token(
     browser: &Browser,
+    hub: &Server,
     server: &Server,
+    id: &str,
     kind: &str,
     name: &str,
     permission: &str,
 ) -> String {
-    let body = json!({ "kind": kind, "name": name, "permissions": [permission] });
-    let answer = browser.ok(server, "PUT", "/v1/tokens", body).await;
+    let body = json!({ "kind": kind, "name": name, "products": { id: [permission] } });
+    let answer = match id {
+        "hub" => browser.ok(hub, "PUT", "/v1/tokens", body).await,
+        _ => browser.token(hub, server, body).await,
+    };
     answer["secret"].as_str().unwrap().to_owned()
 }
 
@@ -54,10 +60,30 @@ pub(crate) async fn token_status(server: &Server, path: &str, token: &str) -> St
 #[sqlx::test(migrations = false)]
 async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgPool) {
     let (hub, work, noor, eva) = world(&pool).await;
-    let eva_hub_token = make_token(&eva, &hub, "person", "Eva Hub", "products:use").await;
-    let eva_work_token = make_token(&eva, &work, "person", "Eva Work", "people:read").await;
-    let eva_agent_token = make_token(&eva, &work, "agent", "Eva Agent", "people:read").await;
-    let service_token = make_token(&noor, &work, "service", "CI", "people:read").await;
+    let eva_hub_token =
+        make_token(&eva, &hub, &hub, "hub", "person", "Eva Hub", "products:use").await;
+    let eva_work_token = make_token(
+        &eva,
+        &hub,
+        &work,
+        "work",
+        "person",
+        "Eva Work",
+        "people:read",
+    )
+    .await;
+    let eva_agent_token = make_token(
+        &eva,
+        &hub,
+        &work,
+        "work",
+        "agent",
+        "Eva Agent",
+        "people:read",
+    )
+    .await;
+    let service_token =
+        make_token(&noor, &hub, &work, "work", "service", "CI", "people:read").await;
 
     // An open invitation, which blocking must delete.
     let invitation = noor.invitation(&hub, "tom", "member").await;
@@ -74,7 +100,16 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
             .await,
         "cannot_block_self",
     );
-    let noor_hub_token = make_token(&noor, &hub, "person", "Noor Hub", "people:read").await;
+    let noor_hub_token = make_token(
+        &noor,
+        &hub,
+        &hub,
+        "hub",
+        "person",
+        "Noor Hub",
+        "people:read",
+    )
+    .await;
     let auth = format!("Bearer {noor_hub_token}");
     let by_token = send(
         &hub.router,
@@ -174,8 +209,17 @@ async fn blocking_ends_hub_and_product_access_but_keeps_service_tokens(pool: PgP
 
 #[sqlx::test(migrations = false)]
 async fn an_unreachable_or_empty_hub_locks_nobody_out(pool: PgPool) {
-    let (_hub, work, _, eva) = world(&pool).await;
-    let eva_work_token = make_token(&eva, &work, "person", "Eva Work", "people:read").await;
+    let (hub, work, _, eva) = world(&pool).await;
+    let eva_work_token = make_token(
+        &eva,
+        &hub,
+        &work,
+        "work",
+        "person",
+        "Eva Work",
+        "people:read",
+    )
+    .await;
 
     // Unreachable Hub leaves sessions and tokens untouched.
     assert!(

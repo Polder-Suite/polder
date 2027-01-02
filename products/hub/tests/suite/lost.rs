@@ -38,8 +38,9 @@ async fn link(server: &Server, product: &polder_core::server::Product, key: &str
 #[sqlx::test(migrations = false)]
 async fn everything_but_signing_in_works_without_hub(pool: PgPool) {
     let (mut hub, work, noor, _) = world(&pool).await;
-    let new = json!({ "name": "x", "kind": "agent", "permissions": ["people:read"] });
-    let token = noor.ok(&work, "PUT", "/v1/tokens", new.clone()).await;
+    let new = json!({ "name": "x", "kind": "agent",
+        "products": { "work": ["people:read"] } });
+    let token = noor.token(&hub, &work, new).await;
     hub.stop().await;
 
     assert!(noor.is_in(&work).await);
@@ -48,9 +49,6 @@ async fn everything_but_signing_in_works_without_hub(pool: PgPool) {
     let token = token["secret"].as_str().unwrap();
     let answer = work.call("GET", "/v1/people", token, Value::Null).await;
     assert_eq!(answer.status, 200);
-    let mut other = new;
-    other["name"] = json!("y");
-    noor.ok(&work, "PUT", "/v1/tokens", other).await;
     noor.get(&work, "/v1/hub").await;
     for (method, path, body) in [
         ("POST", "/v1/hub/sign-in", json!({})),

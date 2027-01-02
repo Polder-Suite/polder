@@ -56,8 +56,9 @@ async fn a_role_that_is_taken_away_is_gone_at_the_next_copy_also_for_tokens(pool
     role(&noor, &hub, "eva", "admin").await;
     let answer = eva.sign_in(&work, &hub).await;
     assert_eq!(answer.body["session"]["role"], "admin", "{}", answer.body);
-    let new = json!({ "name": "script", "kind": "person", "permissions": ["accounts:write"] });
-    let token = eva.ok(&work, "PUT", "/v1/tokens", new).await;
+    let new = json!({ "name": "script", "kind": "person",
+        "products": { "work": ["accounts:write"] } });
+    let token = eva.token(&hub, &work, new).await;
     let token = token["secret"].as_str().unwrap();
     let session = work.call("GET", "/v1/session", token, Value::Null).await;
     assert_eq!(session.body["role"], "admin", "{}", session.body);

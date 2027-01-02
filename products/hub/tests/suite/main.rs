@@ -22,6 +22,7 @@ mod sign_in;
 mod site;
 mod terms;
 mod theme;
+mod tokens;
 mod upgrade;
 mod workspaces;
 mod world;

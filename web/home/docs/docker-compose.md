@@ -87,7 +87,7 @@ And add `caddy:` under `volumes` at the bottom. Ports 80 and 443 must be reachab
 The command line takes the product first:
 
 ```
-docker compose exec polder polder on-call token acme person noor all
+docker compose exec polder polder hub token acme person noor all
 docker compose exec polder polder hub sign-in noor
 ```
 

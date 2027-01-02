@@ -75,7 +75,7 @@ impl Manager {
     }
 
     /// Accounts, tokens of other people and tokens of services.
-    pub(crate) fn require_manage(&self) -> Result<(), ApiError> {
+    pub fn require_manage(&self) -> Result<(), ApiError> {
         if covers(&self.permissions, &Some(vec![MANAGE.to_owned()])) {
             Ok(())
         } else {

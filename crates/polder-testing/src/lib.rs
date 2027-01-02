@@ -602,9 +602,18 @@ pub async fn before_organisations(pool: &PgPool, product: &Product, last: i64, d
     sqlx::raw_sql(data).execute(pool).await.unwrap();
 }
 
-/// After the upgrade the token and the session from before still work, and what core
-/// had is under the new names.
+/// After the upgrade the session from before still works, and what core had is under the
+/// new names. The token from before does not, because tokens come from Hub now. It is
+/// turned on again, so that the caller can read with it.
 pub async fn assert_organisation_kept(product: &Product, api: &Api) {
+    let old = api
+        .send(OLD_TOKEN, "GET", "/v1/session", &[], Value::Null)
+        .await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED, "{}", old.body);
+    sqlx::query("UPDATE tokens SET revoked_at = NULL WHERE id = 'tok_old'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
     let token = api
         .send(OLD_TOKEN, "GET", "/v1/session", &[], Value::Null)
         .await;

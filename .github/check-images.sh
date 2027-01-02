@@ -144,6 +144,6 @@ for product in on-call catalog work docs; do
     --header 'Content-Type: application/json' --data '{}' "$address/$product/v1/hub/sign-in")
   grep -q "\"$public_url/authorize?" <<<"$started"
 done
-docker exec "$run-suite" polder on-call token acme service check events:write >/dev/null
+docker exec "$run-suite" polder hub token acme service check people:read >/dev/null
 stop_politely "$run-suite"
 echo "suite works"

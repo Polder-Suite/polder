@@ -336,6 +336,13 @@ impl Browser {
         session.status == StatusCode::OK
     }
 
+    /// Makes a token at Hub. The product copies it at once, as it does every two minutes.
+    pub async fn token(&self, hub: &Server, product: &Server, new: Value) -> Value {
+        let made = self.ok(hub, "PUT", "/v1/tokens", new).await;
+        self.ok(product, "POST", "/v1/hub/refresh", json!({})).await;
+        made
+    }
+
     pub async fn log_out(&self, server: &Server) {
         self.ok(server, "DELETE", "/v1/session", Value::Null).await;
     }

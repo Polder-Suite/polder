@@ -29,7 +29,7 @@ use crate::{
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
-    suite, theme, tokens, web, workspaces,
+    suite, theme, web, workspaces,
 };
 
 pub struct Product {
@@ -78,7 +78,7 @@ where
     base(pool, sign_in, api, hub::public_routes(), mcp)
 }
 
-/// People, sessions and tokens. `api` needs a session or a token, `public` checks
+/// People and sessions. `api` needs a session or a token, `public` checks
 /// for itself who asks, and `outside` is not under `/v1`.
 pub fn base(
     pool: PgPool,
@@ -92,7 +92,6 @@ pub fn base(
         .merge(people::routes())
         .merge(sign_in::routes())
         .merge(theme::routes())
-        .merge(tokens::routes())
         .merge(workspaces::routes())
         .route_layer(from_fn_with_state(pool.clone(), idempotency::replay))
         .route_layer(from_fn_with_state(
@@ -249,10 +248,7 @@ pub async fn background(
 pub fn is_command(arguments: &[&str]) -> bool {
     matches!(
         arguments,
-        ["token", _, _, _, _]
-            | ["token", _, _, _, _, "--workspace", _]
-            | ["sign-in", _]
-            | ["sign-in", _, _]
+        ["token", _, _, _, _] | ["sign-in", _] | ["sign-in", _, _]
     )
 }
 
@@ -271,16 +267,21 @@ pub async fn command(
     if !is_command(arguments) {
         bail!("{}", usage(product, program));
     }
+    if arguments.first() == Some(&"token") && !product.is_hub() {
+        bail!(
+            "API tokens are made in Polder Hub\n{}",
+            usage(product, program)
+        );
+    }
     database::create_if_missing(options).await?;
     database::migrate(pool, (product.migrations)()).await?;
     match arguments {
-        ["token", organisation, kind, name, permissions, rest @ ..] => {
+        ["token", organisation, kind, name, permissions] => {
             let asked = TokenCommand {
                 organisation,
                 kind,
                 name,
                 permissions,
-                workspace: rest.get(1).copied(),
             };
             make_token(product, program, pool, asked).await
         }
@@ -311,18 +312,21 @@ const LINK_MINUTES: i32 = 10;
 fn usage(product: &Product, program: &str) -> String {
     let mut usage = format!(
         "usage:
-  {command}                 start the server
-  {command} token <organisation> <kind> <name> <permissions> [--workspace <key>]
-      Makes a token, and the organisation if it is new.
+  {program}                 start the server"
+    );
+    if product.is_hub() {
+        usage.push_str(&format!(
+            "
+  {program} token <organisation> <kind> <name> <permissions>
+      Makes a token for Hub, and the organisation if it is new. Tokens for the
+      products are made on the API tokens page.
       kind          person, agent or service
       name          the key of a person, or a name for the service
       permissions   all, or some of these separated by commas:
-                    {permissions}
-      --workspace   the one workspace of a token of a service. Without it, the
-                    oldest one that is not archived",
-        command = program,
-        permissions = product.permissions.join(",")
-    );
+                    {}",
+            product.permissions.join(",")
+        ));
+    }
     let what = if product.is_hub() {
         "Prints a link for someone with all permissions and no linked GitHub account,
       to link one. It works once and within"
@@ -332,11 +336,10 @@ fn usage(product: &Product, program: &str) -> String {
     };
     usage.push_str(&format!(
         "
-  {command} sign-in <person> [organisation]
+  {program} sign-in <person> [organisation]
       {what} {LINK_MINUTES} minutes.
       person        the key of the person
-      organisation  its name, when the key is in several",
-        command = program
+      organisation  its name, when the key is in several"
     ));
     usage
 }
@@ -347,7 +350,6 @@ struct TokenCommand<'a> {
     kind: &'a str,
     name: &'a str,
     permissions: &'a str,
-    workspace: Option<&'a str>,
 }
 
 async fn make_token(
@@ -361,7 +363,6 @@ async fn make_token(
         kind,
         name,
         permissions,
-        workspace,
     } = asked;
     let kind = match kind {
         "person" => ActorKind::Person,
@@ -398,34 +399,13 @@ async fn make_token(
             bail!("{key} deleted their account. Use another key");
         }
     }
-    let in_workspace = kind == ActorKind::Service && !product.is_hub();
-    if workspace.is_some() && !in_workspace {
-        bail!("only a token of a service of a product has a workspace");
-    }
-    let workspace_id: Option<String> = if in_workspace {
-        let found: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM workspaces WHERE organisation_id = $1 AND archived_at IS NULL
-               AND ($2::text IS NULL OR key = $2)
-             ORDER BY created_at, id LIMIT 1",
-        )
-        .bind(&organisation_id)
-        .bind(workspace)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let Some(found) = found else {
-            bail!("there is no open workspace {}", workspace.unwrap_or("here"));
-        };
-        Some(found)
-    } else {
-        None
-    };
     let new = NewToken {
         organisation_id: &organisation_id,
         name,
         kind,
         person_key,
         permissions: &permissions,
-        workspace_id: workspace_id.as_deref(),
+        workspace_id: None,
     };
     let token = create_token(&mut transaction, new).await?;
     transaction.commit().await?;

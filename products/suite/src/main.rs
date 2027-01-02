@@ -20,7 +20,7 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-/// `token` or `sign-in` of one product. It needs no sign-in provider, unlike the
+/// `token` of Hub or `sign-in` of one product. It needs no sign-in provider, unlike the
 /// server.
 async fn command(
     id: &str,
@@ -64,8 +64,9 @@ fn usage() -> String {
     format!(
         "usage:
   polder-suite                          start every product
-  polder-suite <product> token <organisation> <kind> <name> <permissions>
-      Makes a token in one product. `all` gives every permission.
+  polder-suite hub token <organisation> <kind> <name> <permissions>
+      Makes a token for Hub. `all` gives every permission. Tokens for the products
+      are made on the API tokens page.
   polder-suite <product> sign-in <person> [organisation]
       Prints a sign-in link for one product.
   product is one of: {}",

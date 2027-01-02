@@ -9,6 +9,7 @@ export { useSession, type Session, type SessionValue } from './session';
 export { useProductUrl, type InstalledProduct } from './products';
 export { usePeople, suggestKey, KEY_PATTERN, type Person } from './people';
 export { browser, HUB, type Redirect } from './hub';
+export { TOKENS_PATH } from './TokensElsewhere';
 export { useLinkSecret } from './useLinkSecret';
 export {
   inWorkspace,

@@ -184,7 +184,7 @@ async fn find_actor(pool: &PgPool, secret: &str) -> Result<Actor, ApiError> {
             false AS is_session,
             coalesce(last_used_at > now() - interval '1 hour', false) AS is_use_noted
          FROM api_tokens
-         WHERE hash = $1 AND (expires_at IS NULL OR expires_at > now())",
+         WHERE hash = $1 AND works_here AND (expires_at IS NULL OR expires_at > now())",
     )
     .bind(hash(secret))
     .fetch_optional(pool)
@@ -270,7 +270,7 @@ pub async fn create_token(
 
 /// For a person who is signed in. Returns the id and the token. Without `days` it
 /// never expires.
-pub(crate) async fn create_api_token(
+pub async fn create_api_token(
     connection: &mut PgConnection,
     new: NewToken<'_>,
     days: Option<i32>,

@@ -58,10 +58,38 @@ fn deleted_people(list: &Value) -> Vec<&Value> {
 #[sqlx::test(migrations = false)]
 async fn a_shared_organisation_stays_and_your_own_goes(pool: PgPool) {
     let (hub, work, noor, luuk) = world(&pool).await;
-    let hub_token = make_token(&luuk, &hub, "person", "Hub script", "products:use").await;
-    let work_token = make_token(&luuk, &work, "person", "Work script", "people:read").await;
-    let agent_token = make_token(&luuk, &work, "agent", "Assistant", "people:read").await;
-    let service_token = make_token(&noor, &work, "service", "CI", "people:read").await;
+    let hub_token = make_token(
+        &luuk,
+        &hub,
+        &hub,
+        "hub",
+        "person",
+        "Hub script",
+        "products:use",
+    )
+    .await;
+    let work_token = make_token(
+        &luuk,
+        &hub,
+        &work,
+        "work",
+        "person",
+        "Work script",
+        "people:read",
+    )
+    .await;
+    let agent_token = make_token(
+        &luuk,
+        &hub,
+        &work,
+        "work",
+        "agent",
+        "Assistant",
+        "people:read",
+    )
+    .await;
+    let service_token =
+        make_token(&noor, &hub, &work, "work", "service", "CI", "people:read").await;
 
     let preview = luuk.get(&hub, "/v1/account/deletion").await;
     let expected = [outcome("acme", false, false), outcome("luuk", true, false)];
@@ -146,7 +174,7 @@ async fn a_shared_organisation_stays_and_your_own_goes(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn only_a_person_who_is_signed_in_and_agrees_to_what_happens_can_delete(pool: PgPool) {
     let (hub, _work, _noor, luuk) = world(&pool).await;
-    let token = make_token(&luuk, &hub, "person", "Script", "products:use").await;
+    let token = make_token(&luuk, &hub, &hub, "hub", "person", "Script", "products:use").await;
     let before = rows(&hub.pool).await;
 
     let bearer = format!("Bearer {token}");

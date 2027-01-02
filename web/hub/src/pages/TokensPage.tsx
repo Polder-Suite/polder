@@ -1,17 +1,19 @@
+import {
+  api,
+  Button,
+  Dialog,
+  EmptyState,
+  ErrorState,
+  Loaded,
+  PageHeader,
+  StatusTag,
+  Time,
+  useData,
+  useSession,
+  useWorkspaces,
+} from '@polder/ui';
 import { useEffect, useRef, useState } from 'react';
-import { api } from './api';
-import { Button } from './components/Button';
-import { Dialog } from './components/Dialog';
-import { StatusTag } from './components/display';
-import { EmptyState, ErrorState, Loaded, PageHeader } from './components/states';
-import { Time } from './components/Time';
-import { useSession } from './session';
 import { NewTokenDialog } from './NewTokenDialog';
-import { useData } from './useData';
-import { useWorkspaces } from './workspaces';
-
-/** In the shell of every product. */
-export const TOKENS_PATH = '/api-tokens';
 
 export interface Token {
   id: string;
@@ -20,15 +22,30 @@ export interface Token {
   /** The key of the person, or of the person an agent acts for. */
   person: string | null;
   person_name: string | null;
-  /** What it can do now. */
-  permissions: string[];
+  /** What it may do in each product that it works on. */
+  products: Record<string, string[]>;
   /** Empty for a token from the command line. */
   made_by: string | null;
   created_at: string;
   expires_at: string | null;
   last_used_at: string | null;
-  /** The key of the only workspace of a token of a service. Null in Hub. */
-  workspace?: string | null;
+  /** The key of the only workspace of a token of a service. */
+  workspace: string | null;
+}
+
+/** A product that a token can be for, with what you can give there. */
+export interface Available {
+  /** Such as `on-call`. */
+  id: string;
+  name: string;
+  permissions: string[];
+}
+
+export interface Tokens {
+  items: Token[];
+  products: Available[];
+  /** The keys of the workspaces that you can make a token of a service for. */
+  service_workspaces: string[];
 }
 
 function actsAs(token: Token, workspaceName: (key: string) => string): string {
@@ -39,7 +56,7 @@ function actsAs(token: Token, workspaceName: (key: string) => string): string {
 export function TokensPage() {
   const { can } = useSession();
   const { name } = useWorkspaces();
-  const tokens = useData('/v1/tokens', (signal) => api.all<Token>('/v1/tokens', { signal }));
+  const tokens = useData('/v1/tokens', (signal) => api.get<Tokens>('/v1/tokens', { signal }));
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<Token | null>(null);
   const revoked = useRef(false);
@@ -49,7 +66,7 @@ export function TokensPage() {
     revoked.current = false;
   }, [tokens.data]);
   const make = (
-    <Button icon="plus" onClick={() => setMaking(true)}>
+    <Button icon="plus" disabled={!tokens.data} onClick={() => setMaking(true)}>
       Make token
     </Button>
   );
@@ -58,11 +75,11 @@ export function TokensPage() {
     <>
       <PageHeader title="API tokens" actions={make}>
         {can('accounts:write')
-          ? 'For scripts, agents and services. You see those of everyone.'
-          : 'For your scripts, and for agents that act for you.'}
+          ? 'For scripts, agents and services. One token can work on several products. You see those of everyone.'
+          : 'For your scripts, and for agents that act for you. One token can work on several products.'}
       </PageHeader>
       <Loaded data={tokens}>
-        {(items) =>
+        {({ items, products }) =>
           items.length === 0 ? (
             <EmptyState title="There are no tokens yet">
               A token lets a script or an agent use the API and MCP without signing in.
@@ -74,7 +91,7 @@ export function TokensPage() {
                   <tr>
                     <th scope="col">Name</th>
                     <th scope="col">Acts as</th>
-                    <th scope="col">Permissions</th>
+                    <th scope="col">Works on</th>
                     <th scope="col">Made</th>
                     <th scope="col">Last used</th>
                     <th scope="col">Expires</th>
@@ -89,7 +106,7 @@ export function TokensPage() {
                       <th scope="row">{token.name}</th>
                       <td>{actsAs(token, name)}</td>
                       <td>
-                        <Permissions names={token.permissions} />
+                        <WorksOn token={token} products={products} />
                       </td>
                       <td>
                         <Time value={token.created_at} />
@@ -118,7 +135,9 @@ export function TokensPage() {
           )
         }
       </Loaded>
-      {making && <NewTokenDialog onClose={() => setMaking(false)} onChanged={() => void tokens.refetch()} />}
+      {making && tokens.data && (
+        <NewTokenDialog found={tokens.data} onClose={() => setMaking(false)} onChanged={() => void tokens.refetch()} />
+      )}
       {revoking && (
         <RevokeDialog
           token={revoking}
@@ -133,19 +152,27 @@ export function TokensPage() {
   );
 }
 
-function Permissions({ names }: { names: string[] }) {
-  if (names.length === 0) return <StatusTag tone="warning">None left</StatusTag>;
+function WorksOn({ token, products }: { token: Token; products: Available[] }) {
+  const entries = Object.entries(token.products);
+  if (entries.length === 0) return <StatusTag tone="warning">Nothing</StatusTag>;
+  const nameOf = (id: string) => products.find((product) => product.id === id)?.name ?? id;
   return (
-    <details>
-      <summary>{names.length === 1 ? '1 permission' : `${names.length} permissions`}</summary>
-      <ul>
-        {names.map((name) => (
-          <li key={name} className="pl-key">
-            {name}
-          </li>
-        ))}
-      </ul>
-    </details>
+    <>
+      {entries.map(([id, permissions]) => (
+        <details key={id}>
+          <summary>
+            {nameOf(id)}: {permissions.length === 1 ? '1 permission' : `${permissions.length} permissions`}
+          </summary>
+          <ul>
+            {permissions.map((permission) => (
+              <li key={permission} className="pl-key">
+                {permission}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </>
   );
 }
 
@@ -187,8 +214,8 @@ function RevokeDialog({
       <div className="pl-stack">
         {error !== undefined && <ErrorState error={error} />}
         <p>
-          This token acts as: {actsAs(token, name)}. It stops working at once, and whatever uses it loses access. You cannot
-          turn it on again.
+          This token acts as: {actsAs(token, name)}. It stops working at once in Hub, and in the other products within two
+          minutes. Whatever uses it loses access. You cannot turn it on again.
         </p>
         <div className="pl-actions">
           <Button variant="secondary" autoFocus onClick={onClose}>

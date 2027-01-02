@@ -252,7 +252,7 @@ async fn has_roles(
 }
 
 /// Someone new here, who may be somebody else than a person with the same key.
-async fn add_account(
+pub(super) async fn add_account(
     connection: &mut PgConnection,
     organisation_id: &str,
     who: &Who,
@@ -281,7 +281,7 @@ fn no_access() -> ApiError {
 
 /// The organisation here for the one in Hub, made at the first sign-in from it. An organisation
 /// with the same name is never taken over, because anybody can choose a name in Hub.
-async fn local_organisation(
+pub(super) async fn local_organisation(
     pool: &PgPool,
     product: &Product,
     who: &Who,
@@ -419,7 +419,7 @@ async fn sign_in_as(
 
 /// An admin has all permissions, and a member all but managing accounts. The copy says
 /// who is an admin, and not what Hub said at this sign-in, so that a later change counts.
-async fn permissions_of_role(
+pub(super) async fn permissions_of_role(
     connection: &mut PgConnection,
     product: &Product,
     organisation_id: &str,
@@ -449,7 +449,7 @@ async fn permissions_of_role(
 /// What someone who is not known here gets before the roles are here, or nothing when
 /// they do not get in by themselves. An administrator of their organisation has all
 /// permissions, because nobody else here could give them any.
-fn permissions_of_new(found: &HubOrganisation, who: &Who) -> Option<Permissions> {
+pub(super) fn permissions_of_new(found: &HubOrganisation, who: &Who) -> Option<Permissions> {
     if who.admin {
         Some(None)
     } else {

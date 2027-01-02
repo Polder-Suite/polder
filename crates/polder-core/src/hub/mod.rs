@@ -8,10 +8,12 @@ mod access;
 mod flow;
 mod openid;
 mod outgoing;
+mod tokens;
 
 pub use flow::Flow;
 pub use openid::HubClaims;
 pub use outgoing::call;
+pub use tokens::{SharedPerson, SharedToken, SharedTokens, Used};
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -352,22 +354,96 @@ async fn apply_workspaces(
         .map_err(|e| e.to_string())
 }
 
-/// Asks Hub for the workspaces once. A failure only goes to the log.
+/// Copies the tokens that Hub has for this product, and the workspaces that they need.
+/// Does nothing if Hub is unreachable or refuses the secret. Returns how many tokens
+/// work here now.
+pub async fn copy_tokens(
+    pool: &PgPool,
+    product: &Product,
+    address: &str,
+    secret: &SuiteSecret,
+) -> Result<usize, String> {
+    let caller = Caller::new(address).map_err(|e| e.to_string())?;
+    let shared = tokens::ask(&caller, product, secret)
+        .await
+        .map_err(|e| e.to_string())?;
+    tokens::add_organisations(pool, product, &shared)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    copy_workspaces(pool, product, address, secret).await?;
+    let copied = tokens::apply(pool, product, &shared)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    report_use(pool, product, &caller, secret).await;
+    Ok(copied)
+}
+
+/// Tells Hub when the copies were last used. A failure only goes to the log.
+async fn report_use(pool: &PgPool, product: &Product, caller: &Caller, secret: &SuiteSecret) {
+    let used = match tokens::used(pool).await {
+        Ok(used) => used,
+        Err(error) => return tracing::warn!(%error, "Could not read when tokens were used"),
+    };
+    if used.is_empty() {
+        return;
+    }
+    let path = format!("/v1/suite/tokens/{}/used", product.id());
+    if let Err(error) = caller.put(&path, secret.reveal(), &used).await {
+        tracing::warn!(%error, "Could not tell Polder Hub when tokens were used");
+    }
+}
+
+/// The tokens of Hub for this product, with their organisations made here. A failure
+/// only goes to the log.
+async fn tokens_in_hub(pool: &PgPool, product: &Product, hub: &Hub<'_>) -> Option<SharedTokens> {
+    let shared = match hub.caller() {
+        Ok(caller) => tokens::ask(&caller, product, hub.secret).await,
+        Err(failure) => Err(failure),
+    };
+    let shared = match shared {
+        Ok(shared) => shared,
+        Err(error) => {
+            tracing::warn!(%error, "Could not ask Polder Hub for the tokens");
+            return None;
+        }
+    };
+    match tokens::add_organisations(pool, product, &shared).await {
+        Ok(()) => Some(shared),
+        Err(error) => {
+            tracing::warn!(?error, "Could not copy the tokens of Polder Hub");
+            None
+        }
+    }
+}
+
+/// Asks Hub for the workspaces and the tokens once. A failure only goes to the log, and
+/// the answer is about the workspaces.
 async fn copy_now(pool: &PgPool, sign_in: &SignIn) -> bool {
     let Ok(hub) = Hub::of(sign_in) else {
         return false;
     };
+    let product = sign_in.product;
+    // First, because a token can be the first thing of its organisation here.
+    let shared = tokens_in_hub(pool, product, &hub).await;
     let found = match hub.caller() {
         Ok(caller) => workspaces_in_hub(caller, hub.secret).await,
         Err(failure) => Err(failure),
     };
-    match apply_workspaces(pool, sign_in.product, found).await {
+    let copied = match apply_workspaces(pool, product, found).await {
         Ok(_) => true,
         Err(error) => {
             tracing::warn!(%error, "Could not copy the workspaces of Polder Hub");
             false
         }
+    };
+    if let Some(shared) = shared {
+        match (tokens::apply(pool, product, &shared).await, hub.caller()) {
+            (Ok(_), Ok(caller)) => report_use(pool, product, &caller, hub.secret).await,
+            (Ok(_), Err(error)) => tracing::warn!(%error, "Could not call Polder Hub"),
+            (Err(error), _) => tracing::warn!(?error, "Could not copy the tokens of Polder Hub"),
+        }
     }
+    copied
 }
 
 /// Copies the workspaces now, one copy at a time, and waits only briefly for it. Says

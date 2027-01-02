@@ -1,6 +1,7 @@
 import {
   api,
   StatusTag,
+  TOKENS_PATH,
   useData,
   useSession,
   type AccountPage,
@@ -20,6 +21,7 @@ import { InviteDialog } from './pages/InviteDialog';
 import { LimitsPage } from './pages/LimitsPage';
 import { PeopleList } from './pages/PeopleList';
 import { ProductsPage } from './pages/ProductsPage';
+import { TokensPage } from './pages/TokensPage';
 import { ORGANISATIONS_PATH, OrganisationsPage } from './pages/OrganisationsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { WorkspacesPage } from './pages/WorkspacesPage';
@@ -123,6 +125,7 @@ export const nav: NavItem[] = [
   { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
   // Products link to it. Admins of a workspace manage theirs here.
   { label: 'Workspaces', icon: 'apps', href: '/workspaces' },
+  { label: 'API tokens', icon: 'link', href: TOKENS_PATH },
   { label: 'Limits', icon: 'list', href: '/limits', permission: 'accounts:write' },
 ];
 
@@ -131,6 +134,7 @@ export const routes: Route[] = [
   { path: '/people', render: () => <HubPeoplePage /> },
   { path: '/limits', render: () => <LimitsPage /> },
   { path: '/workspaces', render: () => <WorkspacesPage /> },
+  { path: TOKENS_PATH, render: () => <TokensPage /> },
   { path: '/workspaces/:key', render: ({ key }) => <WorkspacePage workspaceKey={key!} /> },
 ];
 

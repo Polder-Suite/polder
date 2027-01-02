@@ -16,7 +16,7 @@ In the [one container](self-hosting.md), the API of a product is under its path:
 
 ## Tokens
 
-A token belongs to one product. Make it in that product under Settings, API tokens. You see it once, and can revoke it there.
+Make a token on the **API tokens** page of Hub and choose the products it works on, with the permissions in each. One token can work on several products. You see it once, and can revoke it there. A product can take two minutes to learn of a new or revoked token.
 
 | Who uses it | What it can do |
 | --- | --- |
@@ -28,13 +28,6 @@ Choose only the permissions it needs, and an end date. A personal or agent token
 
 ```
 Authorization: Bearer TOKEN
-```
-
-You can also make one on the server. The permissions are `all`, or a list separated by commas:
-
-```
-docker compose exec polder polder on-call token acme person noor all
-docker compose exec polder polder on-call token acme service monitoring events:write --workspace general
 ```
 
 ## Rules

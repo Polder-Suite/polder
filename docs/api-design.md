@@ -82,9 +82,6 @@ Calls on every product:
 | `GET /v1/session` | Shows who is signed in, in which organisation, with which `role` and permissions, the `theme` of the profile (null when never chosen), and the products of this installation. `role` is null for a service, and before a product heard roles from Hub |
 | `DELETE /v1/session` | Signs out |
 | `PUT /v1/session/theme` | Takes `theme`: `system`, `light` or `dark`. It is part of the profile in Hub, so a product passes it on to Hub and answers `hub_unavailable` when that fails. Needs a browser session. |
-| `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets |
-| `PUT /v1/tokens` | Makes a token and returns its secret once. Works only in a browser session. |
-| `DELETE /v1/tokens/{id}` | Revokes a token at once, also for MCP |
 
 Calls on Polder Hub:
 
@@ -107,6 +104,11 @@ Calls on Polder Hub:
 | `DELETE /v1/people/{key}/block` | Unblocks someone in Hub so they can sign in again |
 | `GET /v1/account/deletion` | What deleting your account would do: `{ "organisations": [{ "name", "deleted", "needs_admin" }] }`. Needs a browser session. |
 | `POST /v1/account/delete` | Deletes your account. `{ "delete_organisations": [names] }` names those that the call above says are `deleted`; otherwise `deletion_changed`. `last_account` when one needs an admin first. Answers 204 and ends the session. Needs a browser session. |
+| `GET /v1/tokens` | Lists the API tokens that were not revoked, without their secrets, with the `products` you can make one for and your `service_workspaces` |
+| `PUT /v1/tokens` | Makes a token and returns its secret once. Takes `name`, `kind`, `products` (an id with its permissions for each, `hub` included), `expires_in_days` and for a service `workspace`. Works only in a browser session |
+| `DELETE /v1/tokens/{id}` | Revokes a token, at once in Hub and in the products at their next copy |
+| `GET /v1/suite/tokens/{product}` | For products, with `SUITE_SECRET`: the tokens that work on that product, with their hashes and never their secrets |
+| `PUT /v1/suite/tokens/{product}/used` | For products, with `SUITE_SECRET`: when their copies were last used |
 | `GET /v1/products` | Lists the products of this installation (`id`, `name`, `address`) |
 | `GET /v1/suite/people` | For products, with `SUITE_SECRET`: everybody (`subject`, `key`, `name`, `organisation_id`, `blocked`, `deleted`), and the ids of `deleted_organisations` |
 | `PUT /v1/suite/people/{subject}/theme` | For products, with `SUITE_SECRET`: keeps the `theme` that someone chose there |
@@ -131,6 +133,8 @@ Calls on Polder Hub:
 - **If Hub is lost,** an operator can run `polder-<product> sign-in <key>` on the server to print a single-use sign-in link valid for a few minutes for an existing person with all permissions. It is recorded in the audit log.
 - **If nobody can log in to Hub,** an operator can run `polder-hub sign-in <key> [organisation]` for someone with all permissions and no linked account at the provider. When there is none, `polder-hub token` makes a token for a person with all permissions, to invite a new person with.
 - **Making a link or a token is a `PUT`,** so the answer with the secret is not stored for an `Idempotency-Key`. Sending a link call again makes a new link; sending a token name again answers `name_taken`.
+- **Only Hub makes tokens,** and one token can work on several products. Each product copies the tokens that are for it, with the hash, and checks requests against its copy. It copies every two minutes, when someone signs in and on `POST /v1/hub/refresh`, so a new or revoked token can take two minutes. A token for a person who has not opened that product yet adds them there, as signing in does. A product has no calls for tokens.
+- **A token has permissions for each product** that it was made for, and works nowhere else. MCP accepts it on each of them.
 - **A token has a `kind`:** `person` acts as you, `agent` acts for you, and `service` is of one workspace. A personal or agent token never does more than its person may do now. Blocking someone revokes their personal and agent tokens; service tokens keep working.
 - **`last_used_at` is written about once an hour,** apart from the request, so it can be behind.
 - **`GET /v1/people` shows `sign_in`:** `active` (has an account), `invited` or `none`, with `linked` on products and `link_expires_at` when an invitation is open.
@@ -245,7 +249,7 @@ GET /v1/workspaces
 - **An organisation has admins and members.** An admin has every permission in every product, a member all except `accounts:write`. An admin is who has `accounts:write` in Hub, and there is always one. Before the upgrade to roles everyone in an organisation becomes a member of every workspace.
 - **A product follows at the next copy,** also for sessions, tokens and agents: when someone is made a member instead of an admin, or taken out of a workspace. An answer of Hub that is older than what is there changes nothing. Until the first copy with roles, everything is as it was before.
 - **A person and their agent** read the open workspaces and those they are a member of, and change those they are a member of. An admin reads and changes all. **A token of a service** reads and changes one workspace only.
-- **A token of a service is of one workspace,** everywhere: API, MCP, events and syncs. Every other one is unknown to it, and it never has to send `workspace`. An organisation admin makes one for any workspace and an admin of a workspace for theirs, with `workspace` in `PUT /v1/tokens`, which can be left out when there is only one to choose. It cannot move. `GET /v1/tokens` names the workspace, shows someone only those of workspaces they manage, and lists in `service_workspaces` where they can make one. The command `token` takes `--workspace`, or else takes the oldest open one. In Hub a service token is of the organisation.
+- **A token of a service is of one workspace,** everywhere: API, MCP, events and syncs. Every other one is unknown to it, and it never has to send `workspace`. An organisation admin makes one for any workspace and an admin of a workspace for theirs, with `workspace` in `PUT /v1/tokens` in Hub, which can be left out when there is only one to choose. It is the same workspace in every product of the token, and it cannot move. `GET /v1/tokens` names the workspace, shows someone only those of workspaces they manage, and lists in `service_workspaces` where they can make one. In Hub itself a service token is of the organisation.
 - **Someone who is not known in Hub,** such as a person who only has a token made on the server, reads and changes the open workspaces.
 - **What is hidden answers like what does not exist:** the same status, code and words, also in filters and MCP tools, and it is left out of lists, counts, search and history. A key that is taken by something hidden only says that it is taken: `key_taken` or `id_taken`.
 - **What can be seen but not changed** answers 403 `not_a_member`. Moving needs both.

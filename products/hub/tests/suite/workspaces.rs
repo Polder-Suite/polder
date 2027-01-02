@@ -196,10 +196,10 @@ async fn an_organisation_only_has_its_own(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn only_a_person_who_is_signed_in_refreshes(pool: PgPool) {
-    let (_hub, work, noor) = world(&pool).await;
+    let (hub, work, noor) = world(&pool).await;
     let new = json!({ "name": "script", "kind": "agent",
-        "permissions": ["people:read"] });
-    let made = noor.ok(&work, "PUT", "/v1/tokens", new).await;
+        "products": { "work": ["people:read"] } });
+    let made = noor.token(&hub, &work, new).await;
     let secret = made["secret"].as_str().unwrap();
     let refused = work
         .call("POST", "/v1/hub/refresh", secret, json!({}))

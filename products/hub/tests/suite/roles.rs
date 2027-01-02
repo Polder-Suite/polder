@@ -202,8 +202,9 @@ async fn the_products_follow_who_is_a_member(pool: PgPool) {
     let body = json!({ "name": "Secret", "private": true });
     noor.ok(&hub, "PUT", "/v1/workspaces/secret", body).await;
     eva.sign_in(&work, &hub).await;
-    let new = json!({ "name": "script", "kind": "person", "permissions": ["people:read"] });
-    let token = eva.ok(&work, "PUT", "/v1/tokens", new).await;
+    let new = json!({ "name": "script", "kind": "person",
+        "products": { "work": ["people:read"] } });
+    let token = eva.token(&hub, &work, new).await;
     let token = token["secret"].as_str().unwrap();
     let seen = async || {
         let list = work.call("GET", "/v1/workspaces", token, Value::Null).await;

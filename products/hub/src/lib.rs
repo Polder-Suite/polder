@@ -14,6 +14,7 @@ mod products;
 mod provider;
 mod roles;
 mod terms;
+mod tokens;
 mod workspaces;
 
 use std::sync::Arc;
@@ -41,7 +42,7 @@ const USE: &str = "products:use";
 pub const PRODUCT: Product = Product {
     name: "Polder Hub",
     command: "polder-hub",
-    permissions: &[USE, "people:read", "people:write", "accounts:write"],
+    permissions: polder_core::suite::permissions::HUB,
     migrations: || sqlx::migrate!(),
     erasure: deletion::ERASURE,
     limits: limits::LIMITS,
@@ -63,11 +64,13 @@ pub fn router_with(pool: PgPool, sign_in: Arc<SignIn>, terms: Option<Terms>) -> 
         .merge(deletion::routes())
         .merge(organisations::routes())
         .merge(workspaces::routes())
+        .merge(tokens::routes())
         .merge(roles::routes())
         .merge(invitations::routes());
     let public = Router::new()
         .merge(products::public_routes())
         .merge(oauth::public_routes())
+        .merge(tokens::public_routes())
         .merge(invitations::public_routes())
         .merge(provider::public_routes())
         .layer(Extension(Arc::new(terms)));

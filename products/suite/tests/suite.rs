@@ -28,7 +28,7 @@ use std::{collections::BTreeMap, time::Duration};
 use axum::{Router, http::StatusCode};
 use polder_core::{
     config::{GitHubApp, Provider},
-    database, server,
+    database,
 };
 use polder_suite::{PRODUCTS, Settings, Suite};
 use polder_testing::{Answer, send};
@@ -305,19 +305,14 @@ async fn sign_in_once_and_use_every_product(database: PgPool) {
         ]
     );
 
-    // A token from the command line, and the worker pages for an event.
+    // A token from Hub, that the product copies, and the worker pages for an event.
     let pool = database::pool(on_call.clone());
-    let token = server::command(
-        &polder_on_call::PRODUCT,
-        "polder-suite on-call",
-        &on_call,
-        &pool,
-        "https://app.invalid/on-call",
-        None,
-        &["token", "noor", "service", "monitoring", "events:write"],
-    )
-    .await
-    .unwrap();
+    let new = json!({ "name": "monitoring", "kind": "service",
+        "products": { "on-call": ["events:write"] } });
+    let made = noor.ok(router, "PUT", "/v1/tokens", new).await;
+    let token = made["secret"].as_str().unwrap();
+    noor.ok(router, "POST", "/on-call/v1/hub/refresh", json!({}))
+        .await;
     let steps = json!([{ "after_minutes": 0, "person": "noor", "notify": ["push"] }]);
     let policy = json!({ "name": "Default", "default": true, "steps": steps });
     noor.ok(
@@ -379,10 +374,9 @@ async fn a_path_reaches_only_its_own_product(database: PgPool) {
     for id in OTHERS {
         let path = format!("/{id}{HUB_ONLY}");
         assert_eq!(get(router, &path).await.status, StatusCode::NOT_FOUND);
-        for path in [format!("/{id}/v1/session"), format!("/{id}/v1/tokens")] {
-            let answer = get(router, &path).await;
-            assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{path}");
-        }
+        let path = format!("/{id}/v1/session");
+        let answer = get(router, &path).await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(
             get(router, &format!("/{id}/health")).await.body["status"],
             "ok"

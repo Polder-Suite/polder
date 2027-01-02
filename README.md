@@ -143,20 +143,11 @@ They have the same form as `PUBLIC_URL`, and a program ignores its own. In a pro
 
 ### Try the API
 
-Make a token on the API tokens page, under Settings in the menu. You see it once, and can revoke it there.
+Make a token on the API tokens page of Polder Hub and choose the products it works on. You see it once, and can revoke it there.
 
-To connect a monitoring tool or a pipeline, choose a token for a service. It is of one workspace, the one you are in, and everything it sends goes there. An admin of the organisation or of that workspace can make one.
+To connect a monitoring tool or a pipeline, choose a token for a service. It is of one workspace, and everything it sends goes there. An admin of the organisation or of that workspace can make one.
 
-You can also make one on the command line:
-
-```
-just run on-call token acme person noor all
-just run on-call token acme service monitoring events:write --workspace general
-```
-
-Without `--workspace`, a token for a service is of the oldest workspace.
-
-Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp`.
+Start the product with `just run on-call` and send the token as `Authorization: Bearer {token}`. A product can take two minutes to accept a new token. The [API design](docs/api-design.md) describes the calls. The same token works for MCP on `/mcp` of each product it is for.
 
 ### Without Docker
 

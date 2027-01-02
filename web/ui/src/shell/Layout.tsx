@@ -8,7 +8,7 @@ import { HUB } from '../hub';
 import { PeopleElsewhere } from '../PeopleElsewhere';
 import { Link, matchPath, navigate, usePath, useSearch, type Route } from '../router';
 import { useSession } from '../session';
-import { TOKENS_PATH, TokensPage } from '../TokensPage';
+import { TOKENS_PATH, TokensElsewhere } from '../TokensElsewhere';
 import { useWorkspaces } from '../workspaces';
 import { MenuSection } from './Menu';
 import { PersonMenu } from './PersonMenu';
@@ -64,7 +64,7 @@ const SHARED_ITEMS: NavItem[] = [
   { label: `People in ${HUB}`, icon: 'people', href: PEOPLE_PATHS[0]!, also: PEOPLE_PATHS, permission: 'accounts:write' },
 ];
 const SHARED_ROUTES: Route[] = [
-  { path: TOKENS_PATH, render: () => <TokensPage /> },
+  { path: TOKENS_PATH, render: () => <TokensElsewhere /> },
   ...PEOPLE_PATHS.map((path) => ({ path, render: () => <PeopleElsewhere /> })),
 ];
 

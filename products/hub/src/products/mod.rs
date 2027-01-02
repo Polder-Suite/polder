@@ -12,6 +12,8 @@ use polder_core::{sign_in::SignIn, suite::InstalledProduct};
 use serde::Serialize;
 use sqlx::PgPool;
 
+pub(crate) use http::refused;
+
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new().route("/products", get(http::list))
 }

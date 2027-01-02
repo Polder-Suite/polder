@@ -34,4 +34,4 @@ The same menu has the theme, which applies in every product, and **Delete accoun
 
 ## API tokens
 
-Every product has an **API tokens** page under Settings in the menu. See [API and tokens](api.md).
+Hub has the **API tokens** page for every product. One token can work on several of them. See [API and tokens](api.md).

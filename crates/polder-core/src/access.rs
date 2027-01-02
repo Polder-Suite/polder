@@ -254,25 +254,6 @@ pub async fn members_of(
     .map(Some)
 }
 
-/// The ids of the workspaces that this person is an admin of. Only in a product.
-pub(crate) async fn administers(
-    connection: &mut PgConnection,
-    organisation_id: &str,
-    person_key: Option<&str>,
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT m.workspace_id FROM workspace_members m
-         JOIN linked_people l ON l.subject = m.subject
-         JOIN people p ON p.id = l.person_id
-         WHERE m.organisation_id = $1 AND p.organisation_id = $1 AND p.key = $2
-           AND m.role = 'admin'",
-    )
-    .bind(organisation_id)
-    .bind(person_key)
-    .fetch_all(connection)
-    .await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

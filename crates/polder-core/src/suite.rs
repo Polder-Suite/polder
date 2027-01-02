@@ -11,6 +11,71 @@ use crate::config::{ConfigError, origin};
 
 const HUB: &str = "hub";
 
+/// What can be given in each product. Hub needs all of them, to make tokens.
+pub mod permissions {
+    pub const HUB: &[&str] = &[
+        "products:use",
+        "people:read",
+        "people:write",
+        "accounts:write",
+    ];
+    pub const ON_CALL: &[&str] = &[
+        "events:write",
+        "alerts:read",
+        "alerts:write",
+        "people:read",
+        "people:write",
+        "accounts:write",
+        "schedules:read",
+        "schedules:write",
+        "policies:read",
+        "policies:write",
+        "incidents:read",
+        "incidents:write",
+    ];
+    pub const CATALOG: &[&str] = &[
+        "services:read",
+        "services:write",
+        "sources:write",
+        "changes:write",
+        "teams:read",
+        "teams:write",
+        "people:read",
+        "people:write",
+        "accounts:write",
+    ];
+    pub const WORK: &[&str] = &[
+        "items:read",
+        "items:write",
+        "projects:read",
+        "projects:write",
+        "people:read",
+        "people:write",
+        "accounts:write",
+    ];
+    pub const DOCS: &[&str] = &[
+        "pages:read",
+        "pages:write",
+        "spaces:read",
+        "spaces:write",
+        "people:read",
+        "people:write",
+        "accounts:write",
+    ];
+
+    /// Empty for a product that there is not.
+    pub fn of(product: &str) -> &'static [&'static str] {
+        match product {
+            "hub" => HUB,
+            "on-call" => ON_CALL,
+            "catalog" => CATALOG,
+            "work" => WORK,
+            "docs" => DOCS,
+            _ => &[],
+        }
+    }
+}
+
 struct Known {
     key: &'static str,
     name: &'static str,

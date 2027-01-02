@@ -30,15 +30,7 @@ struct Web;
 pub const PRODUCT: Product = Product {
     name: "Polder Work",
     command: "polder-work",
-    permissions: &[
-        "items:read",
-        "items:write",
-        "projects:read",
-        "projects:write",
-        "people:read",
-        "people:write",
-        "accounts:write",
-    ],
+    permissions: polder_core::suite::permissions::WORK,
     migrations: || sqlx::migrate!(),
     erasure: erasure::ERASURE,
     limits: limits::LIMITS,

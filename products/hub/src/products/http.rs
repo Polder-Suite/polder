@@ -30,7 +30,7 @@ pub(super) async fn list(
 }
 
 /// The answer for a call without `SUITE_SECRET`, or nothing when it is right.
-fn refused(sign_in: &SignIn, headers: &HeaderMap) -> Result<Option<Response>, ApiError> {
+pub(crate) fn refused(sign_in: &SignIn, headers: &HeaderMap) -> Result<Option<Response>, ApiError> {
     let secret = auth::bearer(headers).unwrap_or_default();
     if sign_in.suite_secret()?.matches(secret) {
         return Ok(None);
