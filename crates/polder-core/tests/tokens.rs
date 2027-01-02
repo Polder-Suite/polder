@@ -552,3 +552,22 @@ async fn no_secret_is_stored_and_the_audit_log_knows_every_token(pool: PgPool) {
     assert_eq!(log[1].1, "token.revoked");
     assert_eq!(log[1].2, id);
 }
+
+#[sqlx::test(migrations = false)]
+async fn full_limits_still_let_people_in_and_take_tokens_away(pool: PgPool) {
+    let (site, noor) = Site::with_people(pool).await;
+    let (id, _) = site.made(&noor, "one", "person", &["people:read"]).await;
+    polder_testing::limit(&site.pool, &PRODUCT, "tokens", 1).await;
+    let body = json!({ "name": "two", "kind": "person", "permissions": ["people:read"] });
+    let refused = site.make(&noor, body.clone()).await;
+    assert_code(&refused, StatusCode::CONFLICT, "limit_reached");
+
+    polder_testing::limit(&site.pool, &PRODUCT, "changes", 0).await;
+    site.sql("UPDATE limits SET most = 1 WHERE resource = 'tokens'")
+        .await;
+    let eva = site.join("eva", &["people:read"]).await;
+    assert_eq!(site.session(&eva).await, StatusCode::OK);
+    assert_eq!(site.revoke(&noor, &id).await.status, StatusCode::NO_CONTENT);
+    let refused = site.make(&noor, body).await;
+    assert_code(&refused, StatusCode::TOO_MANY_REQUESTS, "limit_reached");
+}

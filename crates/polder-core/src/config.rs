@@ -19,6 +19,9 @@ pub struct Config {
     /// `OPEN_SIGN_UP`, only for Hub: whether anybody can make an organisation. Off unless it
     /// is `true`.
     pub open_sign_up: bool,
+    /// `BETA_LIMITS`: whether there is a limit to what an organisation can keep, see
+    /// [`crate::limits`]. Off unless it is `true`.
+    pub beta_limits: bool,
     /// Only for Hub: where people sign up and in, from `GITHUB_CLIENT_ID` and
     /// `GITHUB_CLIENT_SECRET`, or from `OIDC_ISSUER`, `OIDC_CLIENT_ID` and
     /// `OIDC_CLIENT_SECRET`.
@@ -224,6 +227,11 @@ impl Config {
             (None, None, None) => None,
             _ => return Err(ConfigError::HalfOidcApp),
         };
+        let is_on = |name| match lookup(name).as_deref() {
+            None | Some("" | "false") => Ok(false),
+            Some("true") => Ok(true),
+            Some(_) => Err(ConfigError::Invalid(name)),
+        };
         let provider = match (github, oidc) {
             (Some(_), Some(_)) => return Err(ConfigError::TwoProviders),
             (Some(app), None) => Some(Provider::GitHub(app)),
@@ -241,11 +249,8 @@ impl Config {
                 .filter(|url| !url.is_empty())
                 .map(|url| origin(&url).ok_or(ConfigError::InvalidAddress("PUBLIC_URL")))
                 .transpose()?,
-            open_sign_up: match lookup("OPEN_SIGN_UP").as_deref() {
-                None | Some("" | "false") => false,
-                Some("true") => true,
-                Some(_) => return Err(ConfigError::Invalid("OPEN_SIGN_UP")),
-            },
+            open_sign_up: is_on("OPEN_SIGN_UP")?,
+            beta_limits: is_on("BETA_LIMITS")?,
         })
     }
 }
@@ -315,6 +320,21 @@ mod tests {
         let config = load(DATABASE, Some("127.0.0.1:4100")).unwrap();
         assert_eq!(config.listen_addr.port(), 4100);
         assert_eq!(config.database.get_database(), Some("polder"));
+    }
+
+    #[test]
+    fn limits_are_off_unless_they_are_set() {
+        let load = |limits: &str| {
+            Config::from_lookup(|name| match name {
+                "DATABASE_URL" => DATABASE.map(str::to_owned),
+                "LISTEN_ADDR" => Some("127.0.0.1:4100".to_owned()),
+                "BETA_LIMITS" => Some(limits.to_owned()),
+                _ => None,
+            })
+        };
+        assert!(!load("").unwrap().beta_limits);
+        assert!(load("true").unwrap().beta_limits);
+        assert!(load("yes").is_err());
     }
 
     #[test]

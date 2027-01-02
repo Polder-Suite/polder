@@ -14,6 +14,7 @@ export const MENU: { title: string; pages: [name: string, title: string][] }[] =
     pages: [
       ['index', 'Introduction'],
       ['first-steps', 'First steps'],
+      ['limits', 'Limits of the beta'],
     ],
   },
   {

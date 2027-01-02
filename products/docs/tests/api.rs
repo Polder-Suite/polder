@@ -1352,3 +1352,58 @@ async fn text_from_before_the_limits_stays_and_can_come_back(pool: PgPool) {
     assert_eq!(restored.body["title"], title);
     assert_eq!(restored.body["body"], body);
 }
+
+#[track_caller]
+fn assert_full(answer: &polder_testing::Answer, title: &str) {
+    assert_eq!(answer.body["code"], "limit_reached", "{}", answer.body);
+    assert_eq!(answer.body["title"], title);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_an_organisation_can_keep_has_limits(pool: PgPool) {
+    let api = docs(pool).await;
+    let own = [
+        "collections",
+        "page_changes",
+        "pages",
+        "suggestions",
+        "text",
+    ];
+    api.assert_limits(&PRODUCT, &own).await;
+    let first = create(&api, json!({ "title": "One" })).await;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pages WHERE archived_at IS NULL")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    api.limit(&PRODUCT, "pages", count).await;
+    let more = api
+        .post(&api.noor, "/v1/pages", json!({ "title": "Two" }))
+        .await;
+    assert_eq!(more.status, StatusCode::CONFLICT, "{}", more.body);
+    let title = format!("The limit of {count} pages that are not archived is reached");
+    assert_full(&more, &title);
+    // Archiving one makes room.
+    let archived = act(&api, &api.noor, format!("/v1/pages/{first}/archive")).await;
+    assert!(archived.status.is_success(), "{}", archived.body);
+    let text = "x".repeat(99_000);
+    let second = create(&api, json!({ "title": "Two", "body": text })).await;
+
+    // Every version counts.
+    api.limit(&PRODUCT, "text", 1).await;
+    let mut refused = None;
+    for _ in 0..25 {
+        let revision = page(&api, &second).await["revision"].as_i64().unwrap();
+        let body = json!({ "title": format!("Title {revision}") });
+        let answer = patch(&api, &api.noor, &second, revision, body).await;
+        if !answer.status.is_success() {
+            refused = Some((revision, answer));
+            break;
+        }
+    }
+    let (revision, refused) = refused.unwrap();
+    assert!(revision > 10, "{revision}");
+    assert_full(
+        &refused,
+        "The limit of 1 MB of text, with every older version is reached",
+    );
+}

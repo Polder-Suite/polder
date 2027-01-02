@@ -26,6 +26,7 @@ macro_rules! product {
             permissions: &["people:read", "people:write", "accounts:write"],
             migrations: || Migrator::DEFAULT,
             erasure: polder_core::erasure::Erasure::NONE,
+            limits: &[],
             router,
             web: Web::get,
         }

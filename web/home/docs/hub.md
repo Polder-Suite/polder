@@ -20,6 +20,10 @@ Products follow changes from Hub within about two minutes.
 
 The **Workspaces** page lists the workspaces. An organisation admin makes, archives and restores them. Admins of a workspace rename it, manage its members and make it private or open. Nothing new goes into an archived workspace, and what is in it stays.
 
+## Limits
+
+The **Limits** page shows admins what the organisation uses of each [limit](limits.md). Without limits it says so.
+
 ## Organisations
 
 One account at your sign-in provider can belong to several organisations. Switch between them from the menu with your name. Organisations do not see each other.

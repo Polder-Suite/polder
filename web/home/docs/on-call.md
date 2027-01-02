@@ -43,7 +43,7 @@ curl -X POST https://polder.acme.example/on-call/v1/events \
 | `severity` | 1 (most serious) to 4. Without one it is 3. |
 | `title`, `details`, `links` | What people see |
 
-The answer is `202` once the alert is stored. If it has a `warning`, no policy covers the service and nobody is paged.
+The answer is `202` once the alert is stored. If it has a `warning`, no policy covers the service and nobody is paged. A `429` means that a [limit](limits.md) is reached and the alert is not stored: send it again after the seconds in `Retry-After`.
 
 ## Incidents
 

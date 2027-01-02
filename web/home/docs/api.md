@@ -43,5 +43,6 @@ docker compose exec polder polder on-call token acme service monitoring events:w
 - Every `POST` accepts an `Idempotency-Key`, so a retry does not do the same thing twice.
 - Errors have a `code`, a `title` and a `fix` that says what to do.
 - Times are RFC 3339 in UTC.
+- The version we host has [limits](limits.md). A refused call has the code `limit_reached`.
 
 The [API design](https://github.com/Polder-Suite/polder/blob/main/docs/api-design.md) describes the calls and the choices behind them.

@@ -17,6 +17,7 @@ import { ReturnPage } from './pages/ReturnPage';
 import { HubDoor } from './pages/HubDoor';
 import { INVITATION_PATH, InvitationScreen } from './pages/InvitationScreen';
 import { InviteDialog } from './pages/InviteDialog';
+import { LimitsPage } from './pages/LimitsPage';
 import { PeopleList } from './pages/PeopleList';
 import { ProductsPage } from './pages/ProductsPage';
 import { ORGANISATIONS_PATH, OrganisationsPage } from './pages/OrganisationsPage';
@@ -122,11 +123,13 @@ export const nav: NavItem[] = [
   { label: 'People', icon: 'people', href: '/people', permission: 'people:read' },
   // Products link to it. Admins of a workspace manage theirs here.
   { label: 'Workspaces', icon: 'apps', href: '/workspaces' },
+  { label: 'Limits', icon: 'list', href: '/limits', permission: 'accounts:write' },
 ];
 
 export const routes: Route[] = [
   { path: '/', render: () => <ProductsPage /> },
   { path: '/people', render: () => <HubPeoplePage /> },
+  { path: '/limits', render: () => <LimitsPage /> },
   { path: '/workspaces', render: () => <WorkspacesPage /> },
   { path: '/workspaces/:key', render: ({ key }) => <WorkspacePage workspaceKey={key!} /> },
 ];

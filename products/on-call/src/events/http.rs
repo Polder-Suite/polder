@@ -7,7 +7,7 @@ use polder_core::{
     auth::{Actor, ActorKind},
     error::ApiError,
     http::Body,
-    id, workspaces,
+    id, limits, workspaces,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -19,12 +19,14 @@ use super::{
 };
 use crate::{
     alerts::{self, EntryKind, NewAlert},
+    limits::{EVENTS_A_DAY, EVENTS_A_MINUTE},
     policies,
 };
 
 #[derive(Serialize)]
 struct Received {
-    event_id: String,
+    /// Nothing when a limit is reached. Then the event counts, but is not kept.
+    event_id: Option<String>,
     alert_id: Option<String>,
     result: Outcome,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -52,6 +54,15 @@ pub(super) async fn receive(
             alerts::open_with_key(&mut transaction, &actor, &workspace, service, key).await?
         }
     };
+
+    // Only what would make a new alert is refused, so an open one keeps its repeats and its end.
+    let refusal = full(&mut transaction, &actor).await?;
+    let is_kept = refusal.is_none();
+    if let (Action::Trigger, None, Some(refusal)) = (event.action, &open, refusal) {
+        let organisation = &actor.organisation_id;
+        tracing::warn!(organisation, "Refused a new alert: {}", refusal.title);
+        return Err(refusal);
+    }
 
     let details = json!({ "event": event_id });
     let (outcome, alert) = match (event.action, open) {
@@ -102,15 +113,29 @@ pub(super) async fn receive(
         alert_id: alert_id.as_deref(),
         at: now,
     };
-    store::insert(&mut transaction, &actor, &workspace, handled).await?;
+    if is_kept {
+        store::insert(&mut transaction, &actor, &workspace, handled).await?;
+    }
     transaction.commit().await?;
     let received = Received {
-        event_id,
+        event_id: is_kept.then_some(event_id),
         alert_id,
         result: outcome,
         warning,
     };
     Ok((StatusCode::ACCEPTED, Json(received)))
+}
+
+/// The answer when a limit on events is reached.
+async fn full(
+    connection: &mut PgConnection,
+    actor: &Actor,
+) -> Result<Option<ApiError>, sqlx::Error> {
+    let of_token = limits::reached(connection, &EVENTS_A_MINUTE, &[&actor.token_id]).await?;
+    if of_token.is_some() {
+        return Ok(of_token);
+    }
+    limits::reached(connection, &EVENTS_A_DAY, &[&actor.organisation_id]).await
 }
 
 /// The workspace of an event. For a token of a service it is that of the token, also

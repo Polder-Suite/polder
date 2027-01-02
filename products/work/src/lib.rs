@@ -6,6 +6,7 @@ mod cycles;
 mod erasure;
 mod history;
 mod items;
+mod limits;
 mod projects;
 mod shared;
 mod tools;
@@ -40,6 +41,7 @@ pub const PRODUCT: Product = Product {
     ],
     migrations: || sqlx::migrate!(),
     erasure: erasure::ERASURE,
+    limits: limits::LIMITS,
     router,
     web: Web::get,
 };

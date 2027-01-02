@@ -47,6 +47,7 @@ pub struct SignIn {
     suite_secret: OnceLock<SuiteSecret>,
     setup_code: OnceLock<String>,
     open_sign_up: AtomicBool,
+    beta_limits: AtomicBool,
     provider: OnceLock<Provider>,
     local_hub: OnceLock<Router>,
     pub limiter: Limiter,
@@ -72,6 +73,7 @@ impl SignIn {
             suite_secret: OnceLock::new(),
             setup_code: OnceLock::new(),
             open_sign_up: AtomicBool::new(false),
+            beta_limits: AtomicBool::new(false),
             provider: OnceLock::new(),
             local_hub: OnceLock::new(),
             limiter: Limiter::default(),
@@ -86,6 +88,16 @@ impl SignIn {
 
     pub fn is_sign_up_allowed(&self) -> bool {
         self.open_sign_up.load(Ordering::Relaxed)
+    }
+
+    /// There is a limit to what an organisation can keep, see [`crate::limits`]. Set it
+    /// before [`crate::server::background`].
+    pub fn limit_use(&self) {
+        self.beta_limits.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_use_limited(&self) -> bool {
+        self.beta_limits.load(Ordering::Relaxed)
     }
 
     /// Only for Hub: where people sign up and in. Set it before the server answers.

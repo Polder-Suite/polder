@@ -71,6 +71,8 @@ pub struct Settings {
     /// Without one nobody can sign in, and the program only explains how to set one.
     pub provider: Option<Provider>,
     pub open_sign_up: bool,
+    /// See [`polder_core::limits`].
+    pub beta_limits: bool,
 }
 
 impl Settings {
@@ -89,6 +91,7 @@ impl Settings {
             databases,
             provider: config.provider,
             open_sign_up: config.open_sign_up,
+            beta_limits: config.beta_limits,
         })
     }
 }
@@ -213,6 +216,9 @@ impl Suite {
             let installed = suite::all(id, &settings.public_url);
             let sign_in = SignIn::with_products(product, Some(address.clone()), installed);
             sign_in.use_suite_secret(secret.clone());
+            if settings.beta_limits {
+                sign_in.limit_use();
+            }
             if let Some(hub) = &hub {
                 sign_in.use_local_hub(Router::clone(hub));
             } else {

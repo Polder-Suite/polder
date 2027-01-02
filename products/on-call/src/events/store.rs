@@ -1,10 +1,10 @@
 //! The queries on events.
 
-use chrono::{DateTime, Utc};
-use polder_core::{access::ChangeableWorkspace, auth::Actor};
+use chrono::{DateTime, TimeDelta, Utc};
+use polder_core::{access::ChangeableWorkspace, auth::Actor, limits};
 use serde::Serialize;
 use serde_json::json;
-use sqlx::{PgConnection, types::Json as Jsonb};
+use sqlx::{PgConnection, PgPool, types::Json as Jsonb};
 
 use super::domain::Repaired;
 use crate::alerts::{DedupKey, Service};
@@ -78,4 +78,25 @@ pub(super) async fn insert(
     .execute(connection)
     .await?;
     Ok(())
+}
+
+const KEPT_DAYS: i64 = 90;
+const MOST_AT_ONCE: i64 = 10_000;
+
+/// Deletes the oldest events, when limits are on. Their alerts stay. Returns whether there
+/// may be more.
+pub(crate) async fn forget_old(pool: &PgPool, now: DateTime<Utc>) -> Result<bool, sqlx::Error> {
+    if !limits::are_on(pool).await? {
+        return Ok(false);
+    }
+    let deleted = sqlx::query(
+        "DELETE FROM events WHERE id IN
+            (SELECT id FROM events WHERE received_at < $1 ORDER BY received_at LIMIT $2)",
+    )
+    .bind(now - TimeDelta::days(KEPT_DAYS))
+    .bind(MOST_AT_ONCE)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(deleted == MOST_AT_ONCE.unsigned_abs())
 }

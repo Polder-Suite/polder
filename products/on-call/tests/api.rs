@@ -5,7 +5,10 @@ use std::ops::Deref;
 use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
 use polder_core::auth::ActorKind;
-use polder_on_call::{PRODUCT, worker::tick};
+use polder_on_call::{
+    PRODUCT,
+    worker::{self, tick},
+};
 use polder_testing::{service_token, token};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1232,4 +1235,132 @@ async fn another_organisations_workspace_is_unknown(pool: PgPool) {
         .execute(&api.pool)
         .await;
     assert!(across.is_err());
+}
+
+#[track_caller]
+fn assert_full(answer: &polder_testing::Answer, title: &str) {
+    assert_eq!(answer.body["code"], "limit_reached", "{}", answer.body);
+    assert_eq!(answer.body["title"], title);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_an_organisation_can_keep_has_limits(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.assert_limits(
+        &PRODUCT,
+        &[
+            "events_a_day",
+            "events_a_minute",
+            "follow_ups",
+            "incident_updates",
+            "incidents",
+            "overrides",
+            "policies",
+            "schedules",
+        ],
+    )
+    .await;
+    api.limit(&PRODUCT, "schedules", 1).await;
+    let first = api.put("/v1/schedules/one", weekly(&["noor"])).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let second = api.put("/v1/schedules/two", weekly(&["noor"])).await;
+    assert_eq!(second.status, StatusCode::CONFLICT);
+    assert_full(&second, "The limit of 1 schedules is reached");
+    // What is there can still change.
+    let again = api.put("/v1/schedules/one", weekly(&["eva"])).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+
+    api.limit(&PRODUCT, "incident_updates", 1).await;
+    let new = json!({ "title": "Down", "severity": 1, "services": ["api"] });
+    let incident = api.post(&api.noor, "/v1/incidents", new).await;
+    let path = format!(
+        "/v1/incidents/{}/updates",
+        incident.body["key"].as_str().unwrap()
+    );
+    let update = async |body: Value| api.post(&api.noor, &path, body).await;
+    let first = update(json!({ "text": "Looking" })).await;
+    assert!(first.status.is_success(), "{}", first.body);
+    let second = update(json!({ "text": "Still looking" })).await;
+    assert_full(&second, "The limit of 1 updates on one incident is reached");
+    let end = update(json!({ "text": "Fixed", "status": "resolved" })).await;
+    assert!(end.status.is_success(), "{}", end.body);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_limit_on_events_never_stops_an_open_alert(pool: PgPool) {
+    let api = Api::new(pool).await;
+    for (resource, title) in [
+        (
+            "events_a_minute",
+            "The limit of 1 events a minute from one token is reached",
+        ),
+        ("events_a_day", "The limit of 1 events a day is reached"),
+    ] {
+        sqlx::query("TRUNCATE events")
+            .execute(&api.pool)
+            .await
+            .unwrap();
+        api.limit(&PRODUCT, resource, 1).await;
+        let key = json!({ "dedup_key": resource });
+        let open = send_event(&api, &api.service, key.clone()).await;
+        assert_eq!(open["result"], "created", "{open}");
+
+        // A new alert is refused, and the sender can send it again with the same key.
+        let other = [("idempotency-key", resource)];
+        let mut body = event();
+        body["dedup_key"] = json!(format!("{resource}-other"));
+        let refused = api
+            .send(&api.service, "POST", "/v1/events", &other, body.clone())
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{}",
+            refused.body
+        );
+        assert_full(&refused, title);
+        assert!(refused.headers.contains_key("retry-after"));
+
+        let repeat = send_event(&api, &api.service, key.clone()).await;
+        assert_eq!(repeat["result"], "merged", "{repeat}");
+        assert_eq!(repeat["event_id"], Value::Null);
+        let end = json!({ "action": "resolve", "dedup_key": resource });
+        let end = send_event(&api, &api.service, end).await;
+        assert_eq!(end["result"], "resolved", "{end}");
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+            .fetch_one(&api.pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, 1);
+
+        api.limit(&PRODUCT, resource, 100).await;
+        let later = api
+            .send(&api.service, "POST", "/v1/events", &other, body)
+            .await;
+        assert_eq!(later.body["result"], "created", "{}", later.body);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn old_events_are_deleted_only_with_limits(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.trigger().await;
+    sqlx::query("UPDATE events SET received_at = now() - interval '91 days'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    api.trigger().await;
+    let kept = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM events")
+            .fetch_one(&api.pool)
+            .await
+            .unwrap()
+    };
+    worker::clean(&api.pool, Utc::now()).await;
+    assert_eq!(kept().await, 2);
+    api.limit(&PRODUCT, "incidents", 1).await;
+    worker::clean(&api.pool, Utc::now()).await;
+    assert_eq!(kept().await, 1);
+    let alerts = api.get("/v1/alerts").await;
+    assert_eq!(alerts.body["items"][0]["event_count"], 2, "{}", alerts.body);
 }

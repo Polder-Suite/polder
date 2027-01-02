@@ -3,6 +3,7 @@
 mod changes;
 mod erasure;
 mod items;
+mod limits;
 mod page;
 mod relations;
 mod services;
@@ -42,6 +43,7 @@ pub const PRODUCT: Product = Product {
     ],
     migrations: || sqlx::migrate!(),
     erasure: erasure::ERASURE,
+    limits: limits::LIMITS,
     router,
     web: Web::get,
 };

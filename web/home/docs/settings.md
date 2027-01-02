@@ -11,6 +11,7 @@ Settings are environment variables of the container.
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | To [log in](sign-in.md) with GitHub. |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME` | To log in with an OpenID Connect provider instead. Set these or the `GITHUB_` ones, not both. |
 | `OPEN_SIGN_UP` | `true` lets anybody make an organisation. Off by default. |
+| `BETA_LIMITS` | `true` gives every organisation the [limits](limits.md) of the version we host. It also deletes events of On-call after 90 days. Off by default. |
 | `TERMS_URL`, `PRIVACY_URL` | Your terms of service and privacy statement, if you run this for others. With both set, a new account has to accept them. |
 | `LISTEN_ADDR` | Where the program listens. The image uses `0.0.0.0:4100`. |
 | `HUB_DATABASE_URL`, `ON_CALL_DATABASE_URL`, `CATALOG_DATABASE_URL`, `WORK_DATABASE_URL`, `DOCS_DATABASE_URL` | Use this database for that product instead. Every product needs its own. |

@@ -9,12 +9,16 @@ use axum::{
 };
 use serde_json::{Value, json};
 
+use crate::limits;
+
 #[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
     pub title: String,
     pub fix: String,
+    /// In how many seconds trying again makes sense.
+    pub retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -29,6 +33,7 @@ impl ApiError {
             code,
             title: title.into(),
             fix: fix.into(),
+            retry_after: None,
         }
     }
 
@@ -46,6 +51,18 @@ impl ApiError {
 
     pub fn forbidden(code: &'static str, title: impl Into<String>, fix: impl Into<String>) -> Self {
         Self::new(StatusCode::FORBIDDEN, code, title, fix)
+    }
+
+    pub fn too_many_requests(
+        code: &'static str,
+        title: impl Into<String>,
+        fix: impl Into<String>,
+        retry_after: u64,
+    ) -> Self {
+        Self {
+            retry_after: Some(retry_after),
+            ..Self::new(StatusCode::TOO_MANY_REQUESTS, code, title, fix)
+        }
     }
 
     /// The cause goes to the log, never to the caller.
@@ -85,17 +102,25 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status,
             [(header::CONTENT_TYPE, "application/problem+json")],
             Json(self.body()),
         )
-            .into_response()
+            .into_response();
+        if let Some(seconds) = self.retry_after {
+            let headers = response.headers_mut();
+            headers.insert(header::RETRY_AFTER, seconds.into());
+        }
+        response
     }
 }
 
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
+        if let Some(refused) = limits::from_database(&error) {
+            return refused;
+        }
         // Postgres cannot store the null character in text or in JSON.
         let code = error.as_database_error().and_then(|error| error.code());
         if matches!(code.as_deref(), Some("22021" | "22P05")) {

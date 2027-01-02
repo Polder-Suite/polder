@@ -212,3 +212,45 @@ async fn only_a_person_who_is_signed_in_refreshes(pool: PgPool) {
     let refused = work.call("POST", "/v1/hub/refresh", "", json!({})).await;
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test(migrations = false)]
+async fn limits_count_who_can_log_in_and_the_workspaces(pool: PgPool) {
+    let (hub, _work, noor) = world(&pool).await;
+    let none = noor.get(&hub, "/v1/limits").await;
+    assert_eq!(none["items"], json!([]));
+    let limit = async |resource, most| {
+        polder_testing::limit(&hub.pool, &polder_hub::PRODUCT, resource, most).await;
+    };
+
+    limit("workspaces", 1).await;
+    let body = json!({ "name": "More" });
+    let refused = noor.send(&hub, "PUT", "/v1/workspaces/more", body).await;
+    assert_code(&refused, "limit_reached");
+    save(&noor, &hub, "general", "Renamed").await;
+
+    // An open invitation counts, and someone who never logs in does not.
+    limit("accounts", 2).await;
+    let eva = noor.invitation(&hub, "eva", "member").await;
+    noor.ok(&hub, "PUT", "/v1/people/tom", json!({ "name": "Tom" }))
+        .await;
+    let invite = async || {
+        let path = "/v1/people/tom/sign-in-link";
+        noor.send(&hub, "PUT", path, json!({ "role": "member" }))
+            .await
+    };
+    assert_code(&invite().await, "limit_reached");
+    // It still works for who has it, and blocking makes room, but not for two.
+    let joined = Browser::default().join(&hub, &eva, "eva").await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let block = "/v1/people/eva/block";
+    noor.ok(&hub, "PUT", block, Value::Null).await;
+    let invited = invite().await;
+    assert_eq!(invited.status, StatusCode::OK, "{}", invited.body);
+    let refused = noor.send(&hub, "DELETE", block, Value::Null).await;
+    assert_code(&refused, "limit_reached");
+
+    let list = noor.get(&hub, "/v1/limits").await;
+    let accounts = &list["items"][0];
+    assert_eq!(accounts["resource"], "accounts", "{list}");
+    assert_eq!(accounts["used"], 2);
+}

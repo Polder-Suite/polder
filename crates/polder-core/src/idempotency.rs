@@ -101,8 +101,8 @@ pub async fn replay(
     let response = next.run(Request::from_parts(parts, Body::from(body))).await;
     let (parts, body) = response.into_parts();
     let body = to_bytes(body, usize::MAX).await.unwrap_or_default();
-    // A server error may be gone next time, so that answer is not kept.
-    if parts.status.is_server_error() {
+    // A server error or a limit may be gone next time, so that answer is not kept.
+    if parts.status.is_server_error() || parts.status == StatusCode::TOO_MANY_REQUESTS {
         sqlx::query("DELETE FROM idempotency_keys WHERE token_id = $1 AND key = $2")
             .bind(&actor.token_id)
             .bind(&key)

@@ -7,6 +7,7 @@
 mod blocking;
 mod deletion;
 mod invitations;
+mod limits;
 mod oauth;
 mod organisations;
 mod products;
@@ -43,6 +44,7 @@ pub const PRODUCT: Product = Product {
     permissions: &[USE, "people:read", "people:write", "accounts:write"],
     migrations: || sqlx::migrate!(),
     erasure: deletion::ERASURE,
+    limits: limits::LIMITS,
     router,
     web: Web::get,
 };

@@ -1222,3 +1222,54 @@ async fn text_that_does_not_fit_says_which_field_and_how_long_it_may_be(pool: Pg
         assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
     }
 }
+
+#[track_caller]
+fn assert_full(answer: &polder_testing::Answer, title: &str) {
+    assert_eq!(answer.body["code"], "limit_reached", "{}", answer.body);
+    assert_eq!(answer.body["title"], title);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_an_organisation_can_keep_has_limits(pool: PgPool) {
+    let api = polder_testing::Api::new(&PRODUCT, pool).await;
+    save_project(&api, "LIM", json!({ "name": "Limits" })).await;
+    let own = ["comments", "cycles", "items", "projects"];
+    api.assert_limits(&PRODUCT, &own).await;
+    let new = |title: &str| json!({ "project": "LIM", "title": title });
+
+    api.limit(&PRODUCT, "items", 1).await;
+    let first = api.post(&api.noor, "/v1/items", new("One")).await;
+    assert!(first.status.is_success(), "{}", first.body);
+    let second = api.post(&api.noor, "/v1/items", new("Two")).await;
+    assert_eq!(second.status, StatusCode::CONFLICT);
+    assert_full(&second, "The limit of 1 items is reached");
+    // An agent has the same limit.
+    let (is_error, answer) = api.tool(&api.agent, "create_work", new("Three")).await;
+    assert!(is_error);
+    assert_eq!(answer["code"], "limit_reached", "{answer}");
+
+    // For each item on its own.
+    api.limit(&PRODUCT, "comments", 1).await;
+    let other = api.post(&api.noor, "/v1/items", new("Two")).await;
+    for item in [&first.body, &other.body] {
+        let path = format!("/v1/items/{}/comments", item["key"].as_str().unwrap());
+        let comment = json!({ "text": "Hello" });
+        let one = api.post(&api.noor, &path, comment.clone()).await;
+        assert!(one.status.is_success(), "{}", one.body);
+        let two = api.post(&api.noor, &path, comment).await;
+        assert_full(&two, "The limit of 1 comments on one item is reached");
+    }
+
+    // A day with too many changes ends by itself.
+    api.limit(&PRODUCT, "changes", 1).await;
+    let refused = api.post(&api.noor, "/v1/items", new("Four")).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_full(&refused, "The limit of 1 changes a day is reached");
+    assert!(refused.headers.contains_key("retry-after"));
+    sqlx::query("UPDATE audit_log SET at = now() - interval '1 day'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let tomorrow = api.post(&api.noor, "/v1/items", new("Four")).await;
+    assert!(tomorrow.status.is_success(), "{}", tomorrow.body);
+}

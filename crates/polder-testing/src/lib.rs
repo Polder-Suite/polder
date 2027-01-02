@@ -248,6 +248,54 @@ impl Api {
         naming(self.rows().await, &LEAVER_WORDS, typed)
     }
 
+    /// Turns the limits of this product on, with this one at `most`.
+    pub async fn limit(&self, product: &Product, resource: &str, most: i64) {
+        limit(&self.pool, product, resource, most).await;
+    }
+
+    /// Every limit of this product can be counted. `resources` are all that it has itself.
+    pub async fn assert_limits(&self, product: &Product, resources: &[&str]) {
+        let none = self.get("/v1/limits").await;
+        assert_eq!(none.body["items"], json!([]), "off unless they are set");
+        polder_core::limits::apply(&self.pool, product.limits, true)
+            .await
+            .unwrap();
+        let answer = self.get("/v1/limits").await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let mut found: Vec<&str> = answer.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|limit| limit["resource"].as_str().unwrap())
+            .collect();
+        found.sort_unstable();
+        let mut expected = [resources, &["changes", "people", "tokens"]].concat();
+        expected.sort_unstable();
+        assert_eq!(found, expected);
+        // The numbers count private workspaces too.
+        for token in [&self.service, &self.agent] {
+            let refused = self
+                .send(token, "GET", "/v1/limits", &[], Value::Null)
+                .await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        }
+        // A limit without a trigger on its table would never be reached.
+        let checked: Vec<String> = sqlx::query_scalar(
+            "SELECT resource FROM limits WHERE NOT EXISTS (SELECT 1 FROM pg_trigger
+                WHERE tgname = 'limit_' || resource AND tgrelid = source::regclass)
+             ORDER BY resource",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        let known: Vec<&str> = resources
+            .iter()
+            .copied()
+            .filter(|resource| resource.starts_with("events_"))
+            .collect();
+        assert_eq!(checked, known, "without a trigger");
+    }
+
     /// Archives a workspace, as if Hub did.
     pub async fn archive_workspace(&self, organisation_id: &str, key: &str) {
         let changed = sqlx::query(
@@ -300,6 +348,20 @@ impl Api {
             serde_json::from_str(text).unwrap(),
         )
     }
+}
+
+/// See [`Api::limit`].
+pub async fn limit(pool: &PgPool, product: &Product, resource: &str, most: i64) {
+    polder_core::limits::apply(pool, product.limits, true)
+        .await
+        .unwrap();
+    let changed = sqlx::query("UPDATE limits SET most = $2 WHERE resource = $1")
+        .bind(resource)
+        .bind(most)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(changed.rows_affected(), 1, "{resource}");
 }
 
 /// See [`Api::rows`].

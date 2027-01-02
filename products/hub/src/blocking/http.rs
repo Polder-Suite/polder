@@ -7,12 +7,12 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use polder_core::{accounts, audit, auth::Actor, error::ApiError, sign_in::SignIn};
+use polder_core::{accounts, audit, auth::Actor, error::ApiError, limits, sign_in::SignIn};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::store;
-use crate::{invitations, oauth, roles};
+use crate::{invitations, limits::ACCOUNTS, oauth, roles};
 
 pub(super) async fn list(
     State(pool): State<PgPool>,
@@ -80,6 +80,8 @@ pub(super) async fn unblock(
             json!({}),
         )
         .await?;
+        let organisation = &actor.organisation_id;
+        limits::refuse_over(&mut transaction, &ACCOUNTS, &[organisation]).await?;
     }
     transaction.commit().await?;
     Ok(StatusCode::NO_CONTENT)

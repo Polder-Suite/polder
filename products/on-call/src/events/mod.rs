@@ -8,6 +8,8 @@ mod store;
 use axum::{Router, routing::post};
 use sqlx::PgPool;
 
+pub(crate) use store::forget_old;
+
 pub(crate) fn routes() -> Router<PgPool> {
     Router::new().route("/events", post(http::receive))
 }

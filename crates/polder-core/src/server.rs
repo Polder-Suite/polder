@@ -23,7 +23,9 @@ use crate::{
     database,
     domain::{Key, Name},
     erasure::Erasure,
-    error, hub, idempotency, logging,
+    error, hub, idempotency,
+    limits::{self, Limit},
+    logging,
     mcp::{self, ToolServer},
     people,
     sign_in::{self, SignIn},
@@ -39,6 +41,8 @@ pub struct Product {
     pub migrations: fn() -> Migrator,
     /// How its tables forget a person or an organisation.
     pub erasure: Erasure,
+    /// Next to those that every product has.
+    pub limits: &'static [Limit],
     pub router: fn(PgPool, Arc<SignIn>) -> Router,
     /// The built screens.
     pub web: web::Files,
@@ -84,6 +88,7 @@ pub fn base(
     outside: Router<PgPool>,
 ) -> Router {
     let api = api
+        .merge(limits::routes())
         .merge(people::routes())
         .merge(sign_in::routes())
         .merge(theme::routes())
@@ -177,6 +182,9 @@ where
     if config.open_sign_up {
         sign_in.allow_sign_up();
     }
+    if config.beta_limits {
+        sign_in.limit_use();
+    }
     if let Some(provider) = config.provider {
         sign_in.use_provider(provider);
     }
@@ -214,7 +222,7 @@ pub async fn prepare(
         .context("could not update the tables")
 }
 
-/// What happens once the tables are ready, next to the worker: Hub says what the first
+/// What happens once the tables are ready, next to the worker: the limits are set, Hub says what the first
 /// person needs, and a product starts to watch Hub for blocked people and changed workspaces.
 pub async fn background(
     product: &Product,
@@ -222,6 +230,7 @@ pub async fn background(
     sign_in: &Arc<SignIn>,
     address: &str,
 ) -> Result<(), sqlx::Error> {
+    limits::apply(pool, product.limits, sign_in.is_use_limited()).await?;
     if product.is_hub() {
         // On purpose in the log: only who runs the server can read it, and the
         // code is worthless after setup.

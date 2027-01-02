@@ -4,6 +4,7 @@ mod alerts;
 mod erasure;
 mod events;
 mod incidents;
+mod limits;
 mod on_call;
 mod page;
 mod people;
@@ -48,6 +49,7 @@ pub const PRODUCT: Product = Product {
     ],
     migrations: || sqlx::migrate!(),
     erasure: erasure::ERASURE,
+    limits: limits::LIMITS,
     router,
     web: Web::get,
 };

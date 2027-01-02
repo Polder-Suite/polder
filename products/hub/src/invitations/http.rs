@@ -14,6 +14,7 @@ use polder_core::{
     auth::{self, Actor},
     error::ApiError,
     http::Body,
+    limits,
     sign_in::SignIn,
     workspaces::{self, Workspace},
 };
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use super::{domain::not_valid, store};
-use crate::{Terms, blocking, provider, roles::Role};
+use crate::{Terms, blocking, limits::ACCOUNTS, provider, roles::Role};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +74,7 @@ pub(super) async fn make_link(
     let secret = auth::new_secret()?;
     let expires_at =
         store::save(&mut transaction, &target, &secret, &permissions, &manager).await?;
+    limits::refuse_over(&mut transaction, &ACCOUNTS, &[&actor.organisation_id]).await?;
     store::save_workspaces(
         &mut transaction,
         &actor.organisation_id,

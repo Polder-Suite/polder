@@ -379,3 +379,45 @@ async fn an_agent_can_help_through_mcp(pool: PgPool) {
     let (_, recent) = api.tool(&api.agent, "recent_changes", json!({})).await;
     assert_eq!(recent["items"][0]["outside_content"]["title"], "v2");
 }
+
+#[track_caller]
+fn assert_full(answer: &polder_testing::Answer, title: &str) {
+    assert_eq!(answer.body["code"], "limit_reached", "{}", answer.body);
+    assert_eq!(answer.body["title"], title);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_an_organisation_can_keep_has_limits(pool: PgPool) {
+    let api = catalog(pool).await;
+    let own = [
+        "change_records",
+        "item_sources",
+        "items",
+        "relations",
+        "teams",
+    ];
+    api.assert_limits(&PRODUCT, &own).await;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    api.limit(&PRODUCT, "items", count + 1).await;
+    ok(&api, "/v1/services/limited-one", json!({ "name": "One" })).await;
+    ok(
+        &api,
+        "/v1/services/limited-one",
+        json!({ "name": "Renamed" }),
+    )
+    .await;
+    let title = format!("The limit of {} items is reached", count + 1);
+    let more = api
+        .put("/v1/services/limited-two", json!({ "name": "Two" }))
+        .await;
+    assert_eq!(more.status, StatusCode::CONFLICT);
+    assert_full(&more, &title);
+    // A sync has the same limit, and then changes nothing.
+    let seen = json!({ "services": [{ "key": "limited-one" }, { "key": "limited-three" }] });
+    let more = api.put("/v1/sources/aws/services", seen).await;
+    assert_full(&more, &title);
+    sync(&api, "aws", json!([{ "key": "limited-one" }])).await;
+}

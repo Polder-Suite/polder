@@ -72,6 +72,7 @@ fn start(databases: [PgConnectOptions; 5], github: GitHubApp) -> Suite {
         databases,
         provider: Some(Provider::GitHub(github)),
         open_sign_up: true,
+        beta_limits: true,
     })
     .unwrap()
 }
@@ -179,6 +180,7 @@ fn without_provider(open_sign_up: bool) -> Suite {
         databases: std::array::from_fn(|_| nowhere.clone()),
         provider: None,
         open_sign_up,
+        beta_limits: false,
     })
     .unwrap()
 }
@@ -348,6 +350,12 @@ async fn sign_in_once_and_use_every_product(database: PgPool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(paged, 1);
+
+    // `BETA_LIMITS` is for every product.
+    for path in ["/v1/limits", "/on-call/v1/limits", "/docs/v1/limits"] {
+        let limits = noor.ok(router, "GET", path, Value::Null).await;
+        assert!(limits["items"].as_array().unwrap().len() > 3, "{limits}");
+    }
 
     // Signing out of one product leaves the others alone.
     noor.ok(router, "DELETE", "/on-call/v1/session", Value::Null)

@@ -18,6 +18,7 @@ Each product works without the others. Every product needs Polder Hub for signin
 
 ## Where to start
 
+- To use the version we host, read its [limits](limits.md) and then [First steps](first-steps.md).
 - To run it yourself, read [Self-hosting](self-hosting.md) and choose [Railway](railway.md), [Docker Compose](docker-compose.md) or [Helm](helm.md).
 - When it runs, [First steps](first-steps.md) takes you from an empty installation to a team that can work.
 - To connect your own scripts, read [API and tokens](api.md). For AI agents, read [MCP](mcp.md).

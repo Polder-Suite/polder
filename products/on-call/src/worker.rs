@@ -2,24 +2,40 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 
 use crate::{
     alerts::{self, Due, EntryKind},
-    people,
+    events, people,
     policies::{Outcome, Target, advance, schedules_in},
     schedules::{self, on_call},
 };
 
 /// Never returns. Keeps trying when Postgres is away for a while.
 pub async fn run(pool: PgPool) {
+    let mut clean_at = Utc::now();
     loop {
+        if Utc::now() >= clean_at {
+            clean_at = Utc::now() + clean(&pool, Utc::now()).await;
+        }
         if let Err(error) = tick(&pool, Utc::now()).await {
             tracing::error!(%error, "Could not look for alerts that are due");
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Deletes what is too old. Returns how long the next time can wait.
+pub async fn clean(pool: &PgPool, now: DateTime<Utc>) -> TimeDelta {
+    match events::forget_old(pool, now).await {
+        Ok(true) => TimeDelta::seconds(1),
+        Ok(false) => TimeDelta::hours(1),
+        Err(error) => {
+            tracing::error!(%error, "Could not delete old events");
+            TimeDelta::minutes(5)
+        }
     }
 }
 
