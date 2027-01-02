@@ -118,6 +118,16 @@ async fn a_shared_organisation_stays_and_your_own_goes(pool: PgPool) {
     );
     assert!(noor.is_in(&work).await);
 
+    // When a token was used is saved apart from the request, so wait for that first.
+    let unsaved =
+        "SELECT count(*)::text FROM tokens WHERE kind = 'service' AND last_used_at IS NULL";
+    for _ in 0..100 {
+        if work.text(unsaved).await == "0" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
     // Asking again changes nothing.
     let before = rows(&work.pool).await;
     assert_eq!(check(&work, &hub.address()).await.unwrap(), 0);
