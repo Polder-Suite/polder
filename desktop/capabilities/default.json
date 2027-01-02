@@ -1,6 +1,11 @@
 {
   "identifier": "default",
-  "description": "The bundled start page may read and set the server address.",
-  "windows": ["main"],
-  "permissions": ["allow-saved-server", "allow-open-server"]
+  "description": "The bundled pages may list, open and remove servers.",
+  "webviews": ["title", "rail", "content"],
+  "permissions": [
+    "allow-list-servers",
+    "allow-open-server",
+    "allow-add-server",
+    "allow-remove-server"
+  ]
 }

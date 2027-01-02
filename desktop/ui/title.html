@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Title bar</title>
+  <link rel="stylesheet" href="theme/tokens.css">
+  <link rel="stylesheet" href="title.css">
+</head>
+<body class="body">
+  <header data-tauri-drag-region>
+    <img src="theme/logo.svg" alt="" width="20" height="20">
+    <strong>Polder Suite</strong>
+    <span id="server"></span>
+    <nav aria-label="Window">
+      <button id="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+      <button id="maximize" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="2"/></svg></button>
+      <button id="close" title="Close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+    </nav>
+  </header>
+  <script src="title.js"></script>
+</body>
+</html>

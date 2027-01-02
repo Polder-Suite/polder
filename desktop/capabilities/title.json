@@ -1,0 +1,12 @@
+{
+  "identifier": "title",
+  "description": "The title bar moves, sizes and closes the window.",
+  "webviews": ["title"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
+  ]
+}

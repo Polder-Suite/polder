@@ -9,7 +9,9 @@ publish = false
 license = "AGPL-3.0-only"
 
 [dependencies]
-tauri = "2"
+# "unstable" allows two webviews in one window: the rail and the server.
+tauri = { version = "2", features = ["unstable"] }
+serde = { version = "1", features = ["derive"] }
 url = "2"
 
 [build-dependencies]

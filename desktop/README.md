@@ -9,7 +9,8 @@ cargo run      # start the app
 cargo test     # test which addresses are accepted
 ```
 
-"Server > Change server" goes back to the question.
+app.poldersuite.com is there from the start. The rail on the left switches between the servers you added. "+" adds one, and
+the small "x" that shows on hover removes one.
 
 Not done: installers and signing, updates, a tray icon, notifications, and
 opening outside links in the browser. Only tried on Windows.
